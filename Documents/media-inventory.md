@@ -56,7 +56,7 @@ From client's shared folder (https://drive.google.com/drive/folders/1mYzwJUWkJHG
 | Logotype No Icon | Wordmark | `assets/logos/` |
 | QR Code | Image | `assets/images/` |
 
-> ⚠️ Compare brand fonts here vs. final-design.md's Yrsa/Figtree — if the client has official brand fonts, those may override the reference-site fonts. **Confirm with client.**
+> ⚠️ Compare brand fonts here vs. final-design.md's **Poppins** — if the client has official brand fonts, those may override the reference-site font. **Confirm with client.**
 
 ---
 
@@ -89,6 +89,6 @@ From client's shared folder (https://drive.google.com/drive/folders/1mYzwJUWkJHG
 ---
 
 ## 5. Notes
-- All current-site images are **low-to-medium resolution** (Duda/FastTurtle CDN exports). For a premium Thuma/Arrae-style design, **higher-res replacements are recommended** where possible (especially hero, service tiles, About).
+- All current-site images are **low-to-medium resolution** (FastTurtle CDN exports). For a bright Blueland-style design, **higher-res replacements are recommended** where possible (especially hero, service tiles, About).
 - `truck-hempstead.png` (5.5 MB) and dumpster PNGs are large — **compress/convert to WebP** before using in the Shopify theme for performance.
 - Keep originals in `assets/` ; optimized web versions can go in a future `assets/optimized/`.

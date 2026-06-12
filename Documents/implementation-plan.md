@@ -6,10 +6,10 @@
 - Requirements → [client-requirements.md](client-requirements.md)
 - Content (verbatim, current site) → [current-site-content.md](current-site-content.md)
 - Client answers (pricing, ZIPs, signup fields) → [client-discovery-answers.md](client-discovery-answers.md)
-- Design system (from Thuma + Arrae) → [final-design.md](final-design.md)
+- Design system (from **Blueland** — single reference) → [final-design.md](final-design.md)
 
 **Rule for this build:**
-> **Design = reference-site style** (Thuma + Arrae, per final-design.md). **Content = Clean Bins 360's own** current content. Page structure **matches the current site** (cleanbins360.com) + one new page (About Us).
+> **Design = Blueland style** (single reference, per final-design.md — replaced the earlier Thuma/Arrae direction). **Content = Clean Bins 360's own** current content. Page structure **matches the current site** (cleanbins360.com) + one new page (About Us).
 
 **Last updated:** 2026-06-09
 
@@ -17,7 +17,7 @@
 
 ## 0. Tech Architecture (the foundation)
 
-> **ARCHITECTURE NOTE — NOT headless / NOT React.** The entire site is a **standard Shopify Liquid theme**. The whole frontend (all pages + the signup flow) is built in **Liquid + HTML + CSS + vanilla JavaScript**. Stripe Elements is embedded directly into a **Liquid page template** using **Stripe.js** (Elements is a plain JS library — it does NOT require React/headless). The only server-side piece is a **thin backend** (serverless functions or a small Node service) that exists ONLY to run Stripe **secret-key** operations (create customer/subscription with `billing_cycle_anchor`, handle webhooks) and to write to Postgres — because Liquid is sandboxed and can't hold the Stripe secret key. There is **no React storefront, no Remix, no headless setup.**
+> **ARCHITECTURE NOTE — NOT headless / NOT React.** The entire site is a **standard Shopify Liquid theme**. The whole frontend (all pages + the signup flow) is built in **Liquid + HTML + CSS + vanilla JavaScript**. Stripe Elements is embedded directly into a **Liquid page template** using **Stripe.js** (Elements is a plain JS library — it does NOT require React/headless). The only server-side piece is a **thin backend** (serverless functions or a small Node service) that exists ONLY to run Stripe **secret-key** operations (create customer/subscription with `billing_cycle_anchor`, handle webhooks, write to Shopify/Stripe) — because Liquid is sandboxed and can't hold the Stripe secret key. **Data lives in Shopify (Customers + Metafields) and Stripe — no separate database.** There is **no React storefront, no Remix, no headless setup.**
 
 | Layer | Choice | Notes |
 |---|---|---|
@@ -25,14 +25,17 @@
 | Frontend (everything) | **Shopify Liquid theme** + HTML/CSS/**vanilla JS** | Standard theme — NOT headless, NOT React |
 | Design | Liquid sections/snippets + CSS | Implements final-design.md tokens |
 | Signup UI | **Stripe Elements via Stripe.js, embedded in a Liquid page template** | Client requires literal Stripe Elements UI → built into the theme with JS, bypasses native Shopify checkout |
-| Thin backend | Serverless / small Node endpoints | ONLY for Stripe secret-key ops + webhooks + DB writes (can't live in Liquid). No React. |
+| Thin backend | Serverless / small Node endpoints | ONLY for Stripe secret-key ops + webhooks (can't live in Liquid). No React. |
 | Subscriptions/billing | **Stripe** | Anchor billing → 1st of service month |
-| Database | **Postgres** (behind the thin backend) | Source of truth for customers → Workiz-independent (Phase 2 ready) |
+| Customer data | **Shopify Customers + Metafields** | Customer records + custom fields (trash day, gate code, how-heard, etc.). **No separate Postgres** — Shopify is the database. |
+| Payment/subscription data | **Stripe** | Subscriptions, saved cards, anchor dates, referral attribution (metadata) |
+| Abandoned cart | **Shopify customer tagged `incomplete-signup`** | Partial signups stored as tagged Shopify customers; email job follows up. No separate DB. |
 | Referrals | Stripe metadata + Stripe coupons | Logic in the thin backend; UI in Liquid/JS |
+| Future (Phase 2 only) | DB revisited *if* replacing Workiz scheduling/routing | Not Phase 1; tool TBD |
 | Analytics | **GA4** on all pages | Obtain access without alerting FastTurtle |
 | Compliance | Cookie opt-in + privacy/terms/refund | Client needs help authoring |
 
-**Design tokens (from final-design.md):** bg `#f7f5f0` · surface `#ffffff` · alt-bg `#f3efe8` · text `#282829` · subtext `#4d4d4f` · accent sand `#c2a57f` · deep brown `#684934` · border `#e5e1d8`. Headings = **Yrsa (serif)**, body/UI = **Figtree (sans)**, labels/CTAs = UPPERCASE.
+**Design tokens (from final-design.md — Blueland):** bg `#ffffff` · section tint `#f0f7ff`/`#e1f2ff` · **primary blue `#133cd1`** · **fresh green `#78d97e`** · sky accent `#a0ddff` · text charcoal `#1a1a1a`–`#333` · pastel pops (e.g. `#fff000`, `#ffd9f9`) used sparingly for tags. Font = **Poppins** (400/500/600) site-wide, bold title-case headings, **→** arrow on primary CTAs. Confirm brand blue against client kit.
 
 ---
 
@@ -60,13 +63,13 @@
 ## 2. Global Elements
 
 ### 2.1 Header / Nav  ☐
-- Logo (left), nav (center/right), phone **818-925-BINS**, primary **SIGN UP** button (sand accent).
+- Logo (left), nav (center/right), phone **818-925-BINS**, primary **SIGN UP** button (blue `#133cd1`, with → arrow).
 - Nav items: Residential Trash Bin Cleaning, Pressure Washing, Junk Removal, Dumpster Rentals, FAQ, Contact Us, **Sign Up**.
-- Sticky header. Figtree sans, UPPERCASE nav labels.
+- Sticky header (Blueland-style), Poppins font, title-case nav labels, multi-level dropdown menus.
 - **No Customer Portal link.**
 
 ### 2.2 Announcement Bar  ☐
-- Rotating promos (Thuma style): ships/eco message, current offer. Cream/charcoal.
+- Rotating promo bar (Blueland style): eco/ships message, current offer. Blue/white.
 
 ### 2.3 Footer  ☐
 - Multi-column: **Services / Company / Help** + newsletter signup + social (Facebook, Instagram, LinkedIn).
@@ -75,7 +78,7 @@
 - GA4 loaded site-wide.
 
 ### 2.4 Design System component build  ☐
-- Tokens, type scale, buttons (primary/secondary/sand), cards (plan card, service tile, content card), section wrappers — per final-design.md B1–B6.
+- Tokens, type scale (Poppins), buttons (primary blue / secondary / green), **carousels** (hero, services, reviews), cards (plan card, service card, review card), section wrappers — per final-design.md B1–B8.
 
 ---
 
@@ -89,15 +92,15 @@
 
 **Sections (final-design.md B4 order):**
 1. Announcement bar.
-2. **Hero** — full-width image/video of truck cleaning bins; serif headline **"360° Service, Zero Hassle"**; subtext (high-pressure 200°F water, eco); UPPERCASE CTA **"SIGN UP NOW"** + secondary "Request a Free Quote". *(Thuma hero)*
-3. **Media/trust strip** — Google rating, local reviews, "as seen in" if any. *(Arrae logo carousel)*
-4. **Services grid** — 4 image tiles → Bin Cleaning, Pressure Washing, Junk Removal, Dumpster Rentals. *(Thuma tiles)*
-5. **How it works** — 3 steps (Leave bins at curb → Deep clean & sanitize → Deodorize & inspect) + optional process video. *(Thuma)*
+2. **Hero carousel** — rotating slides w/ arrow nav + pause/play; slide with **`hero-loop.mp4`** video; headline **"360° Service, Zero Hassle"** (Poppins bold); subtext (high-pressure 200°F water, eco); CTA **"SIGN UP →"** + secondary "Request a Free Quote". *(Blueland hero carousel)*
+3. **Value prop** — "A Higher Standard of Clean — 200°F water, zero chemicals, 99.9% bacteria killed". *(Blueland value prop)*
+4. **Services carousel** — 4 service cards (image + name + tagline + →) → Bin Cleaning, Pressure Washing, Junk Removal, Dumpster Rentals. *(Blueland category carousel)*
+5. **How it works** — 3 steps (Leave bins at curb → Deep clean & sanitize → Deodorize & inspect) + process image/video. *(Blueland How It Works)*
 6. **Pricing preview** — 3 plan cards (Quarterly *Most Popular*, Monthly, On Demand) → link to Signup. *(see Page 2/3 for exact prices)*
-7. **Benefits icons** — eco process, no chemicals, contactless, satisfaction guaranteed. *(Arrae icons)*
-8. **Why choose us** — full-width image + text + CTA. *(Thuma feature block)*
-9. **Content/tips cards** — 3–4 cards (bin care tips / why clean bins). *(Arrae hub)*
-10. **Final CTA band** — sand/charcoal, "SIGN UP NOW".
+7. **Benefits 4-column** — icon + text: eco process, no chemicals, contactless, satisfaction guaranteed. *(Blueland benefits grid)*
+8. **Reviews carousel** — local testimonials w/ names + pause/nav; press logos if any. *(Blueland reviews + press carousels)*
+9. **Eco value prop** — full-width image + "a clean your whole street can feel" + CTA. *(Blueland planet value prop)*
+10. **Final CTA band** — blue `#133cd1`, "SIGN UP →".
 11. Footer.
 
 **Content source:** current-site-content.md §1 (Home) + §2 benefits.
@@ -108,7 +111,7 @@
 ### PAGE 2 — Residential Trash Bin Cleaning (`/residential-trash-bin-cleaning`)  ☐
 
 **Sections:**
-1. Hero — serment headline + service-area line (Westlake Village, Agoura Hills, Oak Park, Thousand Oaks, Newbury Park) + CTA.
+1. Hero — headline + service-area line (Westlake Village, Agoura Hills, Oak Park, Thousand Oaks, Newbury Park) + CTA.
 2. Intro — "eco-friendly, curbside cleaning… sanitized, deodorized, looking like new."
 3. **Pricing cards (exact tiers from discovery):**
    | Plan | 2 / 3 / 4 bins | Commitment |
@@ -154,7 +157,7 @@
 **Step 4 — Billing Explanation & Confirm**  ☐
 - Plain-language billing summary + **anchor-date logic**: charged today for first service; subsequent charges on the **1st of the service month**.
   - Show worked example (e.g., sign up May 27 → first charge today, next service Aug 28 → billed Aug 1).
-- Create Stripe customer + subscription with `billing_cycle_anchor`; store custom fields in Stripe metadata + app Postgres DB.
+- Create Stripe customer + subscription with `billing_cycle_anchor`; store custom fields in **Shopify customer metafields** + Stripe metadata.
 
 **Cross-cutting:**  ☐
 - **Abandoned cart:** save progress each step; trigger follow-up emails on drop-off.
@@ -216,7 +219,7 @@
 
 | Phase | Scope | Status |
 |---|---|---|
-| **P0 — Setup** | Shopify store + Liquid theme repo, thin Stripe backend (serverless/Node — NOT React/Remix), Postgres, Stripe test keys, GA4 | ☐ |
+| **P0 — Setup** | Shopify store + Liquid theme repo, thin Stripe backend (serverless/Node — NOT React/Remix), Stripe test keys, GA4 (data in Shopify + Stripe, no separate DB) | ☐ |
 | **P1 — Design system** | Liquid theme tokens, type, buttons, cards, header, footer, announcement bar | ☐ |
 | **P2 — Content pages** | Home, Bin Cleaning, Pressure Washing, Junk Removal, Dumpster Rentals, About, FAQ, Contact | ☐ |
 | **P3 — Signup flow (core)** | Stripe Elements multi-step, service-area check, custom fields, Apple/Google Pay, anchor billing | ☐ |
@@ -260,4 +263,4 @@
 | SEO | P7 |
 | No customer portal | Removed (Global nav) |
 | Referral tracking | P5 |
-| Workiz-independent DB | P0 (architecture) |
+| Customer data in Shopify + Stripe (no separate DB) | P0 (architecture) |

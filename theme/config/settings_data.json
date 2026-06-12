@@ -1,0 +1,15 @@
+{
+  "current": {
+    "color_primary": "#133cd1",
+    "color_green": "#78d97e",
+    "phone": "818-925-BINS",
+    "phone_link": "tel:818-925-2467",
+    "email": "hello@cleanbins360.com"
+  },
+  "presets": {
+    "Clean Bins 360": {
+      "color_primary": "#133cd1",
+      "color_green": "#78d97e"
+    }
+  }
+}

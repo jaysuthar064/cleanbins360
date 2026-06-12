@@ -1,0 +1,49 @@
+<header class="site-header">
+  <div class="container site-header__inner">
+    <a href="{{ routes.root_url }}" class="site-header__logo">
+      {%- if settings.logo != blank -%}
+        <img src="{{ settings.logo | image_url: width: 240 }}" alt="{{ shop.name }}" width="120" height="44">
+      {%- else -%}
+        <img src="{{ 'logo.png' | asset_url }}" alt="{{ shop.name }}" width="120" height="44">
+      {%- endif -%}
+    </a>
+
+    <nav class="site-nav" aria-label="Primary">
+      {%- if section.settings.menu != blank and section.settings.menu.links.size > 0 -%}
+        {%- for link in section.settings.menu.links -%}
+          <a href="{{ link.url }}">{{ link.title }}</a>
+        {%- endfor -%}
+      {%- else -%}
+        <a href="/pages/residential-trash-bin-cleaning">Bin Cleaning</a>
+        <a href="/pages/pressure-washing">Pressure Washing</a>
+        <a href="/pages/junk-removal">Junk Removal</a>
+        <a href="/pages/dumpster-rentals">Dumpster Rentals</a>
+        <a href="/pages/faq">FAQ</a>
+        <a href="/pages/contact-us">Contact Us</a>
+      {%- endif -%}
+    </nav>
+
+    <div class="header-actions">
+      {%- if settings.phone != blank -%}
+        <a class="header-phone" href="{{ settings.phone_link }}">{{ settings.phone }}</a>
+      {%- endif -%}
+      {%- if section.settings.signup_url != blank -%}
+        <a class="btn btn--primary" href="{{ section.settings.signup_url }}">
+          {{ section.settings.signup_label }} <span class="arrow">&rarr;</span>
+        </a>
+      {%- endif -%}
+      <button class="nav-toggle" aria-label="Menu">&#9776;</button>
+    </div>
+  </div>
+</header>
+
+{% schema %}
+{
+  "name": "Header",
+  "settings": [
+    { "type": "link_list", "id": "menu", "label": "Menu (optional — built-in links used if empty)" },
+    { "type": "url", "id": "signup_url", "label": "Sign Up button URL" },
+    { "type": "text", "id": "signup_label", "label": "Sign Up button label", "default": "Sign Up" }
+  ]
+}
+{% endschema %}

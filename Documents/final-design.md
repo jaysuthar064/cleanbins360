@@ -1,142 +1,142 @@
 # Clean Bins 360 — Final Website Design Spec
 
-**Based on two client-approved reference sites:**
-1. Thuma — https://www.thuma.co/
-2. Arrae — https://www.arrae.com/
+**Single client-approved reference site:** **Blueland** — https://www.blueland.com/
 
-**Method:** Both sites were analyzed for real colors (pulled from their CSS), fonts, layout, hero, sections, cards, and image/video placement. This doc records that analysis, then defines the **final Cleanbins design by selecting the best parts of both** — nothing invented, only what these two sites actually do.
+> ⚠️ **Reference changed (2026-06-09):** The client has **finalized on Blueland** as the one and only design reference. The previous references (Thuma + Arrae) are **dropped** and no longer apply.
+
+**Method:** Blueland analyzed for real colors/fonts (pulled from its CSS/HTML), layout, hero, sections, cards, media placement, and animations. This doc records that analysis, then maps it to the Cleanbins build. **Design = Blueland style. Content = Clean Bins 360's own** (from current-site-content.md + client-discovery-answers.md).
 
 **Captured:** 2026-06-09
 
 ---
 
-# PART A — Reference Analysis (factual)
+# PART A — Blueland Reference Analysis (factual)
 
-## A1. Thuma (thuma.co)
+## A1. Fonts (from CSS)
+- **Poppins** (Google Font, weights 400 / 500 / 600) — geometric, friendly **sans-serif**, used site-wide.
+- Bold weights for headlines, regular for body. **Title case** headlines, sentence case body.
+- One font family throughout (no serif). Clean, modern, approachable.
 
-**Fonts (from CSS):** `Saira` (sans-serif — weights 400/500/600) + `Yrsa` (serif — weights 400/500). Serif used for elegant headings, sans for UI/body.
+## A2. Colors (actual hex from CSS)
+| Role | Hex | Notes |
+|---|---|---|
+| **Signature blue** (primary brand) | `#133cd1` | Buttons, links, logo, key accents — the dominant brand color |
+| **Fresh green** (eco accent) | `#78d97e` | Eco/benefit highlights, secondary accent |
+| Light blue tints (backgrounds) | `#f0f7ff`, `#eff5ff`, `#e1f2ff` | Soft section backgrounds |
+| Sky blue | `#a0ddff` | Light accent / illustrations |
+| White | `#ffffff` | Main background |
+| Playful pastel swatches | `#fff000` (yellow), `#fff88c`, `#ffd9f9` (pink), `#ffb9c9`, `#ffcc7f`, `#fcfdaf` | Product/section accent pops — bright, optimistic |
 
-**Colors (actual hex from CSS):**
-| Role | Hex |
-|---|---|
-| Background | `#ffffff` |
-| Primary text | `#282829` (near-black charcoal) |
-| Secondary text | `#4d4d4f`, `#999998` |
-| Warm sand / tan | `#ddcba4`, `#c2a57f`, `#cfc4b1`, `#ccc3b8` |
-| Wood browns | `#684934`, `#473729`, `#756759` |
-| Soft off-white | `#e8eae7` |
+**Palette character:** bright, clean, optimistic, **eco** — white + signature blue + fresh green, with light-blue tint backgrounds and occasional playful pastel pops. High energy but not cluttered.
 
-**Hero:** Full-width **background image** with centered overlaid text ("LIMITED EDITION" label, headline) + **uppercase CTA button** ("SHOP THE COLLABORATION"). A second stacked hero below ("Lasting leisure" + "SHOP SOFAS & SECTIONALS"). Text overlaid on imagery.
+> 🔵 Note: this aligns with Clean Bins 360's **existing blue branding** (their current logo is blue). Blueland's blue+green eco palette is a natural fit for a 200°F-water / no-chemicals / eco bin-cleaning brand.
 
-**Sections (top → bottom):**
-1. Announcement bar (rotating promos, ships-free).
-2. Category exploration grid — **9 image tiles**, each = image + name + link.
-3. Versatility section — text + CTA over a **full-width video background**.
-4. Feature blocks — 3 stacked sections, each a **large background image** + minimal text + CTA.
-5. Flagship location — text + 2 CTAs.
-6. "Learn More" grid — **4 content cards** (image + text).
-7. Trust badges — **4 icon benefits** (Free Shipping, Lifetime Warranty, Mindful Design, Concierge).
+## A3. Hero
+- **Carousel/slider hero** (multiple rotating slides) with left/right arrows + pause/play.
+- Slide 1: headline **"A Cleaner Kind of Clean"** + CTA **"Shop Blueland →"**.
+- Slide 2: **"Stock Up & Save with 1 Year Bundles"** + **"Shop Now →"**.
+- Large product imagery; arrow CTAs (→) on buttons.
 
-**Cards:** Image on top, bold name below, whole card clickable, white background, 3–6 column grid.
+## A4. Sections (top → bottom)
+1. **Header/nav** — full-width, logo, multi-level dropdown menus (chevron), search, account, cart. **Sticky.**
+2. **Hero carousel** (above).
+3. **Value prop** — "A Higher Standard of Clean" / "100% microplastic-free formulas" + CTA.
+4. **Bundle & Save** — "Build Your Bundle" CTA (interactive bundle builder).
+5. **Social proof** — "120K Five-Stars & Counting" + CTA.
+6. **Shop By Category** — **8 category cards in a carousel** (thumbnail + name + tagline + → arrow).
+7. **Benefits** — **4-column** (Powerfully Effective, Plastic-Free Formulas, Clean Ingredients, Better Value), each **icon + text**.
+8. **Bestsellers** — product row + "Shop all".
+9. **Press carousel** — logos (Fast Company, Oprah Daily, B Corp, TODAY) + pull quotes.
+10. **Value prop** — "A Clean the Whole Planet Can Feel" / plastic-free messaging + CTA.
+11. **Reviews carousel** — 5 customer testimonials with names, pause + nav controls.
+12. **How It Works** — large image (separate **mobile vs desktop** assets) + "HOW IT WORKS" CTA.
+13. **Certifications & Awards** — badges + CTA.
+14. **Email signup** — "Even our emails are cleaner" + consent text.
+15. **Footer** (below).
 
-**Layout:** Minimalist luxury. Full-width photographic backgrounds, contained centered text overlays, very generous whitespace, high contrast.
+## A5. Cards
+- **Category cards:** thumbnail image (centered crop) + category name + short tagline + right-arrow. Arranged in a **horizontal carousel** with arrow nav.
+- **Benefit cards:** icon + bold title + short description, 4 across.
+- **Review cards:** quote + customer name + product reference, in a carousel.
+- Clean white/light-tint backgrounds, rounded, generous padding.
 
-**Media placement:** Big hero image; one full-width video mid-page; large background images for feature blocks; product/category thumbnails in grids.
+## A6. Media Placement (images + video)
+- **Images:** hero slides, category thumbnails, bestseller products, press logos, How-It-Works graphic. Separate **mobile/desktop** image assets.
+- **Video:** the page **does use video** — 2 Shopify-CDN `.mp4` files are embedded (section/background motion). *(Surface scrape missed these; confirmed in source.)*
+
+## A7. Animations & Interactions
+- **Carousels/sliders** are the signature interaction: hero, category, press, and reviews all slide (arrow nav + pause/play).
+- **Sticky header** that persists on scroll.
+- **Multi-level dropdown** nav menus (chevron indicators).
+- **Embedded video** motion in sections.
+- Subtle hover states on cards/buttons; generally **smooth, light, not heavy** — no aggressive parallax or scroll-jacking. Motion comes from carousels + video, not flashy effects.
+
+## A8. Layout Style
+- **Grid-based** (8-col category grid, 4-col benefits), generous whitespace, **full-width sections** with contained content, alternating white / light-blue-tint backgrounds.
+- Mobile-first with dedicated mobile assets.
+- Rounded corners, soft, airy, bright.
+
+## A9. Footer
+- **3 columns:** Shop / About / Help.
+- Currency selector, **certification badges** (B Corp, Climate Neutral), copyright, contact email, legal links (Terms, Privacy, Privacy Choices), social icons (Instagram, Facebook, TikTok, LinkedIn, YouTube).
 
 ---
 
-## A2. Arrae (arrae.com)
+# PART B — Applied to Clean Bins 360 (Blueland style + our content)
 
-**Fonts (from CSS):** `Figtree` (primary sans) + `Brandon Grotesque` (sans). All sans-serif. Italics used for emphasis in taglines.
+## B1. Color Tokens (selected, Blueland-derived)
+| Token | Hex | Use |
+|---|---|---|
+| Primary blue | `#133cd1` | Buttons, links, key CTAs, headlines accents |
+| Fresh green | `#78d97e` | Eco highlights ("200°F, no chemicals"), success states |
+| Background (page) | `#ffffff` | Main background |
+| Section tint | `#f0f7ff` / `#e1f2ff` | Alternating section backgrounds |
+| Sky accent | `#a0ddff` | Illustrations / soft accents |
+| Text | `#1a1a1a`–`#333` charcoal | Body + headings |
+| Pastel pop (sparingly) | e.g. `#fff000`, `#ffd9f9` | "Most Popular" / promo tags only |
 
-**Colors (actual hex from CSS):**
-| Role | Hex |
-|---|---|
-| Page background | `#f7f5f0` (warm cream) |
-| Card / section bg | `#f3efe8`, `#f8f8f8`, `#f9f8f4` |
-| Primary text | `#3a3a3a` (charcoal), `#383635` |
-| Black | `#000000` |
-| Beige border/neutral | `#e5e1d8`, `#e0e0e0` |
-| Muted gray | `#acacac`, `#666666` |
-| Accent (minor) | `#467c99` (muted blue) |
+> Use Cleanbins' actual brand blue from their logo if it differs from `#133cd1` — confirm against the brand kit.
 
-**Hero:** Top promo banner ("JUST DROPPED | Bloat Gummies" + "SHOP NOW"). Main hero uses **product imagery side-by-side** with a tagline (italic emphasis) + free-gift promo line.
-
-**Sections (top → bottom):**
-1. Nav + currency selector.
-2. **Media-logo carousel** (Vogue, Forbes, WWD, Cosmopolitan) — social proof.
-3. Featured products — **carousel of product cards** ("Targeted Supplements for Unsexy Problems").
-4. **Bundle builder** — "Build Your Dream Routine" + "SAVE UP TO 30%" + lifestyle image.
-5. Category grid — **4 image tiles** (Best-Sellers, Fitness, Gut Health, Sleep & Mood).
-6. **Subscription section** — "Wellness on Repeat" + **icon benefits** (discount, free shipping, cashback, rewards, cancel anytime).
-7. Content hub — **4 blog cards** (image + title).
-
-**Cards:** Product image, benefit text, variant "flavor dots," "SHOP NOW" CTA, on cream backgrounds.
-
-**Layout:** Grid-based, warm/cream, minimalist, generous spacing, full-width hero, multi-column carousels, mobile-responsive.
-
-**Media placement:** Product photos in hero; lifestyle image in bundle section; image tiles in category grid; images in blog cards. Image-led (less video than Thuma).
-
----
-
-# PART B — Final Cleanbins Design (best of both)
-
-## B1. Color Palette (selected)
-Combine **Arrae's warm cream base** with **Thuma's charcoal + earthy sand/wood** tones. Warm, clean, premium, eco — fits a hot-water/eco bin-cleaning brand.
-
-| Token | Hex | Use | From |
-|---|---|---|---|
-| Background (page) | `#f7f5f0` | Main page background | Arrae |
-| Surface / cards | `#ffffff` | Cards, plan tiles | Thuma |
-| Section alt bg | `#f3efe8` | Alternating sections | Arrae |
-| Primary text | `#282829` | Headlines, body | Thuma |
-| Secondary text | `#4d4d4f` | Subtext, captions | Thuma |
-| Accent — sand/tan | `#c2a57f` | Buttons, highlights, dividers | Thuma |
-| Accent — deep brown | `#684934` | Hover states, footer | Thuma |
-| Border / neutral | `#e5e1d8` | Card borders, lines | Arrae |
-
-> Keep it to this neutral, earthy set. No bright/synthetic colors — both references deliberately avoid them.
-
-## B2. Typography (selected)
-Take **Thuma's serif+sans pairing** (more premium than Arrae's all-sans):
-- **Headlines / hero / section titles → `Yrsa` (serif)** — elegant, warm.
-- **Body, UI, buttons, nav → `Figtree` (sans)** — clean, highly readable (Arrae's body font).
-- **Labels / small CTAs → UPPERCASE** with letter-spacing (Thuma style, e.g. "SHOP THE COLLABORATION" → "SIGN UP NOW").
-- Italics allowed for emphasis in taglines (Arrae).
+## B2. Typography
+- **Poppins** site-wide (400/500/600) — matches Blueland exactly. Bold headlines, regular body, title-case headings, arrow (→) on primary CTAs.
 
 ## B3. Buttons
-- Primary: solid `#282829` background, white text, **UPPERCASE**, generous padding (Thuma). Hover → `#684934`.
-- Secondary: outline/ghost on cream, charcoal text.
-- Sand `#c2a57f` reserved for a highlighted/"Most Popular" accent.
+- Primary: solid `#133cd1`, white text, rounded, with **→** arrow (Blueland style). Hover → slightly darker blue.
+- Secondary: outline blue on white, or green for eco-related CTAs.
 
-## B4. Page Layout — Section by Section
-Selecting the strongest section from each reference for each part of the page:
-
-| # | Section | Design (source) | Media placement |
+## B4. Page Layout — Section by Section (Blueland patterns → Cleanbins content)
+| # | Section | Blueland pattern | Cleanbins content / media |
 |---|---|---|---|
-| 1 | **Announcement bar** | Rotating promo, ships/eco message (Thuma) | none |
-| 2 | **Hero** | Full-width **background image OR video** of the truck cleaning bins, centered overlaid headline (Yrsa serif) + subtext + UPPERCASE CTA "SIGN UP NOW" (Thuma hero) | **Hero = full-width image or video, text overlaid** |
-| 3 | **Media / trust strip** | Rotating **logo/review carousel** — local press, Google rating, "as seen in" (Arrae) | small logos row |
-| 4 | **Services grid** | **Image tiles** for the 4 services (Bin Cleaning, Pressure Washing, Junk Removal, Dumpster Rentals) — image + name + link (Thuma 9-tile grid, scaled to 4) | image per tile |
-| 5 | **How it works** | 3-step row with icons/short text (Thuma trust-badge style) + optional **full-width video** of the cleaning process (Thuma versatility video) | **mid-page video (process)** |
-| 6 | **Pricing / plan cards** | **Plan cards in a row** (Quarterly / Monthly / On Demand) with price tiers, "Most Popular" highlighted in sand `#c2a57f`, UPPERCASE CTA (Arrae product cards + Thuma cards) | small plan image/icon optional |
-| 7 | **Bin-count / plan builder** | "Build your plan" interactive selector w/ savings messaging (Arrae "Build Your Dream Routine" + SAVE UP TO 30%) | lifestyle image beside |
-| 8 | **Subscription benefits** | Icon-benefit row — eco process, no chemicals, cancel anytime, satisfaction guarantee (Arrae "Wellness on Repeat" icons) | icons only |
-| 9 | **Why choose us / about** | Large **background image** + minimal text + CTA (Thuma feature block) | full-width image |
-| 10 | **Content / tips hub** | **4 blog/FAQ cards** (image + title) — bin care tips, why clean bins (Arrae content hub) | image per card |
-| 11 | **Final CTA band** | Full-width sand/charcoal band, serif headline + "SIGN UP NOW" | none |
-| 12 | **Footer** | Multi-column: Services, Company, Help, newsletter signup + social icons, legal links (both — near-identical structure) | none |
+| 1 | Sticky header/nav | Sticky, dropdown menus | Logo, services dropdown, phone, **SIGN UP** button |
+| 2 | **Hero carousel** | Rotating slides + arrow CTAs | Slide 1: "360° Service, Zero Hassle" + SIGN UP; Slide 2: plan/offer. **Use `hero-loop.mp4`** in a slide (Blueland uses video) |
+| 3 | Value prop | "Higher Standard of Clean" | "A Higher Standard of Clean — 200°F water, zero chemicals, 99.9% bacteria killed" |
+| 4 | **Plan builder** | "Build Your Bundle" | "Build Your Plan" — pick plan + bin count, live price (Quarterly/Monthly/On Demand) |
+| 5 | Social proof | "120K Five-Stars" | "Trusted by 100+ local households" / Google rating |
+| 6 | **Services carousel** | 8 category cards | 4 service cards (Bin Cleaning, Pressure Washing, Junk Removal, Dumpster Rentals) — image + name + tagline + → |
+| 7 | **Benefits 4-col** | icon + text grid | Eco process · No harsh chemicals · Contactless · Satisfaction guaranteed |
+| 8 | How it works | image + CTA | 3 steps (Leave bins → Deep clean & sanitize → Deodorize & inspect); use `process-*.jpg` or process video |
+| 9 | Press / reviews | logo + reviews carousels | Local reviews carousel + any press logos |
+| 10 | Eco value prop | "Whole Planet Can Feel" | Eco/water-saving message + image |
+| 11 | Certifications | badges | Any local certifications / guarantees |
+| 12 | Email signup | "Even our emails are cleaner" | Newsletter signup |
+| 13 | Footer | 3-col + badges + social | Services / Company / Help + social + legal |
 
 ## B5. Cards (selected)
-- **Plan cards:** white `#ffffff` surface, charcoal text, price prominent, "Most Popular" badge in sand, UPPERCASE CTA. (Arrae product-card clarity + Thuma minimal styling.)
-- **Service/content cards:** image on top, serif title below, whole card clickable (Thuma).
+- **Service cards:** Blueland category-card style — image, name, short tagline, → arrow, in a carousel.
+- **Plan cards:** white, rounded, price prominent, "Most Popular" tag in a pastel pop, blue CTA with →.
+- **Review cards:** quote + name in a carousel with pause/nav.
 
-## B6. Overall Feel (selected)
-Minimalist, warm, premium, lots of whitespace, full-width imagery with contained text — **Thuma's restraint + Arrae's warm cream approachability.** Image-led, with **one or two videos** (hero + process) per Thuma.
+## B6. Animations (selected)
+- **Carousels** for hero, services, reviews (arrow nav + pause/play) — the core Blueland motion.
+- **Sticky header.**
+- **Video** in hero and/or process section (`hero-loop.mp4`).
+- Light hover states on cards/buttons. **No heavy parallax / scroll-jacking** — keep it smooth and bright like Blueland.
 
----
+## B7. Overall Feel
+Bright, clean, optimistic, **eco** — white + Blueland blue `#133cd1` + fresh green `#78d97e`, Poppins type, rounded cards, carousels, airy whitespace. Energetic and trustworthy.
 
-## B7. What We Are NOT Doing
-- No bright/synthetic colors, no busy layouts, no gradients/glassmorphism — neither reference uses them.
-- No invented sections — every section above maps to a real section on Thuma and/or Arrae.
-- Exact fonts/colors above are taken from the two sites' real CSS, not approximated.
+## B8. What We Are NOT Doing
+- No warm/cream/earthy palette, no serif fonts (those were the dropped Thuma/Arrae direction).
+- No heavy animations/parallax — Blueland keeps motion to carousels + video.
+- No invented sections — every section maps to a real Blueland section.
+- Exact fonts/colors above are taken from Blueland's real CSS, not approximated.
