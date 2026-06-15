@@ -39,6 +39,9 @@
 
   {% section 'footer' %}
 
+  {% render 'cookie-banner' %}
+
+  <script src="{{ 'lenis.min.js' | asset_url }}" defer></script>
   <script src="{{ 'theme.js' | asset_url }}" defer></script>
 </body>
 </html>

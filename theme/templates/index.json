@@ -37,7 +37,7 @@
         "tint": true,
         "eyebrow": "",
         "heading": "Residential Trash Bin Cleaning",
-        "text": "Your cans stink — but they don't have to! Curbside bin cleaning using high-pressure, 200°F water to eliminate bacteria and odors. Serving Westlake Village, Agoura Hills, Oak Park, Thousand Oaks, and Newbury Park, CA."
+        "text": "Your cans stink — but they don't have to! Never touch another dirty trash can again with our curbside bin cleaning service that will leave your bins smelling fresh and looking brand new. We use high pressure, 200°F water to eliminate bacteria, odors, and grime in minutes, all without lifting a finger. Serving Westlake Village, Agoura Hills, Oak Park, Thousand Oaks, and Newbury Park, CA."
       }
     },
     "services": {
@@ -53,11 +53,11 @@
     },
     "how_it_works": {
       "type": "how-it-works",
-      "settings": { "eyebrow": "", "heading": "Our Cleaning Process" },
+      "settings": { "eyebrow": "", "heading": "Our Trash Bin Cleaning Process" },
       "blocks": {
-        "h1": { "type": "step", "settings": { "asset_image": "step-curb.jpg", "title": "Leave Bins at the Curb", "text": "After trash collection, leave your bins at the curb — cleaning happens on your scheduled service date." } },
-        "h2": { "type": "step", "settings": { "asset_image": "step-clean.jpg", "title": "Deep Clean & Sanitize", "text": "Our truck-mounted system cleans with pressurized, high-heat water." } },
-        "h3": { "type": "step", "settings": { "asset_image": "step-deodorize.jpg", "title": "Deodorize & Inspect", "text": "We deodorize, inspect, and return your bins to the curb." } }
+        "h1": { "type": "step", "settings": { "asset_image": "step-curb.jpg", "title": "You Leave Your Bins at the Curb", "text": "Leave your bins out after collection — we provide service the very next day." } },
+        "h2": { "type": "step", "settings": { "asset_image": "step-clean.jpg", "title": "We Deep Clean & Sanitize", "text": "Our truck-mounted pressurized hot water system removes grime, grease, and bacteria." } },
+        "h3": { "type": "step", "settings": { "asset_image": "step-deodorize.jpg", "title": "We Deodorize & Inspect", "text": "We deodorize, inspect, and return your bins to the curb." } }
       },
       "block_order": ["h1", "h2", "h3"]
     },
@@ -66,7 +66,7 @@
       "settings": {
         "tint": true,
         "eyebrow": "Plans & pricing",
-        "heading": "Service Plans",
+        "heading": "Trash doesn't have to be dirty!",
         "text": "Your first service is charged on the day you sign up; future services are billed on the 1st of your service month."
       },
       "blocks": {
@@ -156,7 +156,7 @@
         "flip": true,
         "asset_image": "area-aerial.jpg",
         "eyebrow": "Where we work",
-        "heading": "Our Service Area",
+        "heading": "Proudly Serving our Neighborhood",
         "text": "Serving Westlake Village, Agoura Hills, Oak Park, Thousand Oaks, and Newbury Park, CA. Junk removal and dumpster rentals also serve Calabasas and Malibu.",
         "cta_label": "Request a Free Quote",
         "cta_url": "/pages/contact-us"
@@ -165,8 +165,8 @@
     "cta": {
       "type": "cta-band",
       "settings": {
-        "heading": "Take the First Step – Free Quote Awaits",
-        "text": "Sign up online in minutes, or call 818-925-BINS (818-925-2467).",
+        "heading": "Ready for a Cleaner Home?",
+        "text": "Start with an on demand cleaning or set up a recurring service that fits your schedule.",
         "cta_label": "Sign Up",
         "cta_url": "/pages/signup"
       }
