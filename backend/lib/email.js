@@ -17,6 +17,26 @@ export async function sendEmail({ to, subject, html }) {
   }
 }
 
+export function abandonedEmail(o) {
+  // o: { name, planName, bins, price, resumeUrl }
+  var blue = "#133cd1";
+  return '' +
+'<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
+  '<div style="background:' + blue + ';color:#fff;padding:24px;border-radius:14px 14px 0 0">' +
+    '<h1 style="margin:0;font-size:22px">Your bins are still waiting 🗑️</h1>' +
+  '</div>' +
+  '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
+    '<p>Hi ' + (o.name || 'there') + ', you were almost done signing up with Clean Bins 360 — finish in under a minute and we’ll get your bins fresh and clean.</p>' +
+    (o.planName ? '<p style="color:#555">You were looking at: <strong>' + o.planName + (o.bins ? ' · ' + o.bins + ' bins' : '') + (o.price ? ' · $' + o.price : '') + '</strong></p>' : '') +
+    '<table style="width:100%"><tbody><tr><td style="padding:14px 0 22px">' +
+      '<a href="' + (o.resumeUrl || 'https://clean-bins-360.myshopify.com/pages/signup') + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:12px 26px;border-radius:999px;display:inline-block">Finish my sign up &rarr;</a>' +
+    '</td></tr></tbody></table>' +
+    '<p style="color:#555;font-size:14px">Questions? Call <a href="tel:818-925-2467">818-925-BINS</a> or email <a href="mailto:hello@cleanbins360.com">hello@cleanbins360.com</a>.</p>' +
+    '<p style="color:#9aa3b2;font-size:12px;margin-top:20px">Clean Bins 360 · Conejo Valley, CA</p>' +
+  '</div>' +
+'</div>';
+}
+
 export function welcomeEmail(o) {
   // o: { name, planName, bins, price, isSubscription, cadence, nextBillingLabel, manageUrl }
   var blue = "#133cd1";

@@ -129,6 +129,7 @@
     steps[current].classList.add('is-active');
     pSteps.forEach(function (p, idx) { p.classList.toggle('is-active', idx <= current); });
     if (current === 3) { refreshReview(); refreshSummary(); }
+    if (current === 2) { trackLead(); } // reached payment → capture lead for abandoned-cart
     window.scrollTo({ top: root.offsetTop - 80, behavior: 'smooth' });
   }
   function validateStep(i) {
@@ -155,6 +156,20 @@
     if (!el) { el = document.createElement('p'); el.id = 'signup-status'; var nav = steps[3].querySelector('.signup__nav'); nav.parentNode.insertBefore(el, nav); }
     el.className = kind === 'error' ? 'form-error' : 'form-success';
     el.textContent = msg;
+  }
+
+  // ---- Abandoned-cart lead capture (fires when user reaches the payment step) ----
+  var leadTracked = false;
+  function trackLead() {
+    if (!BACKEND || leadTracked) return;
+    var fd = new FormData(form);
+    var email = fd.get('email');
+    if (!email) return;
+    leadTracked = true;
+    fetch(BACKEND + '/api/track-lead', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, first_name: fd.get('first_name'), plan: plan(), bins: bins() })
+    }).catch(function () { leadTracked = false; });
   }
 
   if (PK && window.Stripe) {

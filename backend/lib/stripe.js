@@ -63,6 +63,12 @@ export function productId(plan) {
   }[plan];
 }
 
+export async function findCustomerByEmail(email) {
+  if (!email) return null;
+  const list = await stripe("customers?email=" + encodeURIComponent(email) + "&limit=1");
+  return (list.data && list.data[0]) || null;
+}
+
 export function cors(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");

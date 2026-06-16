@@ -1,4 +1,4 @@
-import { stripe, priceCents, anchorTimestamp, intervalCount, productId, cors } from "../lib/stripe.js";
+import { stripe, priceCents, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail } from "../lib/email.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
@@ -21,15 +21,16 @@ export default async function handler(req, res) {
 
     const amount = priceCents(plan, bins); // server-side price (don't trust client)
 
-    // 1) Customer with all custom fields in metadata
-    const customer = await stripe("customers", "POST", {
+    // 1) Customer with all custom fields in metadata.
+    //    Reuse the abandoned-cart lead (same email) so we don't create duplicates,
+    //    and flip signup_status to "complete" so the cron stops chasing them.
+    const fields = {
       email: b.email,
       name: [b.first_name, b.last_name].filter(Boolean).join(" "),
       phone: b.phone,
       address: { line1: b.service_address, city: b.service_city, postal_code: b.service_zip, country: "US" },
-      payment_method: pm,
-      invoice_settings: { default_payment_method: pm },
       metadata: {
+        signup_status: "complete",
         plan, bins: String(bins),
         trash_day: b.trash_day || "",
         emptied_by: b.emptied_by || "",
@@ -40,7 +41,15 @@ export default async function handler(req, res) {
         referral_code: b.promo_code || "",
         source: "cleanbins360-signup",
       },
-    });
+    };
+
+    let customer = await findCustomerByEmail(b.email);
+    if (customer) {
+      await stripe("payment_methods/" + pm + "/attach", "POST", { customer: customer.id });
+      customer = await stripe("customers/" + customer.id, "POST", { ...fields, invoice_settings: { default_payment_method: pm } });
+    } else {
+      customer = await stripe("customers", "POST", { ...fields, payment_method: pm, invoice_settings: { default_payment_method: pm } });
+    }
 
     // 2) Charge the FIRST service today (on-session — customer is present)
     const pi = await stripe("payment_intents", "POST", {
