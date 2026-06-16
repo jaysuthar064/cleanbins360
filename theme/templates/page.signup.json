@@ -1,0 +1,21 @@
+{
+  "sections": {
+    "hero": {
+      "type": "page-hero",
+      "settings": {
+        "tint": true,
+        "eyebrow": "Sign Up",
+        "heading": "Sign Up for Fresh, Clean Bins",
+        "text": "Pick your plan, tell us about your service, and you're set. It takes about 2 minutes."
+      }
+    },
+    "signup": {
+      "type": "signup-flow",
+      "settings": {
+        "stripe_pk": "pk_test_51Tin3jLu6GFN1980wXRU9rbjT5422fvosoJSv8QHoZvfz7HOFiChN6u3Vp4sQIRZ4EJwZ54ZDn15JLa7N0DNNB0K00bQevnHmV",
+        "backend_url": ""
+      }
+    }
+  },
+  "order": ["hero", "signup"]
+}

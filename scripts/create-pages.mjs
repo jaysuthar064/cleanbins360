@@ -15,6 +15,7 @@ const pages = [
   ["faq", "FAQ"],
   ["contact-us", "Contact Us"],
   ["about-us", "About Us"],
+  ["signup", "Sign Up"],
 ];
 
 const versions = ["2025-07", "2025-04", "2025-10", "2025-01", "2026-01", "2024-10"];
