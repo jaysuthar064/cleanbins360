@@ -43,6 +43,7 @@ export default async function handler(req, res) {
     const pi = await stripe("payment_intents", "POST", {
       amount, currency: "usd", customer: customer.id,
       payment_method: pm, confirm: true, off_session: false,
+      automatic_payment_methods: { enabled: true, allow_redirects: "never" },
       description: `First bin cleaning service (${plan}, ${bins} bins)`,
       metadata: { plan, bins: String(bins), kind: "first_service" },
     });
