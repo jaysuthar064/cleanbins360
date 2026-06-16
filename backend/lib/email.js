@@ -52,8 +52,8 @@ export function welcomeEmail(o) {
 
   var referralBlock = o.referralCode
     ? '<div style="background:#f0f7ff;border-radius:12px;padding:16px 18px;margin:4px 0 16px">' +
-        '<p style="margin:0 0 4px;font-weight:600">Refer friends — you both save 🎁</p>' +
-        '<p style="margin:0;color:#555;font-size:14px">Share your code <strong style="color:' + blue + ';letter-spacing:1px">' + o.referralCode + '</strong> — friends get $' + (o.refereeDiscount || 10) + ' off their first service, and you get $' + (o.referrerCredit || 10) + ' in account credit.</p>' +
+        '<p style="margin:0 0 4px;font-weight:600">Spread the word 🗑️</p>' +
+        '<p style="margin:0;color:#555;font-size:14px">Your referral code: <strong style="color:' + blue + ';letter-spacing:1px">' + o.referralCode + '</strong> — share it with friends and neighbors!</p>' +
       '</div>'
     : '';
 

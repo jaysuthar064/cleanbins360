@@ -1,6 +1,6 @@
 import { stripe, priceCents, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail } from "../lib/email.js";
-import { genReferralCode, findReferrer, creditReferrer, REFEREE_DISCOUNT_CENTS, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
+import { genReferralCode, findReferrer } from "../lib/referral.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
@@ -25,14 +25,13 @@ export default async function handler(req, res) {
     // Reuse the abandoned-cart lead (same email) to avoid duplicates.
     let existing = await findCustomerByEmail(b.email);
 
-    // ---- Referral: validate code, compute referee discount ----
-    let referrer = null, discount = 0;
+    // ---- Referral TRACKING only (no reward) — record who referred whom ----
+    let referrer = null;
     if (b.promo_code) {
       referrer = await findReferrer(b.promo_code);
       if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
-      if (referrer) discount = Math.min(REFEREE_DISCOUNT_CENTS, amount - 100); // keep first charge >= $1
     }
-    const firstAmount = Math.max(amount - discount, 100);
+    const firstAmount = amount; // no referral discount
     const myReferralCode = (existing && existing.metadata && existing.metadata.referral_code) || genReferralCode(b.first_name);
 
     // 1) Customer with all custom fields + referral data in metadata
@@ -71,8 +70,8 @@ export default async function handler(req, res) {
       payment_method: pm, confirm: true, off_session: false,
       automatic_payment_methods: { enabled: true, allow_redirects: "never" },
       receipt_email: b.email,
-      description: `First bin cleaning service (${plan}, ${bins} bins)` + (discount ? ` — referral $${discount / 100} off` : ""),
-      metadata: { plan, bins: String(bins), kind: "first_service", referral_discount: String(discount) },
+      description: `First bin cleaning service (${plan}, ${bins} bins)`,
+      metadata: { plan, bins: String(bins), kind: "first_service" },
     });
 
     if (pi.status === "requires_action") {
@@ -82,18 +81,17 @@ export default async function handler(req, res) {
       return res.status(402).json({ error: "First payment could not be completed.", status: pi.status });
     }
 
-    // ---- Referral rewards: credit the referrer + bump their count ----
+    // ---- Referral tracking: bump the referrer's count (no reward) ----
     if (referrer) {
       try {
-        await creditReferrer(referrer.id, REFERRER_CREDIT_CENTS, "Referral credit — " + b.email + " signed up");
         const count = parseInt((referrer.metadata && referrer.metadata.referral_count) || "0", 10) + 1;
         await stripe("customers/" + referrer.id, "POST", { metadata: { referral_count: String(count) } });
-      } catch (e) { /* reward failure shouldn't fail the signup */ }
+      } catch (e) { /* tracking failure shouldn't fail the signup */ }
     }
 
     const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
     const manageUrl = base + "/api/portal-session?customer=" + customer.id;
-    const emailExtras = { referralCode: myReferralCode, refereeDiscount: REFEREE_DISCOUNT_CENTS / 100, referrerCredit: REFERRER_CREDIT_CENTS / 100 };
+    const emailExtras = { referralCode: myReferralCode };
 
     // 3) On Demand = one-time only, no subscription
     if (plan === "ondemand") {
