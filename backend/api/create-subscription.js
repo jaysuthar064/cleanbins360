@@ -1,5 +1,6 @@
 import { stripe, priceCents, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail } from "../lib/email.js";
+import { genReferralCode, findReferrer, creditReferrer, REFEREE_DISCOUNT_CENTS, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
@@ -21,9 +22,20 @@ export default async function handler(req, res) {
 
     const amount = priceCents(plan, bins); // server-side price (don't trust client)
 
-    // 1) Customer with all custom fields in metadata.
-    //    Reuse the abandoned-cart lead (same email) so we don't create duplicates,
-    //    and flip signup_status to "complete" so the cron stops chasing them.
+    // Reuse the abandoned-cart lead (same email) to avoid duplicates.
+    let existing = await findCustomerByEmail(b.email);
+
+    // ---- Referral: validate code, compute referee discount ----
+    let referrer = null, discount = 0;
+    if (b.promo_code) {
+      referrer = await findReferrer(b.promo_code);
+      if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
+      if (referrer) discount = Math.min(REFEREE_DISCOUNT_CENTS, amount - 100); // keep first charge >= $1
+    }
+    const firstAmount = Math.max(amount - discount, 100);
+    const myReferralCode = (existing && existing.metadata && existing.metadata.referral_code) || genReferralCode(b.first_name);
+
+    // 1) Customer with all custom fields + referral data in metadata
     const fields = {
       email: b.email,
       name: [b.first_name, b.last_name].filter(Boolean).join(" "),
@@ -38,50 +50,61 @@ export default async function handler(req, res) {
         gate_code: b.gate_code || "",
         instructions: b.instructions || "",
         service_address: [b.service_address, b.service_city, b.service_zip].filter(Boolean).join(", "),
-        referral_code: b.promo_code || "",
+        referral_code: myReferralCode,                                          // their OWN shareable code
+        referred_by_code: referrer ? String(b.promo_code).trim().toUpperCase() : "",
+        referred_by: referrer ? referrer.id : "",
         source: "cleanbins360-signup",
       },
     };
 
-    let customer = await findCustomerByEmail(b.email);
-    if (customer) {
-      await stripe("payment_methods/" + pm + "/attach", "POST", { customer: customer.id });
-      customer = await stripe("customers/" + customer.id, "POST", { ...fields, invoice_settings: { default_payment_method: pm } });
+    let customer;
+    if (existing) {
+      await stripe("payment_methods/" + pm + "/attach", "POST", { customer: existing.id });
+      customer = await stripe("customers/" + existing.id, "POST", { ...fields, invoice_settings: { default_payment_method: pm } });
     } else {
       customer = await stripe("customers", "POST", { ...fields, payment_method: pm, invoice_settings: { default_payment_method: pm } });
     }
 
-    // 2) Charge the FIRST service today (on-session — customer is present)
+    // 2) Charge the FIRST service today (discount applied if referred)
     const pi = await stripe("payment_intents", "POST", {
-      amount, currency: "usd", customer: customer.id,
+      amount: firstAmount, currency: "usd", customer: customer.id,
       payment_method: pm, confirm: true, off_session: false,
       automatic_payment_methods: { enabled: true, allow_redirects: "never" },
-      receipt_email: b.email, // Stripe sends its receipt to this address
-      description: `First bin cleaning service (${plan}, ${bins} bins)`,
-      metadata: { plan, bins: String(bins), kind: "first_service" },
+      receipt_email: b.email,
+      description: `First bin cleaning service (${plan}, ${bins} bins)` + (discount ? ` — referral $${discount / 100} off` : ""),
+      metadata: { plan, bins: String(bins), kind: "first_service", referral_discount: String(discount) },
     });
 
     if (pi.status === "requires_action") {
-      // 3D Secure needed — return client secret for the frontend to handle
       return res.status(200).json({ requiresAction: true, clientSecret: pi.client_secret, customerId: customer.id });
     }
     if (pi.status !== "succeeded") {
       return res.status(402).json({ error: "First payment could not be completed.", status: pi.status });
     }
 
+    // ---- Referral rewards: credit the referrer + bump their count ----
+    if (referrer) {
+      try {
+        await creditReferrer(referrer.id, REFERRER_CREDIT_CENTS, "Referral credit — " + b.email + " signed up");
+        const count = parseInt((referrer.metadata && referrer.metadata.referral_count) || "0", 10) + 1;
+        await stripe("customers/" + referrer.id, "POST", { metadata: { referral_count: String(count) } });
+      } catch (e) { /* reward failure shouldn't fail the signup */ }
+    }
+
     const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
     const manageUrl = base + "/api/portal-session?customer=" + customer.id;
+    const emailExtras = { referralCode: myReferralCode, refereeDiscount: REFEREE_DISCOUNT_CENTS / 100, referrerCredit: REFERRER_CREDIT_CENTS / 100 };
 
     // 3) On Demand = one-time only, no subscription
     if (plan === "ondemand") {
       await sendEmail({
         to: b.email, subject: "Welcome to Clean Bins 360 🎉",
-        html: welcomeEmail({ name: b.first_name, planName: PLAN_NAMES.ondemand, bins, price: amount / 100, isSubscription: false, manageUrl }),
+        html: welcomeEmail({ name: b.first_name, planName: PLAN_NAMES.ondemand, bins, price: firstAmount / 100, isSubscription: false, manageUrl, ...emailExtras }),
       });
-      return res.status(200).json({ ok: true, customerId: customer.id, paymentIntentId: pi.id, subscription: null });
+      return res.status(200).json({ ok: true, customerId: customer.id, paymentIntentId: pi.id, subscription: null, referralCode: myReferralCode });
     }
 
-    // 4) Recurring subscription anchored to the 1st of the service month
+    // 4) Recurring subscription anchored to the 1st of the service month (full price; discount is first-service only)
     const subscription = await stripe("subscriptions", "POST", {
       customer: customer.id,
       items: [{
@@ -92,8 +115,8 @@ export default async function handler(req, res) {
           recurring: { interval: "month", interval_count: intervalCount(plan) },
         },
       }],
-      billing_cycle_anchor: anchorTimestamp(plan), // future 1st-of-month -> first recurring charge then
-      proration_behavior: "none",                  // no charge now; first service already charged above
+      billing_cycle_anchor: anchorTimestamp(plan),
+      proration_behavior: "none",
       default_payment_method: pm,
       metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
     });
@@ -103,9 +126,9 @@ export default async function handler(req, res) {
     await sendEmail({
       to: b.email, subject: "Welcome to Clean Bins 360 🎉",
       html: welcomeEmail({
-        name: b.first_name, planName: PLAN_NAMES[plan], bins, price: amount / 100,
+        name: b.first_name, planName: PLAN_NAMES[plan], bins, price: firstAmount / 100,
         isSubscription: true, cadence: plan === "monthly" ? "monthly" : "quarterly",
-        nextBillingLabel: nextLabel, manageUrl,
+        nextBillingLabel: nextLabel, manageUrl, ...emailExtras,
       }),
     });
 
@@ -115,6 +138,7 @@ export default async function handler(req, res) {
       paymentIntentId: pi.id,
       subscriptionId: subscription.id,
       nextBilling: subscription.billing_cycle_anchor,
+      referralCode: myReferralCode,
     });
   } catch (err) {
     return res.status(400).json({ error: err.message || "Something went wrong." });
