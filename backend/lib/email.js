@@ -17,6 +17,34 @@ export async function sendEmail({ to, subject, html }) {
   }
 }
 
+export function paymentFailedEmail(o) {
+  var blue = "#133cd1";
+  return '' +
+'<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
+  '<div style="background:#b5402f;color:#fff;padding:24px;border-radius:14px 14px 0 0"><h1 style="margin:0;font-size:22px">Payment issue — action needed</h1></div>' +
+  '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
+    '<p>Hi ' + (o.name || 'there') + ', we couldn’t process the payment for your upcoming Clean Bins 360 service. This usually means your card expired or was declined.</p>' +
+    '<p>Please update your payment method so we can keep your service running:</p>' +
+    '<table style="width:100%"><tbody><tr><td style="padding:8px 0 22px"><a href="' + (o.manageUrl || '#') + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:12px 26px;border-radius:999px;display:inline-block">Update payment method &rarr;</a></td></tr></tbody></table>' +
+    '<p style="color:#555;font-size:14px">We’ll automatically retry the charge. Questions? Call <a href="tel:818-925-2467">818-925-BINS</a> or email <a href="mailto:hello@cleanbins360.com">hello@cleanbins360.com</a>.</p>' +
+    '<p style="color:#9aa3b2;font-size:12px;margin-top:20px">Clean Bins 360 · Conejo Valley, CA</p>' +
+  '</div></div>';
+}
+
+export function subscriptionCancelledEmail(o) {
+  var blue = "#133cd1";
+  return '' +
+'<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
+  '<div style="background:' + blue + ';color:#fff;padding:24px;border-radius:14px 14px 0 0"><h1 style="margin:0;font-size:22px">Your subscription was cancelled</h1></div>' +
+  '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
+    '<p>Hi ' + (o.name || 'there') + ', your Clean Bins 360 subscription has been cancelled and won’t renew. Any service you’ve already paid for will still be completed.</p>' +
+    '<p>Changed your mind? You can sign up again anytime:</p>' +
+    '<table style="width:100%"><tbody><tr><td style="padding:8px 0 22px"><a href="https://clean-bins-360.myshopify.com/pages/signup" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:12px 26px;border-radius:999px;display:inline-block">Sign up again &rarr;</a></td></tr></tbody></table>' +
+    '<p style="color:#555;font-size:14px">Thanks for being a customer! Questions? Call <a href="tel:818-925-2467">818-925-BINS</a>.</p>' +
+    '<p style="color:#9aa3b2;font-size:12px;margin-top:20px">Clean Bins 360 · Conejo Valley, CA</p>' +
+  '</div></div>';
+}
+
 export function abandonedEmail(o) {
   // o: { name, planName, bins, price, resumeUrl }
   var blue = "#133cd1";
