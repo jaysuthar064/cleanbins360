@@ -1,4 +1,7 @@
 import { stripe, priceCents, anchorTimestamp, intervalCount, productId, cors } from "../lib/stripe.js";
+import { sendEmail, welcomeEmail } from "../lib/email.js";
+
+const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
 export default async function handler(req, res) {
   cors(res);
@@ -44,6 +47,7 @@ export default async function handler(req, res) {
       amount, currency: "usd", customer: customer.id,
       payment_method: pm, confirm: true, off_session: false,
       automatic_payment_methods: { enabled: true, allow_redirects: "never" },
+      receipt_email: b.email, // Stripe sends its receipt to this address
       description: `First bin cleaning service (${plan}, ${bins} bins)`,
       metadata: { plan, bins: String(bins), kind: "first_service" },
     });
@@ -56,8 +60,15 @@ export default async function handler(req, res) {
       return res.status(402).json({ error: "First payment could not be completed.", status: pi.status });
     }
 
+    const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
+    const manageUrl = base + "/api/portal-session?customer=" + customer.id;
+
     // 3) On Demand = one-time only, no subscription
     if (plan === "ondemand") {
+      await sendEmail({
+        to: b.email, subject: "Welcome to Clean Bins 360 🎉",
+        html: welcomeEmail({ name: b.first_name, planName: PLAN_NAMES.ondemand, bins, price: amount / 100, isSubscription: false, manageUrl }),
+      });
       return res.status(200).json({ ok: true, customerId: customer.id, paymentIntentId: pi.id, subscription: null });
     }
 
@@ -76,6 +87,17 @@ export default async function handler(req, res) {
       proration_behavior: "none",                  // no charge now; first service already charged above
       default_payment_method: pm,
       metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
+    });
+
+    const nextLabel = new Date(subscription.billing_cycle_anchor * 1000)
+      .toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+    await sendEmail({
+      to: b.email, subject: "Welcome to Clean Bins 360 🎉",
+      html: welcomeEmail({
+        name: b.first_name, planName: PLAN_NAMES[plan], bins, price: amount / 100,
+        isSubscription: true, cadence: plan === "monthly" ? "monthly" : "quarterly",
+        nextBillingLabel: nextLabel, manageUrl,
+      }),
     });
 
     return res.status(200).json({
