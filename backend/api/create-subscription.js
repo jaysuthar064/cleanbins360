@@ -1,6 +1,7 @@
 import { stripe, priceCents, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail } from "../lib/email.js";
 import { genReferralCode, findReferrer } from "../lib/referral.js";
+import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
@@ -88,6 +89,16 @@ export default async function handler(req, res) {
         await stripe("customers/" + referrer.id, "POST", { metadata: { referral_count: String(count) } });
       } catch (e) { /* tracking failure shouldn't fail the signup */ }
     }
+
+    // ---- Create + link a Shopify customer (enables login + dashboard) ----
+    try {
+      const shopCust = await findOrCreateShopifyCustomer({ email: b.email, first_name: b.first_name, last_name: b.last_name, phone: b.phone });
+      if (shopCust) {
+        await linkStripeOnShopify(shopCust.id, customer.id);
+        await stripe("customers/" + customer.id, "POST", { metadata: { shopify_customer_id: String(shopCust.id) } });
+        await sendAccountInvite(shopCust.id); // lets them set a password + log in
+      }
+    } catch (e) { /* don't fail the signup if Shopify linking has an issue */ }
 
     const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
     const manageUrl = base + "/api/portal-session?customer=" + customer.id;

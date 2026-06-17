@@ -25,6 +25,7 @@
       <nav class="site-nav site-nav--right" aria-label="Secondary">
         <a href="/pages/faq">FAQ</a>
         <a href="/pages/contact-us">Contact Us</a>
+        <a href="{{ routes.account_url }}">{% if customer %}Account{% else %}Log in{% endif %}</a>
       </nav>
       <a class="btn btn--primary btn--sm" href="{{ section.settings.signup_url | default: '/pages/signup' }}">
         {{ section.settings.signup_label }} <span class="arrow">&rarr;</span>
@@ -42,6 +43,7 @@
     <a class="mobile-nav__sub" href="/pages/dumpster-rentals">Dumpster Rentals</a>
     <a href="/pages/faq">FAQ</a>
     <a href="/pages/contact-us">Contact Us</a>
+    <a href="{{ routes.account_url }}">{% if customer %}My Account{% else %}Log in{% endif %}</a>
     {%- if settings.phone != blank -%}<a href="{{ settings.phone_link }}">Call {{ settings.phone }}</a>{%- endif -%}
   </nav>
 </header>

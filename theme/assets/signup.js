@@ -79,20 +79,19 @@
     }).join('');
   }
 
-  // ---- Service-area ZIP check ----
+  // ---- Service-area ZIP check (dropdown of in-area ZIPs) ----
   var zipInput = document.getElementById('service-zip');
   var zipMsg = root.querySelector('[data-zip-msg]');
   if (zipInput) {
-    zipInput.addEventListener('input', function () {
-      var v = zipInput.value.replace(/\D/g, '').slice(0, 5);
-      zipInput.value = v;
-      if (v.length < 5) { zipMsg.textContent = ''; zipMsg.className = 'zip-msg'; return; }
-      if (ZIPS.indexOf(v) !== -1) {
+    zipInput.addEventListener('change', function () {
+      var v = zipInput.value;
+      if (!v) { zipMsg.textContent = ''; zipMsg.className = 'zip-msg'; return; }
+      if (v === 'other') {
+        zipMsg.textContent = 'Sorry, that’s outside our current service area. Call 818-925-BINS — we’re always expanding!';
+        zipMsg.className = 'zip-msg zip-msg--warn';
+      } else {
         zipMsg.textContent = '✓ Great — we service your area!';
         zipMsg.className = 'zip-msg zip-msg--ok';
-      } else {
-        zipMsg.textContent = 'Sorry, this ZIP is outside our current service area. Contact us and we’ll see what we can do.';
-        zipMsg.className = 'zip-msg zip-msg--warn';
       }
     });
   }

@@ -48,7 +48,7 @@
               <input type="radio" name="plan" value="ondemand">
               <span class="plan-select__card">
                 <span class="plan-select__name">On Demand</span>
-                <span class="plan-select__price" data-plan-price="ondemand">$130</span>
+                <span class="plan-select__price" data-plan-price="ondemand">$65</span>
                 <span class="plan-select__meta">$65 per bin · 2-bin minimum · no commitment</span>
               </span>
             </label>
@@ -84,7 +84,14 @@
             <div class="field"><label>City *</label><input type="text" name="service_city" required></div>
             <div class="field">
               <label>ZIP code *</label>
-              <input type="text" name="service_zip" id="service-zip" inputmode="numeric" maxlength="5" required>
+              <select name="service_zip" id="service-zip" required>
+                <option value="">Select your ZIP…</option>
+                {%- assign ziplist = zips | split: ',' -%}
+                {%- for z in ziplist -%}
+                  <option value="{{ z | strip }}">{{ z | strip }}</option>
+                {%- endfor -%}
+                <option value="other">My ZIP isn't listed</option>
+              </select>
               <p class="zip-msg" data-zip-msg></p>
             </div>
           </div>
@@ -118,7 +125,7 @@
                 <option>TV Commercial</option><option>Sponsorship</option>
               </select>
             </div>
-            <div class="field"><label>Gate code / access</label><input type="text" name="gate_code"></div>
+            <div class="field"><label>Gate code / access (optional)</label><input type="text" name="gate_code"></div>
           </div>
 
           <div class="field"><label>Special instructions (optional)</label><textarea name="instructions" rows="2"></textarea></div>
@@ -204,7 +211,7 @@
 </section>
 
 {%- if section.settings.stripe_pk != blank -%}
-  <script src="https://js.stripe.com/v3/"></script>
+  <script src="https://js.stripe.com/v3/" defer></script>
 {%- endif -%}
 <script src="{{ 'signup.js' | asset_url }}" defer></script>
 
