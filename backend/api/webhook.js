@@ -27,7 +27,7 @@ export default async function handler(req, res) {
       if (email) {
         await sendEmail({
           to: email, subject: "Payment issue — please update your card",
-          html: paymentFailedEmail({ name: name, manageUrl: base + "/api/portal-session?customer=" + obj.customer }),
+          html: paymentFailedEmail({ name: name, manageUrl: "https://clean-bins-360.myshopify.com/pages/account" }),
         });
       }
     } else if (event.type === "customer.subscription.deleted") {

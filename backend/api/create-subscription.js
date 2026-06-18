@@ -105,7 +105,7 @@ export default async function handler(req, res) {
     } catch (e) { /* don't fail the signup if Shopify linking has an issue */ }
 
     const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
-    const manageUrl = base + "/api/portal-session?customer=" + customer.id;
+    const manageUrl = "https://clean-bins-360.myshopify.com/pages/account"; // log in, then manage (no direct id-based access)
     const emailExtras = { referralCode: myReferralCode };
 
     // 3) On Demand = one-time only, no subscription
