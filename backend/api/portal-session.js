@@ -1,20 +1,27 @@
 import { stripe, cors } from "../lib/stripe.js";
+import { verifySession, getCookie } from "../lib/auth.js";
 
-// Returns a Stripe-hosted Billing Portal URL for a customer (by email or customer id).
-// Lets customers update their card, view invoices, and cancel — no portal on the website.
+// Returns a Stripe-hosted Billing Portal URL for a customer.
+// Most secure path: a logged-in dashboard session (cookie) — we use THAT customer id, never a client-passed one.
+// Fallback: emailed link with ?customer= (sent only to the customer's own email).
 export default async function handler(req, res) {
   cors(res);
   if (req.method === "OPTIONS") return res.status(204).end();
 
-  // GET → clickable link (e.g. from emails): /api/portal-session?customer=cus_xxx → 302 redirect to Stripe
   const isGet = req.method === "GET";
   if (req.method !== "POST" && !isGet) return res.status(405).json({ error: "Method not allowed" });
 
   try {
     const src = isGet ? (req.query || {}) : (typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {}));
-    const returnUrl = src.return_url || "https://clean-bins-360.myshopify.com/";
 
-    let customerId = src.customer_id || src.customer;
+    // 1) Prefer the authenticated session (dashboard) — can't be spoofed
+    const sess = verifySession(getCookie(req, "cb_session"));
+    let customerId = sess && sess.cid;
+    let returnUrl = src.return_url || "https://clean-bins-360.myshopify.com/";
+    if (customerId) returnUrl = "https://" + (req.headers.host || "cleanbins360.vercel.app") + "/api/dashboard";
+
+    // 2) Fallback: emailed link / explicit lookup
+    if (!customerId) customerId = src.customer_id || src.customer;
     if (!customerId && src.email) {
       const list = await stripe("customers?email=" + encodeURIComponent(src.email) + "&limit=1");
       if (list.data && list.data.length) customerId = list.data[0].id;

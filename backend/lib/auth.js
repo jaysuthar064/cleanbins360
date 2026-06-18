@@ -1,0 +1,46 @@
+import crypto from "node:crypto";
+
+// HMAC-signed tokens (no DB). AUTH_SECRET must be a long random string (Vercel env).
+const SECRET = process.env.AUTH_SECRET || "";
+
+function b64url(s) { return Buffer.from(s).toString("base64url"); }
+function unb64url(s) { return Buffer.from(s, "base64url").toString(); }
+function sign(data) { return crypto.createHmac("sha256", SECRET).update(data).digest("base64url"); }
+function safeEq(a, b) {
+  const ba = Buffer.from(a || ""), bb = Buffer.from(b || "");
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
+function makeToken(obj, ttlSec) {
+  const payload = b64url(JSON.stringify({ ...obj, exp: Math.floor(Date.now() / 1000) + ttlSec }));
+  return payload + "." + sign(payload);
+}
+function readToken(token) {
+  if (!token || !SECRET) return null;
+  const i = token.lastIndexOf(".");
+  if (i < 0) return null;
+  const payload = token.slice(0, i), sig = token.slice(i + 1);
+  if (!safeEq(sign(payload), sig)) return null;
+  let data; try { data = JSON.parse(unb64url(payload)); } catch { return null; }
+  if (!data.exp || data.exp < Math.floor(Date.now() / 1000)) return null;
+  return data;
+}
+
+// Magic link token (short-lived, carries a one-time nonce we also store on the Stripe customer)
+export function makeMagicToken(customerId, nonce, ttlSec = 900) { return makeToken({ t: "magic", cid: customerId, n: nonce }, ttlSec); }
+export function verifyMagicToken(token) { const d = readToken(token); return d && d.t === "magic" ? d : null; }
+
+// Session cookie token
+export function makeSession(customerId, ttlSec = 7200) { return makeToken({ t: "sess", cid: customerId }, ttlSec); }
+export function verifySession(val) { const d = readToken(val); return d && d.t === "sess" ? d : null; }
+
+export function sessionCookie(value, maxAge = 7200) {
+  return "cb_session=" + encodeURIComponent(value) + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=" + maxAge;
+}
+export function clearCookie() { return "cb_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"; }
+
+export function getCookie(req, name) {
+  const h = req.headers.cookie || "";
+  const m = h.match(new RegExp("(?:^|; )" + name + "=([^;]+)"));
+  return m ? decodeURIComponent(m[1]) : null;
+}
