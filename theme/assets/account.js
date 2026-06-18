@@ -1,10 +1,13 @@
 /* Clean Bins 360 — account login (magic link + password error display) */
 (function () {
   'use strict';
-  // show password-login failure (redirected back with ?error=1)
-  if (/[?&]error=1/.test(location.search)) {
-    var err = document.getElementById('account-error');
-    if (err) err.style.display = 'block';
+  // show password-login failure / rate-limit (redirected back with ?error=...)
+  var err = document.getElementById('account-error');
+  if (err && /[?&]error=rate/.test(location.search)) {
+    err.textContent = 'Too many attempts. Please wait a few minutes and try again.';
+    err.style.display = 'block';
+  } else if (err && /[?&]error=1/.test(location.search)) {
+    err.style.display = 'block';
   }
   var f = document.getElementById('account-login-form');
   if (!f) return;

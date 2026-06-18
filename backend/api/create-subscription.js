@@ -3,6 +3,7 @@ import { sendEmail, welcomeEmail } from "../lib/email.js";
 import { genReferralCode, findReferrer } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
 import { hashPassword } from "../lib/auth.js";
+import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
@@ -12,6 +13,9 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
   try {
+    const rl = await rateLimit("signup:" + clientIp(req), 15, 3600);
+    if (!rl.allowed) return res.status(429).json({ error: "Too many attempts. Please try again in a little while." });
+
     const b = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
     const plan = ["monthly", "quarterly", "ondemand"].includes(b.plan) ? b.plan : null;
     const bins = parseInt(b.bins, 10) || 0;
