@@ -122,7 +122,9 @@
   });
 
   // ---- Step navigation ----
+  var done = false;
   function show(i) {
+    if (done || !steps[current]) return;
     steps[current].classList.remove('is-active');
     current = Math.max(0, Math.min(steps.length - 1, i));
     steps[current].classList.add('is-active');
@@ -138,12 +140,24 @@
     }
     return true;
   }
+  // Each "Continue" pushes a history entry, so the BROWSER Back button (and the in-form Back)
+  // returns to the previous step instead of leaving the page to the homepage.
   root.querySelectorAll('[data-next]').forEach(function (b) {
-    b.addEventListener('click', function () { if (validateStep(current)) show(current + 1); });
+    b.addEventListener('click', function () {
+      if (!validateStep(current)) return;
+      var n = Math.min(steps.length - 1, current + 1);
+      show(n);
+      history.pushState({ cbStep: n }, '', '#step-' + (n + 1));
+    });
   });
   root.querySelectorAll('[data-prev]').forEach(function (b) {
-    b.addEventListener('click', function () { show(current - 1); });
+    b.addEventListener('click', function () { history.back(); }); // same as browser Back → previous step
   });
+  window.addEventListener('popstate', function (e) {
+    var s = (e.state && typeof e.state.cbStep === 'number') ? e.state.cbStep : 0;
+    show(s);
+  });
+  history.replaceState({ cbStep: 0 }, '', location.pathname + location.search);
 
   // ---- Stripe setup ----
   var PK = root.dataset.pk || '';
@@ -209,6 +223,7 @@
   }
 
   function showSuccess(data) {
+    done = true;
     var box = root.querySelector('.signup__form');
     box.innerHTML = '<div class="signup__done"><h2>You’re all set! 🎉</h2>' +
       '<p>Thanks for signing up with Clean Bins 360. A confirmation is on its way to your email, and we’ll schedule your first service shortly.</p>' +
