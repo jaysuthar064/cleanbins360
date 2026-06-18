@@ -31,6 +31,7 @@ export default async function handler(req, res) {
   const active = (subs.data || []).filter((s) => s.status !== "canceled");
   const cardStr = pm && pm.card ? (pm.card.brand.replace(/^\w/, (x) => x.toUpperCase()) + " ···· " + pm.card.last4) : "—";
   const first = (c.name || "there").split(" ")[0];
+  const initials = ((c.name || "?").trim().split(/\s+/).map((w) => w[0] || "").slice(0, 2).join("") || "?").toUpperCase();
 
   // Primary billing insight (from the first active subscription)
   const s0 = active[0];
@@ -72,10 +73,18 @@ export default async function handler(req, res) {
 a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
 .muted{color:var(--soft)}.small{font-size:.85rem}.ta-r{text-align:right}
 .eyebrow{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--soft);font-weight:600;margin-bottom:6px}
-.bar{background:#fff;border-bottom:1px solid var(--bd)}
-.bar__in{max-width:880px;margin:0 auto;padding:16px 22px;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.bar img{height:36px;display:block}
-.bar__r{display:flex;align-items:center;gap:18px}
+.bar{background:#fff;border-bottom:1px solid var(--bd);position:sticky;top:0;z-index:10}
+.bar__in{max-width:880px;margin:0 auto;padding:12px 22px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.bar__logo img{height:34px;display:block}
+.bar__r{display:flex;align-items:center;gap:16px}
+.bar__back{color:var(--soft);font-size:.88rem;font-weight:500}
+.bar__back:hover{color:var(--blue);text-decoration:none}
+.acct{display:flex;align-items:center;gap:9px;padding-left:16px;border-left:1px solid var(--bd)}
+.avatar{width:32px;height:32px;border-radius:50%;background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:center;font-size:.8rem;font-weight:600;flex:none}
+.acct__name{font-weight:600;font-size:.92rem}
+.logout{color:var(--soft);font-size:.88rem;font-weight:500}
+.logout:hover{color:#b5402f;text-decoration:none}
+@media(max-width:560px){.bar__back,.acct__name{display:none}}
 .wrap{max-width:880px;margin:0 auto;padding:34px 22px 64px}
 h1{font-size:1.5rem;margin:0 0 22px;font-weight:600}
 .btn{display:inline-flex;align-items:center;gap:8px;background:var(--blue);color:#fff;font-weight:600;padding:12px 22px;border-radius:10px;border:none;cursor:pointer;font-family:inherit;font-size:.95rem;transition:.15s;white-space:nowrap}
@@ -105,8 +114,12 @@ td{padding:12px 0;border-top:1px solid var(--bd)}
 @media(max-width:760px){.grid{grid-template-columns:1fr}h1{font-size:1.3rem}}
 </style></head><body>
 <div class="bar"><div class="bar__in">
-  <a href="https://clean-bins-360.myshopify.com/"><img src="${LOGO}" alt="Clean Bins 360"></a>
-  <div class="bar__r"><span class="muted small">${esc(c.email)}</span><a class="btn--link" href="/api/auth-logout">Log out</a></div>
+  <a class="bar__logo" href="https://clean-bins-360.myshopify.com/"><img src="${LOGO}" alt="Clean Bins 360"></a>
+  <div class="bar__r">
+    <a class="bar__back" href="https://clean-bins-360.myshopify.com/"><span aria-hidden="true">&larr;</span> Back to site</a>
+    <div class="acct"><span class="avatar">${esc(initials)}</span><span class="acct__name">${esc(first)}</span></div>
+    <a class="logout" href="/api/auth-logout">Log out</a>
+  </div>
 </div></div>
 <div class="wrap">
   <h1>Welcome back, ${esc(first)}</h1>

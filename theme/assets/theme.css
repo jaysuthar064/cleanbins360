@@ -518,3 +518,35 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .form-success { background: #eef9ef; color: #2c6e34; padding: 12px 16px; border-radius: 10px; }
 .form-error { background: #fdecec; color: #b5402f; padding: 12px 16px; border-radius: 10px; }
 @media (max-width: 800px) { .contact-forms { grid-template-columns: 1fr; } }
+
+/* ============================================================
+   Responsive polish (mobile-first refinements)
+   ============================================================ */
+@media (max-width: 768px) {
+  :root { --section-y: clamp(40px, 9vw, 64px); }
+  .container { padding-left: 18px; padding-right: 18px; }
+  h1 { font-size: clamp(1.8rem, 7vw, 2.4rem); }
+  h2 { font-size: clamp(1.4rem, 5.5vw, 2rem); }
+  h3 { font-size: clamp(1.1rem, 4vw, 1.4rem); }
+  /* hero buttons stack full-width (override inline margin) */
+  .hero__content .btn { width: 100%; margin: 0 0 10px !important; justify-content: center; }
+  .hero__content { padding: 26px 18px; }
+  .page-hero .btn { width: 100%; margin: 6px 0 0 !important; justify-content: center; }
+  /* wide tables (legal pages) scroll instead of overflowing */
+  .rte table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  /* tighten cards + sections */
+  .card { border-radius: var(--radius); }
+  .section { padding: var(--section-y) 0; }
+}
+@media (max-width: 480px) {
+  .container { padding-left: 14px; padding-right: 14px; }
+  .btn { padding: 12px 20px; font-size: .95rem; }
+  .plan-card { padding: 26px 18px; }
+  .plan-card__price { font-size: 2.2rem; }
+  .gallery { gap: 14px; }
+  .signup__progress { gap: 6px; }
+  .signup__progress-step { padding: 7px 11px; font-size: .82rem; }
+  .signup__progress-step span { width: 19px; height: 19px; }
+  .auth-card { padding: 22px 18px; }
+  .cookie-banner__inner { padding: 14px 16px; }
+}
