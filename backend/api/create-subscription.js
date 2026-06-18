@@ -2,6 +2,7 @@ import { stripe, priceCents, anchorTimestamp, intervalCount, productId, findCust
 import { sendEmail, welcomeEmail } from "../lib/email.js";
 import { genReferralCode, findReferrer } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
+import { hashPassword } from "../lib/auth.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
@@ -34,6 +35,8 @@ export default async function handler(req, res) {
     }
     const firstAmount = amount; // no referral discount
     const myReferralCode = (existing && existing.metadata && existing.metadata.referral_code) || genReferralCode(b.first_name);
+    // account password (for login) — hash now; keep existing if not re-supplied
+    const pwHash = b.password ? hashPassword(b.password) : ((existing && existing.metadata && existing.metadata.pw) || "");
 
     // 1) Customer with all custom fields + referral data in metadata
     const fields = {
@@ -43,6 +46,7 @@ export default async function handler(req, res) {
       address: { line1: b.service_address, city: b.service_city, postal_code: b.service_zip, country: "US" },
       metadata: {
         signup_status: "complete",
+        pw: pwHash,
         plan, bins: String(bins),
         trash_day: b.trash_day || "",
         emptied_by: b.emptied_by || "",

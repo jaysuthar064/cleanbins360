@@ -414,6 +414,8 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .auth-card { max-width: 440px; background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 36px; }
 .auth-card h1 { margin-top: 0; }
 .auth-alt { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--color-border); color: var(--color-text-soft); }
+.auth-divider { display: flex; align-items: center; gap: 12px; margin: 20px 0; color: var(--color-text-soft); font-size: .85rem; }
+.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--color-border); }
 .account-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 @media (max-width: 480px) { .auth-card { padding: 24px; } }
 

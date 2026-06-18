@@ -1,6 +1,11 @@
-/* Clean Bins 360 — account login link request */
+/* Clean Bins 360 — account login (magic link + password error display) */
 (function () {
   'use strict';
+  // show password-login failure (redirected back with ?error=1)
+  if (/[?&]error=1/.test(location.search)) {
+    var err = document.getElementById('account-error');
+    if (err) err.style.display = 'block';
+  }
   var f = document.getElementById('account-login-form');
   if (!f) return;
   var msg = document.getElementById('account-login-msg');

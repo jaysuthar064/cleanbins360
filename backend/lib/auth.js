@@ -39,6 +39,21 @@ export function sessionCookie(value, maxAge = 7200) {
 }
 export function clearCookie() { return "cb_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"; }
 
+// ---- Password hashing (scrypt; stored as scrypt:salt:hash in Stripe metadata) ----
+export function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(String(pw), salt, 64).toString("hex");
+  return "scrypt:" + salt + ":" + hash;
+}
+export function verifyPassword(pw, stored) {
+  if (!stored || stored.indexOf("scrypt:") !== 0) return false;
+  const parts = stored.split(":");
+  if (parts.length !== 3) return false;
+  const test = crypto.scryptSync(String(pw), parts[1], 64).toString("hex");
+  const a = Buffer.from(test, "hex"), b = Buffer.from(parts[2], "hex");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function getCookie(req, name) {
   const h = req.headers.cookie || "";
   const m = h.match(new RegExp("(?:^|; )" + name + "=([^;]+)"));

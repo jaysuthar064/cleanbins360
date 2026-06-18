@@ -201,7 +201,7 @@
     return {
       plan: plan(), bins: bins(), payment_method_id: pmId,
       first_name: fd.get('first_name'), last_name: fd.get('last_name'),
-      email: fd.get('email'), phone: fd.get('phone'),
+      email: fd.get('email'), phone: fd.get('phone'), password: fd.get('password'),
       service_address: fd.get('service_address'), service_city: fd.get('service_city'), service_zip: fd.get('service_zip'),
       trash_day: fd.get('trash_day'), emptied_by: fd.get('emptied_by'), how_heard: fd.get('how_heard'),
       gate_code: fd.get('gate_code'), instructions: fd.get('instructions'), promo_code: fd.get('promo_code')
