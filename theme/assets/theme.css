@@ -38,6 +38,17 @@
   --container: 1200px;
   --section-y: clamp(48px, 7vw, 96px);
 
+  /* Spacing scale — one source of truth for consistent rhythm */
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 36px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+  --head-gap: 36px;   /* uniform gap under every section heading */
+
   /* Motion system — consistent easing + durations across the whole UI */
   --ease-out: cubic-bezier(.22, 1, .36, 1);     /* snappy, decelerating */
   --ease-out-soft: cubic-bezier(.16, .7, .3, 1);
@@ -80,6 +91,11 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .section { padding: var(--section-y) 0; }
 .section--tint { background: var(--color-tint); }
 .section--tint-2 { background: var(--color-tint-2); }
+/* Adjacent same-background sections: collapse the doubled padding into ONE clean gap
+   (stops two tinted — or two white — bands stacking into a giant empty void). */
+.section--tint + .section--tint,
+.section--tint-2 + .section--tint-2,
+.section:not(.section--tint):not(.section--tint-2) + .section:not(.section--tint):not(.section--tint-2) { padding-top: 0; }
 .text-center { text-align: center; }
 .eyebrow { color: var(--color-blue); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; font-size: .8rem; }
 
@@ -291,7 +307,7 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 @media (max-width: 800px) { .img-text { grid-template-columns: 1fr; gap: 28px; } .img-text--flip .img-text__media { order: 0; } }
 
 /* ---------- CTA band ---------- */
-.cta-band { background: var(--color-blue); color: #fff; padding: clamp(48px, 6vw, 80px) 0; }
+.cta-band { background: var(--color-blue); color: #fff; padding: var(--section-y) 0; }
 .cta-band h2, .cta-band p { color: #fff; }
 .cta-band p { color: rgba(255,255,255,.85); max-width: 540px; margin: 0 auto 24px; }
 .btn--white { background: #fff; color: var(--color-blue); }
@@ -305,7 +321,7 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 @media (max-width: 600px) { .review-card { flex-basis: 86%; } }
 
 /* ---------- Page hero ---------- */
-.page-hero { padding: clamp(48px, 7vw, 90px) 0; }
+.page-hero { padding: var(--section-y) 0; }
 .page-hero--tint { background: var(--color-tint); }
 .page-hero h1 { max-width: 900px; margin-left: auto; margin-right: auto; }
 .page-hero__text { font-size: 1.15rem; max-width: 640px; margin: 0 auto 24px; }

@@ -1,7 +1,7 @@
 <section class="section">
   <div class="container">
     {%- if section.settings.heading != blank -%}
-      <div class="text-center" style="margin-bottom:14px"><h2>{{ section.settings.heading }}</h2></div>
+      <div class="text-center" style="margin-bottom:var(--head-gap)"><h2>{{ section.settings.heading }}</h2></div>
     {%- endif -%}
     <ul class="contact-info__list text-center">
       {%- if settings.phone != blank -%}<li><strong>Phone:</strong> <a href="{{ settings.phone_link }}">{{ settings.phone }}</a></li>{%- endif -%}

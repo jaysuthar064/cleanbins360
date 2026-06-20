@@ -1,6 +1,6 @@
 <section class="section {% if section.settings.tint %}section--tint{% endif %}">
   <div class="container">
-    <div class="text-center" style="margin-bottom:32px">
+    <div class="text-center" style="margin-bottom:var(--head-gap)">
       {%- if section.settings.eyebrow != blank -%}<span class="eyebrow">{{ section.settings.eyebrow }}</span>{%- endif -%}
       {%- if section.settings.heading != blank -%}<h2>{{ section.settings.heading }}</h2>{%- endif -%}
     </div>
