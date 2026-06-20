@@ -1,5 +1,6 @@
 // Configures the Stripe Customer (Billing) Portal so customers can self-serve:
-// update card, view invoices, and cancel — via a Stripe-hosted page (no portal on the website).
+// update card, update contact info, and view invoices — but NOT cancel.
+// Cancellation requires calling the business (client requirement T3).
 // Run: node --env-file=.env scripts/stripe-setup-portal.mjs
 const SK = process.env.STRIPE_SECRET_KEY;
 if (!SK) { console.error("Missing STRIPE_SECRET_KEY"); process.exit(1); }
@@ -26,8 +27,7 @@ const params = {
   "features[customer_update][allowed_updates][2]": "phone",
   "features[invoice_history][enabled]": "true",
   "features[payment_method_update][enabled]": "true",
-  "features[subscription_cancel][enabled]": "true",
-  "features[subscription_cancel][mode]": "at_period_end",
+  "features[subscription_cancel][enabled]": "false",
 };
 
 (async () => {
@@ -41,5 +41,6 @@ const params = {
     cfg = await stripe("billing_portal/configurations", "POST", params);
     console.log("created portal configuration:", cfg.id);
   }
-  console.log("Customer can: update card ✓, view invoices ✓, cancel (at period end) ✓, update email/address/phone ✓");
+  console.log("Customer can: update card ✓, view invoices ✓, update email/address/phone ✓");
+  console.log("Customer CANNOT self-cancel ✗ — cancellation requires calling the business (T3).");
 })();

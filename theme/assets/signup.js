@@ -103,6 +103,99 @@
     billingSame.addEventListener('change', function () { billingBlock.hidden = billingSame.checked; });
   }
 
+  // ---- Abandoned-cart: capture the lead as soon as we have an email ----
+  // (Details + Payment are one step now, so we no longer wait for a step change.)
+  var emailField = form.querySelector('input[name="email"]');
+  if (emailField) emailField.addEventListener('blur', function () { if (emailField.value) trackLead(); });
+
+  // ---- Google Places (New API) address autocomplete — custom dropdown, optional ----
+  var placesReady = false;
+  function wirePlacesAutocomplete() {
+    if (placesReady) return;
+    var P = window.google && google.maps && google.maps.places;
+    if (!(P && P.AutocompleteSuggestion && P.AutocompleteSessionToken)) return;
+    var street = document.getElementById('service-address');
+    var box = document.getElementById('addr-suggestions');
+    if (!street || !box) return;
+    placesReady = true;
+
+    var token = new P.AutocompleteSessionToken();
+    var items = [], activeIdx = -1, timer = null;
+    var cityInput = form.querySelector('input[name="service_city"]');
+
+    function close() { box.hidden = true; box.innerHTML = ''; items = []; activeIdx = -1; }
+
+    function fillFrom(place) {
+      var comps = place.addressComponents || [];
+      function comp(type) {
+        for (var k = 0; k < comps.length; k++) { if (comps[k].types.indexOf(type) > -1) return comps[k]; }
+        return null;
+      }
+      var num = comp('street_number'), route = comp('route');
+      var city = comp('locality') || comp('sublocality') || comp('postal_town');
+      var zip = comp('postal_code');
+      if (route) street.value = (num ? num.longText + ' ' : '') + route.longText;
+      if (cityInput && city) cityInput.value = city.longText;
+      if (zip && zipInput) {
+        var z = zip.longText;
+        zipInput.value = ZIPS.indexOf(z) > -1 ? z : 'other';
+        zipInput.dispatchEvent(new Event('change')); // run our service-area check
+      }
+    }
+
+    function choose(i) {
+      var s = items[i]; if (!s || !s.placePrediction) return;
+      var place = s.placePrediction.toPlace();
+      place.fetchFields({ fields: ['addressComponents'] }).then(function () {
+        fillFrom(place);
+        token = new P.AutocompleteSessionToken(); // start a fresh billing session after a pick
+        close();
+      }).catch(function () { close(); });
+    }
+
+    function render(suggestions) {
+      items = suggestions || [];
+      activeIdx = -1;
+      if (!items.length) { close(); return; }
+      box.innerHTML = '';
+      items.forEach(function (s, i) {
+        if (!s.placePrediction) return;
+        var el = document.createElement('div');
+        el.className = 'addr-suggestions__item';
+        el.setAttribute('role', 'option');
+        el.textContent = s.placePrediction.text ? s.placePrediction.text.toString() : '';
+        el.addEventListener('mousedown', function (e) { e.preventDefault(); choose(i); });
+        box.appendChild(el);
+      });
+      box.hidden = false;
+    }
+
+    function fetchSuggest(input) {
+      P.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+        input: input, sessionToken: token, includedRegionCodes: ['us']
+      }).then(function (res) { render(res.suggestions); }).catch(function () { close(); });
+    }
+
+    street.addEventListener('input', function () {
+      var v = street.value.trim();
+      if (timer) clearTimeout(timer);
+      if (v.length < 3) { close(); return; }
+      timer = setTimeout(function () { fetchSuggest(v); }, 220);
+    });
+    street.addEventListener('keydown', function (e) {
+      if (box.hidden) return;
+      var n = box.querySelectorAll('.addr-suggestions__item');
+      if (e.key === 'ArrowDown') { e.preventDefault(); activeIdx = Math.min(n.length - 1, activeIdx + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); activeIdx = Math.max(0, activeIdx - 1); }
+      else if (e.key === 'Enter') { if (activeIdx > -1) { e.preventDefault(); choose(activeIdx); } return; }
+      else if (e.key === 'Escape') { close(); return; }
+      n.forEach(function (el, idx) { el.classList.toggle('is-active', idx === activeIdx); });
+    });
+    document.addEventListener('click', function (e) { if (e.target !== street && !box.contains(e.target)) close(); });
+  }
+  window.cbInitPlaces = wirePlacesAutocomplete;           // Google Maps script calls this when ready
+  wirePlacesAutocomplete();                               // in case the library loaded first
+
   // ---- Bin counter ----
   root.querySelectorAll('[data-bins]').forEach(function (btn) {
     btn.addEventListener('click', function () {
@@ -129,8 +222,7 @@
     current = Math.max(0, Math.min(steps.length - 1, i));
     steps[current].classList.add('is-active');
     pSteps.forEach(function (p, idx) { p.classList.toggle('is-active', idx <= current); });
-    if (current === 3) { refreshReview(); refreshSummary(); }
-    if (current === 2) { trackLead(); } // reached payment → capture lead for abandoned-cart
+    if (current === 2) { refreshReview(); refreshSummary(); } // review is now the last step
     window.scrollTo({ top: root.offsetTop - 80, behavior: 'smooth' });
   }
   function validateStep(i) {
@@ -145,6 +237,12 @@
   root.querySelectorAll('[data-next]').forEach(function (b) {
     b.addEventListener('click', function () {
       if (!validateStep(current)) return;
+      // Leaving the combined Details+Payment step (index 1): require a complete card first.
+      if (current === 1 && stripe && cardElement && !cardComplete) {
+        var ce = document.getElementById('card-step-error');
+        if (ce) { ce.textContent = 'Please enter your card details to continue.'; ce.style.display = 'block'; }
+        return;
+      }
       var n = Math.min(steps.length - 1, current + 1);
       show(n);
       history.pushState({ cbStep: n }, '', '#step-' + (n + 1));
@@ -166,7 +264,7 @@
 
   function setStatus(msg, kind) {
     var el = document.getElementById('signup-status');
-    if (!el) { el = document.createElement('p'); el.id = 'signup-status'; var nav = steps[3].querySelector('.signup__nav'); nav.parentNode.insertBefore(el, nav); }
+    if (!el) { el = document.createElement('p'); el.id = 'signup-status'; var nav = steps[2].querySelector('.signup__nav'); nav.parentNode.insertBefore(el, nav); }
     el.className = kind === 'error' ? 'form-error' : 'form-success';
     el.textContent = msg;
   }
@@ -192,7 +290,14 @@
     cardElement = elements.create('card', { style: style });
     var mount = document.getElementById('card-element');
     if (mount) { mount.innerHTML = ''; cardElement.mount('#card-element'); }
-    cardElement.on('change', function (e) { cardComplete = e.complete; if (e.error) setStatus(e.error.message, 'error'); });
+    cardElement.on('change', function (e) {
+      cardComplete = e.complete;
+      var ce = document.getElementById('card-step-error');
+      if (ce) {
+        if (e.error) { ce.textContent = e.error.message; ce.style.display = 'block'; }
+        else { ce.style.display = 'none'; }
+      }
+    });
 
     // Apple Pay / Google Pay
     paymentRequest = stripe.paymentRequest({

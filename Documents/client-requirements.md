@@ -68,7 +68,7 @@ The client wants to fast-track building a new website using **Stripe Elements** 
 - Consider **SEO**.
 
 ### 11. Customer Portal
-- **No customer portal** on the website.
+- ~~**No customer portal** on the website.~~ **REVERSED 2026-06-18:** client now wants a **customer login + full dashboard** (view subscription/info, update card, cancel). See [customer-dashboard-plan.md](customer-dashboard-plan.md). Built securely on Shopify customer accounts + App Proxy → Stripe.
 
 ### 12. Referral Tracking *(added 2026-06-09, from client recap)*
 - Want a way to **track referrals** — referral codes linked to customers so the client can see **who is making referrals**.

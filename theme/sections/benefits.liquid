@@ -4,7 +4,7 @@
       <h2>{{ section.settings.heading }}</h2>
       {%- if section.settings.text != blank -%}<p style="max-width:640px;margin:0 auto">{{ section.settings.text }}</p>{%- endif -%}
     </div>
-    <div class="grid grid--{{ section.settings.columns | default: 4 }}">
+    <div class="grid benefits__grid grid--{{ section.settings.columns | default: 4 }}">
       {%- for block in section.blocks -%}
         <div class="benefit" {{ block.shopify_attributes }}>
           {%- if block.settings.image_icon != blank -%}

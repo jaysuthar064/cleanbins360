@@ -14,9 +14,8 @@
 
     <div class="signup__progress" aria-hidden="true">
       <div class="signup__progress-step is-active" data-pstep="1"><span>1</span> Plan</div>
-      <div class="signup__progress-step" data-pstep="2"><span>2</span> Details</div>
-      <div class="signup__progress-step" data-pstep="3"><span>3</span> Payment</div>
-      <div class="signup__progress-step" data-pstep="4"><span>4</span> Confirm</div>
+      <div class="signup__progress-step" data-pstep="2"><span>2</span> Details &amp; Payment</div>
+      <div class="signup__progress-step" data-pstep="3"><span>3</span> Confirm</div>
     </div>
 
     <div class="signup__layout">
@@ -80,7 +79,11 @@
           <div class="field"><label>Create a password * <small>(to log in &amp; manage your account)</small></label><input type="password" name="password" minlength="6" autocomplete="new-password" required></div>
 
           <h3>Service address</h3>
-          <div class="field"><label>Street address *</label><input type="text" name="service_address" required></div>
+          <div class="field signup__addr">
+            <label>Street address *</label>
+            <input type="text" name="service_address" id="service-address" autocomplete="off" required>
+            <div class="addr-suggestions" id="addr-suggestions" hidden role="listbox"></div>
+          </div>
           <div class="signup__grid">
             <div class="field"><label>City *</label><input type="text" name="service_city" required></div>
             <div class="field">
@@ -122,8 +125,8 @@
               <select name="how_heard">
                 <option value="">Select…</option>
                 <option>Google</option><option>Facebook</option><option>Instagram</option>
-                <option>Friend or Family</option><option>Saw Truck</option>
-                <option>TV Commercial</option><option>Sponsorship</option>
+                <option>Friend or Family</option><option>Saw Truck</option><option>Flyer</option>
+                <option>Event</option><option>TV Commercial</option><option>Sponsorship</option>
               </select>
             </div>
             <div class="field"><label>Gate code / access (optional)</label><input type="text" name="gate_code"></div>
@@ -143,15 +146,7 @@
             </div>
           </div>
 
-          <div class="signup__nav">
-            <button type="button" class="btn btn--secondary" data-prev>Back</button>
-            <button type="button" class="btn btn--primary" data-next>Continue <span class="arrow">&rarr;</span></button>
-          </div>
-        </div>
-
-        <!-- STEP 3 — Payment (Stripe Elements mounts here) -->
-        <div class="signup__step" data-step="3">
-          <h2>Payment</h2>
+          <h3 style="margin-top:26px">Payment</h3>
           <p class="signup__hint">Your card is securely saved for your subscription. Apple Pay &amp; Google Pay supported.</p>
 
           <div id="payment-request-button"><!-- Apple/Google Pay button mounts here --></div>
@@ -162,6 +157,7 @@
               <div class="stripe-element__placeholder">Secure card field — connecting to Stripe…</div>
             </div>
             <p class="stripe-note">🔒 Payments processed securely by Stripe. We never store your full card number.</p>
+            <p class="form-error" id="card-step-error" style="display:none"></p>
           </div>
 
           <div class="field">
@@ -175,8 +171,8 @@
           </div>
         </div>
 
-        <!-- STEP 4 — Review & Confirm -->
-        <div class="signup__step" data-step="4">
+        <!-- STEP 3 — Review & Confirm -->
+        <div class="signup__step" data-step="3">
           <h2>Review &amp; confirm</h2>
           <div class="signup__review" data-review></div>
 
@@ -215,6 +211,9 @@
   <script src="https://js.stripe.com/v3/" defer></script>
 {%- endif -%}
 <script src="{{ 'signup.js' | asset_url }}" defer></script>
+{%- if section.settings.google_maps_key != blank -%}
+  <script async src="https://maps.googleapis.com/maps/api/js?key={{ section.settings.google_maps_key | url_param_escape }}&libraries=places&loading=async&callback=cbInitPlaces"></script>
+{%- endif -%}
 
 {% schema %}
 {
@@ -223,6 +222,7 @@
     { "type": "header", "content": "Stripe" },
     { "type": "text", "id": "stripe_pk", "label": "Stripe publishable key (pk_test_… / pk_live_…)" },
     { "type": "text", "id": "backend_url", "label": "Backend base URL (Vercel)", "info": "e.g. https://your-app.vercel.app" },
+    { "type": "text", "id": "google_maps_key", "label": "Google Maps API key (address autocomplete)", "info": "Optional. Enables type-ahead address completion on the service address. Get one from Google Cloud → Places API." },
     { "type": "header", "content": "Service area & pricing" },
     { "type": "text", "id": "service_zips", "label": "Service-area ZIP codes (comma-separated)", "default": "91301,91320,91360,91361,91362,91377" },
     { "type": "number", "id": "monthly_base", "label": "Monthly base price (first 2 bins)", "default": 45 },

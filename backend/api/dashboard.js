@@ -48,7 +48,8 @@ export default async function handler(req, res) {
     <div class="panel__bill">
       <div class="panel__amt"><div class="eyebrow">Next payment</div><div class="amt">${money(nextAmt)}</div><div class="muted small">on ${nextDate}</div></div>
       <a class="btn" href="/api/portal-session">Manage subscription &rarr;</a>
-    </div>`
+    </div>
+    <p class="muted small" style="margin:14px 0 0">Need to cancel or change your plan? Give us a call at <a href="tel:818-925-2467">818-925-BINS (818-925-2467)</a> and we'll take care of it.</p>`
     : `<div class="panel__head"><div><div class="panel__plan">No active subscription</div><div class="muted small">You're not subscribed yet.</div></div></div>
        <div class="panel__bill"><a class="btn" href="https://clean-bins-360.myshopify.com/pages/signup">Sign up &rarr;</a></div>`;
 

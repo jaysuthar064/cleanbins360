@@ -144,6 +144,18 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 @media (max-width: 900px) { .grid--4 { grid-template-columns: repeat(2, 1fr); } .grid--3 { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .grid--4, .grid--2 { grid-template-columns: 1fr; } }
 
+/* Benefits 3-col: center an orphaned last row (e.g. 5 tiles -> bottom 2 centered). Desktop only. */
+@media (min-width: 901px) {
+  .benefits__grid.grid--3 { display: flex; flex-wrap: wrap; justify-content: center; }
+  .benefits__grid.grid--3 > .benefit { flex: 0 1 calc((100% - 48px) / 3); }
+}
+
+/* Address autocomplete dropdown (Google Places New API, custom UI) */
+.signup__addr { position: relative; }
+.addr-suggestions { position: absolute; top: 100%; left: 0; right: 0; z-index: 50; background: #fff; border: 1px solid #e6e8ee; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.12); margin-top: 4px; overflow: hidden; max-height: 280px; overflow-y: auto; }
+.addr-suggestions__item { padding: 9px 12px; font-size: .95rem; cursor: pointer; }
+.addr-suggestions__item:hover, .addr-suggestions__item.is-active { background: #f3f5fb; }
+
 /* ---------- Carousel (hero / services / reviews) ---------- */
 .carousel { position: relative; }
 .carousel__track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 24px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
