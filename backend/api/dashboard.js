@@ -55,10 +55,10 @@ export default async function handler(req, res) {
 
   const rows = (charges.data || []).length
     ? charges.data.map((ch) => `<tr>
-        <td>${fmtDate(ch.created)}</td>
-        <td>${money(ch.amount)}</td>
-        <td>${badge(ch.status)}</td>
-        <td class="ta-r">${ch.receipt_url ? `<a href="${esc(ch.receipt_url)}" target="_blank" rel="noopener">Receipt</a>` : "—"}</td>
+        <td data-label="Date">${fmtDate(ch.created)}</td>
+        <td data-label="Amount">${money(ch.amount)}</td>
+        <td data-label="Status">${badge(ch.status)}</td>
+        <td class="ta-r" data-label="Receipt">${ch.receipt_url ? `<a href="${esc(ch.receipt_url)}" target="_blank" rel="noopener">Receipt</a>` : "—"}</td>
       </tr>`).join("")
     : `<tr><td colspan="4" class="muted" style="padding:18px 0">No payments yet. Your first charge appears here.</td></tr>`;
 
@@ -115,6 +115,17 @@ th:last-child,td:last-child{padding-right:0}
 .foot{text-align:center;color:var(--soft);font-size:.82rem;margin-top:26px}
 @media(max-width:760px){.grid{grid-template-columns:1fr}h1{font-size:1.3rem}table{font-size:.85rem}th,td{padding-right:10px}.amt{font-size:1.6rem}}
 @media(max-width:420px){table{font-size:.8rem}th,td{padding-right:7px}}
+/* Phones: stack each payment as a labeled card instead of cramped columns */
+@media(max-width:560px){
+  table,tbody,tr,td{display:block}
+  thead{display:none}
+  tr{border:1px solid var(--bd);border-radius:10px;padding:6px 14px;margin-bottom:10px}
+  td{border:0;padding:6px 0;display:flex;justify-content:space-between;align-items:center;gap:16px;text-align:right;font-size:.92rem}
+  td+td{border-top:1px solid var(--bd)}
+  td::before{content:attr(data-label);color:var(--soft);text-transform:uppercase;font-size:.72rem;letter-spacing:.04em;font-weight:500;text-align:left}
+  td[colspan]{display:block;text-align:center}
+  td[colspan]::before{content:none}
+}
 </style></head><body>
 <div class="bar"><div class="bar__in">
   <a class="bar__logo" href="https://clean-bins-360.myshopify.com/"><img src="${LOGO}" alt="Clean Bins 360"></a>
