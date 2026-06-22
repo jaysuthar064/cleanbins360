@@ -59,7 +59,7 @@
 
 /* ---------- Reset / Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; overflow-x: clip; }
 
 /* Lenis smooth scroll */
 html.lenis, html.lenis body { height: auto; }
@@ -187,6 +187,8 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .carousel__btn:hover { background: var(--color-tint); }
 .carousel__btn--prev { left: -10px; }
 .carousel__btn--next { right: -10px; }
+/* On phones the arrows overlap the cards and swipe is natural — hide them. */
+@media (max-width: 600px) { .carousel__btn { display: none; } }
 
 /* ---------- Header (centered logo, Blueland layout) ---------- */
 .site-header { position: sticky; top: 0; z-index: 50; background: #fff; border-bottom: 1px solid var(--color-border); }
@@ -240,7 +242,7 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
   .site-header__logo { justify-self: auto; }
   .site-header__right { gap: 14px; }
   .site-header__right .btn--sm { margin-left: 0; }
-  .nav-toggle { display: block; order: 2; }
+  .nav-toggle { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; order: 2; }
   .mobile-nav.is-open { display: flex; flex-direction: column; background: #fff; border-top: 1px solid var(--color-border); }
   .mobile-nav a { padding: 14px 22px; border-bottom: 1px solid var(--color-tint); color: var(--color-text); font-weight: 500; }
   .mobile-nav a:hover { background: var(--color-tint); color: var(--color-blue); }
@@ -577,4 +579,7 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
   .signup__progress-step span { width: 19px; height: 19px; }
   .auth-card { padding: 22px 18px; }
   .cookie-banner__inner { padding: 14px 16px; }
+  /* signup Back/Continue: equal halves, centered, easy to tap */
+  .signup__nav .btn { flex: 1; justify-content: center; }
+  .signup__nav .btn--primary { margin-left: 0; }
 }
