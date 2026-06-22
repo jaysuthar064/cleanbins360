@@ -103,7 +103,7 @@ h1{font-size:1.5rem;margin:0 0 22px;font-weight:600}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:22px;box-shadow:0 1px 2px rgba(16,18,26,.04)}
 .card+.card{margin-top:22px}
 .card h3{font-size:.95rem;font-weight:600;margin:0 0 16px}
-table{width:100%;border-collapse:collapse;font-size:.9rem}
+table{width:100%;border-collapse:collapse;font-size:.9rem;table-layout:fixed}
 th{text-align:left;color:var(--soft);font-weight:500;font-size:.78rem;letter-spacing:.04em;text-transform:uppercase;padding:0 14px 10px 0;white-space:nowrap}
 td{padding:12px 14px 12px 0;border-top:1px solid var(--bd);vertical-align:top}
 th:last-child,td:last-child{padding-right:0}
@@ -133,7 +133,7 @@ th:last-child,td:last-child{padding-right:0}
     <div>
       <div class="card">
         <h3>Payment history</h3>
-        <table><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th class="ta-r">Receipt</th></tr></thead><tbody>${rows}</tbody></table>
+        <table><colgroup><col style="width:30%"><col style="width:22%"><col style="width:28%"><col style="width:20%"></colgroup><thead><tr><th>Date</th><th>Amount</th><th>Status</th><th class="ta-r">Receipt</th></tr></thead><tbody>${rows}</tbody></table>
       </div>
       <div class="card">
         <h3>Service details</h3>
