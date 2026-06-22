@@ -104,15 +104,17 @@ h1{font-size:1.5rem;margin:0 0 22px;font-weight:600}
 .card+.card{margin-top:22px}
 .card h3{font-size:.95rem;font-weight:600;margin:0 0 16px}
 table{width:100%;border-collapse:collapse;font-size:.9rem}
-th{text-align:left;color:var(--soft);font-weight:500;font-size:.78rem;letter-spacing:.04em;text-transform:uppercase;padding:0 0 10px}
-td{padding:12px 0;border-top:1px solid var(--bd)}
+th{text-align:left;color:var(--soft);font-weight:500;font-size:.78rem;letter-spacing:.04em;text-transform:uppercase;padding:0 14px 10px 0;white-space:nowrap}
+td{padding:12px 14px 12px 0;border-top:1px solid var(--bd);vertical-align:top}
+th:last-child,td:last-child{padding-right:0}
 .kv{display:flex;justify-content:space-between;gap:14px;padding:9px 0;font-size:.92rem}
 .kv+.kv{border-top:1px solid var(--bd)}.kv span{color:var(--soft)}.kv b{font-weight:500;text-align:right}
 .pm{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--bg);border:1px solid var(--bd);border-radius:10px;padding:13px 15px;margin-bottom:14px}
 .pm__card{font-weight:600;font-size:.95rem}
 .code{display:block;font-weight:700;color:var(--blue);letter-spacing:2px;font-size:1.2rem;background:var(--bg);border:1px dashed #c7d6f5;border-radius:10px;padding:12px;text-align:center;margin-bottom:10px}
 .foot{text-align:center;color:var(--soft);font-size:.82rem;margin-top:26px}
-@media(max-width:760px){.grid{grid-template-columns:1fr}h1{font-size:1.3rem}}
+@media(max-width:760px){.grid{grid-template-columns:1fr}h1{font-size:1.3rem}table{font-size:.85rem}th,td{padding-right:10px}.amt{font-size:1.6rem}}
+@media(max-width:420px){table{font-size:.8rem}th,td{padding-right:7px}}
 </style></head><body>
 <div class="bar"><div class="bar__in">
   <a class="bar__logo" href="https://clean-bins-360.myshopify.com/"><img src="${LOGO}" alt="Clean Bins 360"></a>
