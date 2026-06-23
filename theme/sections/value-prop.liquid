@@ -2,7 +2,7 @@
   <div class="container text-center" style="max-width:780px">
     {%- if section.settings.eyebrow != blank -%}<span class="eyebrow">{{ section.settings.eyebrow }}</span>{%- endif -%}
     <h2>{{ section.settings.heading }}</h2>
-    {%- if section.settings.text != blank -%}<p style="font-size:1.15rem">{{ section.settings.text }}</p>{%- endif -%}
+    {%- if section.settings.text != blank -%}<p class="lead">{{ section.settings.text }}</p>{%- endif -%}
     {%- if section.settings.cta_label != blank -%}
       <a class="btn btn--primary" href="{{ section.settings.cta_url }}">{{ section.settings.cta_label }} <span class="arrow">&rarr;</span></a>
     {%- endif -%}
