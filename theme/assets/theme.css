@@ -92,10 +92,15 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .section--tint { background: var(--color-tint); }
 .section--tint-2 { background: var(--color-tint-2); }
 /* Adjacent same-background sections: collapse the doubled padding into ONE clean gap
-   (stops two tinted — or two white — bands stacking into a giant empty void). */
+   (stops two tinted — or two white — bands stacking into a giant empty void).
+   Shopify wraps each section in <div class="shopify-section">, so the <section>s aren't
+   direct siblings — we match the wrappers with :has() and zero the inner section's top pad. */
 .section--tint + .section--tint,
 .section--tint-2 + .section--tint-2,
-.section:not(.section--tint):not(.section--tint-2) + .section:not(.section--tint):not(.section--tint-2) { padding-top: 0; }
+.section:not(.section--tint):not(.section--tint-2) + .section:not(.section--tint):not(.section--tint-2),
+.shopify-section:has(> .section--tint) + .shopify-section:has(> .section--tint) > .section,
+.shopify-section:has(> .section--tint-2) + .shopify-section:has(> .section--tint-2) > .section,
+.shopify-section:has(> .section:not(.section--tint):not(.section--tint-2)) + .shopify-section:has(> .section:not(.section--tint):not(.section--tint-2)) > .section { padding-top: 0; }
 .text-center { text-align: center; }
 .eyebrow { color: var(--color-blue); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; font-size: .8rem; }
 
