@@ -317,11 +317,14 @@
 
   function gatherData(pmId) {
     var fd = new FormData(form);
+    var bsame = document.getElementById('billing-same');
     return {
       plan: plan(), bins: bins(), payment_method_id: pmId,
       first_name: fd.get('first_name'), last_name: fd.get('last_name'),
       email: fd.get('email'), phone: fd.get('phone'), password: fd.get('password'),
       service_address: fd.get('service_address'), service_city: fd.get('service_city'), service_zip: fd.get('service_zip'),
+      billing_same: !bsame || bsame.checked,
+      billing_address: fd.get('billing_address') || '', billing_city: fd.get('billing_city') || '', billing_zip: fd.get('billing_zip') || '',
       trash_day: fd.get('trash_day'), emptied_by: fd.get('emptied_by'), how_heard: fd.get('how_heard'),
       gate_code: fd.get('gate_code'), instructions: fd.get('instructions'), promo_code: fd.get('promo_code')
     };
@@ -372,9 +375,13 @@
     if (!cardComplete) { setStatus('Please enter your card details.', 'error'); return; }
     var fd = new FormData(form);
     setStatus('Securing your card…', 'ok');
+    var bsame = document.getElementById('billing-same');
+    var bAddr = (!bsame || bsame.checked)
+      ? { line1: fd.get('service_address') || '', city: fd.get('service_city') || '', postal_code: fd.get('service_zip') || '', country: 'US' }
+      : { line1: fd.get('billing_address') || '', city: fd.get('billing_city') || '', postal_code: fd.get('billing_zip') || '', country: 'US' };
     stripe.createPaymentMethod({
       type: 'card', card: cardElement,
-      billing_details: { name: [fd.get('first_name'), fd.get('last_name')].filter(Boolean).join(' '), email: fd.get('email'), phone: fd.get('phone') }
+      billing_details: { name: [fd.get('first_name'), fd.get('last_name')].filter(Boolean).join(' '), email: fd.get('email'), phone: fd.get('phone'), address: bAddr }
     }).then(function (res) {
       if (res.error) { setStatus(res.error.message, 'error'); return; }
       submitToBackend(res.paymentMethod.id, null);

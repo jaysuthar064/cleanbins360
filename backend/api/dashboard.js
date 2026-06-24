@@ -149,6 +149,7 @@ th:last-child,td:last-child{padding-right:0}
       <div class="card">
         <h3>Service details</h3>
         <div class="kv"><span>Service address</span><b>${esc(m.service_address || "—")}</b></div>
+        ${m.billing_same === "no" && m.billing_address ? `<div class="kv"><span>Billing address</span><b>${esc(m.billing_address)}</b></div>` : ""}
         <div class="kv"><span>Trash day</span><b>${esc(m.trash_day || "—")}</b></div>
         <div class="kv"><span>Bins emptied by</span><b>${esc(m.emptied_by || "—")}</b></div>
         <div class="kv"><span>Gate code</span><b>${esc(m.gate_code || "—")}</b></div>

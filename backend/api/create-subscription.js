@@ -58,6 +58,8 @@ export default async function handler(req, res) {
         gate_code: b.gate_code || "",
         instructions: b.instructions || "",
         service_address: [b.service_address, b.service_city, b.service_zip].filter(Boolean).join(", "),
+        billing_same: b.billing_same === false ? "no" : "yes",
+        billing_address: b.billing_same === false ? [b.billing_address, b.billing_city, b.billing_zip].filter(Boolean).join(", ") : "",
         referral_code: myReferralCode,                                          // their OWN shareable code
         referred_by_code: referrer ? String(b.promo_code).trim().toUpperCase() : "",
         referred_by: referrer ? referrer.id : "",
