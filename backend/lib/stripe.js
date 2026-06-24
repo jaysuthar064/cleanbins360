@@ -36,7 +36,7 @@ export async function stripe(path, method = "GET", body) {
 // ---- Pricing (server-side source of truth; mirrors signup-flow defaults) ----
 export function priceCents(plan, bins) {
   bins = Math.max(1, Math.min(8, parseInt(bins, 10) || 2));
-  if (plan === "ondemand") return 65 * Math.max(bins, 2) * 100;
+  if (plan === "ondemand") return (125 + Math.max(0, bins - 2) * 50) * 100; // $125 first 2 bins, +$50 each additional
   const base = plan === "monthly" ? 45 : 65;
   const dollars = bins <= 2 ? base : base + (bins - 2) * 20;
   return dollars * 100;

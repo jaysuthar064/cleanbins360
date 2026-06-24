@@ -14,7 +14,7 @@
   var PRICES = {
     monthly: { base: +root.dataset.monthlyBase, add: +root.dataset.additional, name: 'Monthly Cleaning', cadence: 'monthly', months: 1 },
     quarterly: { base: +root.dataset.quarterlyBase, add: +root.dataset.additional, name: 'Quarterly Cleaning', cadence: 'quarterly', months: 3 },
-    ondemand: { per: +root.dataset.ondemandPer, name: 'On Demand', cadence: 'one-time', months: 0 }
+    ondemand: { base: +root.dataset.ondemandBase, add: +root.dataset.ondemandAdditional, name: 'On Demand', cadence: 'one-time', months: 0 }
   };
 
   function plan() { var r = form.querySelector('input[name="plan"]:checked'); return r ? r.value : 'quarterly'; }
@@ -22,7 +22,7 @@
 
   function priceFor(planKey, n) {
     var p = PRICES[planKey];
-    if (planKey === 'ondemand') return p.per * Math.max(n, 2);
+    if (planKey === 'ondemand') return p.base + Math.max(0, Math.max(n, 2) - 2) * p.add; // first 2 bins flat, then per-bin
     return n <= 2 ? p.base : p.base + (n - 2) * p.add;
   }
 

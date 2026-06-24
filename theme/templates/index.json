@@ -90,8 +90,8 @@
             "featured": false,
             "title": "On Demand Cleaning",
             "frequency": "No commitment, just clean!",
-            "price": "$65",
-            "price_note": "per Bin · 2 Bin Minimum",
+            "price": "$125",
+            "price_note": "First 2 Bins · $50 Each Additional Bin",
             "features": "Billed once | No commitment required",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"

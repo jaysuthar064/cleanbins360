@@ -23,7 +23,7 @@
       "blocks": {
         "p1": { "type": "plan", "settings": { "featured": false, "title": "Monthly Cleaning Plan", "frequency": "Best for staying clean year-round!", "price": "$45", "price_note": "First 2 Bins · $20 Each Additional Bin", "features": "Billed monthly | 6 month minimum", "cta_label": "Sign Up", "cta_url": "/pages/signup" } },
         "p2": { "type": "plan", "settings": { "featured": true, "badge": "Most Popular", "title": "Quarterly Cleaning Plan", "frequency": "Great for a seasonal refresh!", "price": "$65", "price_note": "First 2 Bins · $20 Each Additional Bin", "features": "Billed every 3 months | 4 quarter minimum", "cta_label": "Sign Up", "cta_url": "/pages/signup" } },
-        "p3": { "type": "plan", "settings": { "featured": false, "title": "On Demand Cleaning", "frequency": "No commitment, just clean!", "price": "$65", "price_note": "per Bin · 2 Bin Minimum", "features": "Billed once | No commitment required", "cta_label": "Sign Up", "cta_url": "/pages/signup" } }
+        "p3": { "type": "plan", "settings": { "featured": false, "title": "On Demand Cleaning", "frequency": "No commitment, just clean!", "price": "$125", "price_note": "First 2 Bins · $50 Each Additional Bin", "features": "Billed once | No commitment required", "cta_label": "Sign Up", "cta_url": "/pages/signup" } }
       },
       "block_order": ["p1", "p2", "p3"]
     },
