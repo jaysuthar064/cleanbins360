@@ -39,6 +39,14 @@ export function sessionCookie(value, maxAge = 7200) {
 }
 export function clearCookie() { return "cb_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"; }
 
+// ---- Admin session (owner route dashboard; separate cookie, gated by ADMIN_PASSWORD) ----
+export function makeAdminSession(ttlSec = 14400) { return makeToken({ t: "admin" }, ttlSec); }
+export function verifyAdminSession(val) { const d = readToken(val); return d && d.t === "admin" ? d : null; }
+export function adminCookie(value, maxAge = 14400) {
+  return "cb_admin=" + encodeURIComponent(value) + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=" + maxAge;
+}
+export function clearAdminCookie() { return "cb_admin=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"; }
+
 // ---- Password hashing (scrypt; stored as scrypt:salt:hash in Stripe metadata) ----
 export function hashPassword(pw) {
   const salt = crypto.randomBytes(16).toString("hex");

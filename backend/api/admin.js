@@ -1,0 +1,180 @@
+import crypto from "node:crypto";
+import { stripe } from "../lib/stripe.js";
+import { makeAdminSession, verifyAdminSession, adminCookie, getCookie } from "../lib/auth.js";
+import { rateLimit, clientIp } from "../lib/ratelimit.js";
+
+// Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
+// for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
+const ADMIN_PW = process.env.ADMIN_PASSWORD || "";
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const LOGO = "https://irp.cdn-website.com/3c22dabb/dms3rep/multi/360-blue-transparent.png";
+
+function ctEq(a, b) {
+  const ba = Buffer.from(String(a)), bb = Buffer.from(String(b));
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function zipOf(addr) { const m = String(addr || "").match(/(\d{5})(?!.*\d{5})/); return m ? m[1] : ""; }
+
+// Pull every live recurring subscriber (active / trialing / past_due), customer expanded.
+async function fetchStops() {
+  const stops = [];
+  const keep = { active: 1, trialing: 1, past_due: 1 };
+  let startingAfter = "";
+  for (let guard = 0; guard < 25; guard++) {
+    const path = "subscriptions?status=all&limit=100&expand[]=data.customer" + (startingAfter ? "&starting_after=" + startingAfter : "");
+    const res = await stripe(path);
+    const data = res.data || [];
+    for (const s of data) {
+      if (!keep[s.status]) continue;
+      const c = s.customer && typeof s.customer === "object" ? s.customer : null;
+      const m = (c && c.metadata) || {};
+      stops.push({
+        name: (c && c.name) || "—",
+        phone: (c && c.phone) || "",
+        address: m.service_address || "",
+        zip: zipOf(m.service_address),
+        bins: m.bins || "",
+        plan: m.plan || "",
+        trash_day: DAYS.indexOf(m.trash_day) > -1 ? m.trash_day : "Unspecified",
+        emptied_by: m.emptied_by || "",
+        gate_code: m.gate_code || "",
+        instructions: m.instructions || "",
+        status: s.status,
+      });
+    }
+    if (res.has_more && data.length) startingAfter = data[data.length - 1].id; else break;
+  }
+  return stops;
+}
+
+function groupByDay(stops) {
+  const groups = {};
+  DAYS.concat(["Unspecified"]).forEach((d) => (groups[d] = []));
+  stops.forEach((s) => (groups[s.trash_day] || groups["Unspecified"]).push(s));
+  Object.values(groups).forEach((arr) =>
+    arr.sort((a, b) => (a.zip || "").localeCompare(b.zip || "") || a.name.localeCompare(b.name))
+  );
+  return groups;
+}
+
+function toCSV(stops) {
+  const cols = ["Trash Day", "Name", "Phone", "Service Address", "ZIP", "Bins", "Plan", "Emptied By", "Gate Code", "Instructions", "Status"];
+  const order = (d) => { const i = DAYS.indexOf(d); return i < 0 ? 99 : i; };
+  const sorted = stops.slice().sort((a, b) => order(a.trash_day) - order(b.trash_day) || (a.zip || "").localeCompare(b.zip || ""));
+  const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const lines = [cols.map(q).join(",")];
+  sorted.forEach((s) => lines.push([s.trash_day, s.name, s.phone, s.address, s.zip, s.bins, s.plan, s.emptied_by, s.gate_code, s.instructions, s.status].map(q).join(",")));
+  return lines.join("\r\n");
+}
+
+const PAGE_CSS = `
+*{box-sizing:border-box}body{margin:0;font-family:'Poppins',-apple-system,Segoe UI,Roboto,sans-serif;color:#1a1a1a;background:#f4f7fc}
+.bar{background:#fff;border-bottom:1px solid #e3ecf7}.bar__in{max-width:1100px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.bar img{height:42px}.bar__r{display:flex;align-items:center;gap:14px;font-size:.9rem}
+.wrap{max-width:1100px;margin:0 auto;padding:26px 20px 60px}
+h1{font-size:1.5rem;margin:0 0 4px}.sub{color:#555;margin:0 0 22px;font-size:.95rem}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:22px}
+.btn{display:inline-block;background:#133cd1;color:#fff;border:none;border-radius:10px;padding:11px 18px;font-weight:600;font-size:.92rem;text-decoration:none;cursor:pointer}
+.btn--ghost{background:#fff;color:#133cd1;border:1px solid #c7d6f5}
+.daycard{background:#fff;border:1px solid #e3ecf7;border-radius:14px;margin-bottom:18px;overflow:hidden}
+.daycard__h{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:#f0f7ff;border-bottom:1px solid #e3ecf7}
+.daycard__h h2{margin:0;font-size:1.05rem}.pill{background:#133cd1;color:#fff;border-radius:999px;font-size:.78rem;padding:3px 11px;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th{text-align:left;color:#555;font-weight:500;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;padding:10px 14px;border-bottom:1px solid #e3ecf7}
+td{padding:11px 14px;border-bottom:1px solid #eef3fa;vertical-align:top}tr:last-child td{border-bottom:none}
+.muted{color:#8a93a3}.code{font-weight:600;color:#133cd1}
+.empty{background:#fff;border:1px dashed #c7d6f5;border-radius:14px;padding:40px;text-align:center;color:#555}
+.login{max-width:380px;margin:9vh auto;background:#fff;border:1px solid #e3ecf7;border-radius:16px;padding:34px;box-shadow:0 8px 30px rgba(19,60,209,.08)}
+.login img{height:46px;margin-bottom:18px}.login h1{font-size:1.2rem}
+.login input{width:100%;padding:12px 14px;border:1px solid #e3ecf7;border-radius:10px;font-size:1rem;margin:8px 0 14px}
+.err{background:#fdecec;color:#b3261e;border-radius:10px;padding:10px 14px;font-size:.9rem;margin-bottom:14px}
+@media(max-width:680px){table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:1px solid #e3ecf7;padding:8px 4px}tr:last-child{border-bottom:none}td{border:none;padding:4px 14px;display:flex;justify-content:space-between;gap:16px;text-align:right}td::before{content:attr(data-label);color:#8a93a3;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;text-align:left}}
+`;
+
+function loginPage(error) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Route Dashboard — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+<form class="login" method="POST" action="/api/admin">
+  <img src="${LOGO}" alt="Clean Bins 360">
+  <h1>Owner Route Dashboard</h1>
+  <p class="muted" style="font-size:.9rem;margin:0 0 18px">Private — enter the admin password to continue.</p>
+  ${error ? `<div class="err">${esc(error)}</div>` : ""}
+  ${ADMIN_PW ? "" : `<div class="err">Admin password not set yet. Add <b>ADMIN_PASSWORD</b> in Vercel and redeploy.</div>`}
+  <input type="password" name="password" placeholder="Admin password" autofocus required>
+  <button class="btn" type="submit" style="width:100%">Open dashboard</button>
+</form></body></html>`;
+}
+
+function dashboardPage(stops) {
+  const groups = groupByDay(stops);
+  const total = stops.length;
+  const sections = DAYS.concat(["Unspecified"]).map((day) => {
+    const rows = groups[day];
+    if (!rows.length) return "";
+    const body = rows.map((s) => `<tr>
+      <td data-label="Name"><b>${esc(s.name)}</b>${s.phone ? `<div class="muted" style="font-size:.82rem">${esc(s.phone)}</div>` : ""}</td>
+      <td data-label="Address">${esc(s.address) || "<span class='muted'>—</span>"}</td>
+      <td data-label="Bins">${esc(s.bins) || "—"}</td>
+      <td data-label="Plan">${esc(s.plan)}</td>
+      <td data-label="Emptied by">${esc(s.emptied_by) || "—"}</td>
+      <td data-label="Gate code">${s.gate_code ? `<span class="code">${esc(s.gate_code)}</span>` : "<span class='muted'>—</span>"}</td>
+      <td data-label="Notes">${esc(s.instructions) || "<span class='muted'>—</span>"}</td>
+    </tr>`).join("");
+    return `<div class="daycard">
+      <div class="daycard__h"><h2>${esc(day)}</h2><span class="pill">${rows.length} stop${rows.length === 1 ? "" : "s"}</span></div>
+      <table><thead><tr><th>Name</th><th>Address</th><th>Bins</th><th>Plan</th><th>Emptied by</th><th>Gate code</th><th>Notes</th></tr></thead><tbody>${body}</tbody></table>
+    </div>`;
+  }).join("");
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Route Dashboard — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360"><div class="bar__r"><span class="muted">Owner Route Dashboard</span><a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin-logout">Log out</a></div></div></div>
+<div class="wrap">
+  <h1>Recurring route</h1>
+  <p class="sub">${total} active recurring customer${total === 1 ? "" : "s"}, grouped by trash day and sorted by ZIP.</p>
+  <div class="toolbar">
+    <a class="btn" href="/api/admin?csv=1">Download CSV</a>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Refresh</a>
+  </div>
+  ${total ? sections : `<div class="empty">No active recurring customers yet. New monthly/quarterly signups will appear here automatically.</div>`}
+</div></body></html>`;
+}
+
+export default async function handler(req, res) {
+  const authed = !!verifyAdminSession(getCookie(req, "cb_admin"));
+
+  // Login
+  if (req.method === "POST") {
+    let body = req.body;
+    if (typeof body === "string") { try { body = Object.fromEntries(new URLSearchParams(body)); } catch { body = {}; } }
+    body = body || {};
+    const rl = await rateLimit("admin:" + clientIp(req), 5, 900);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    if (!rl.allowed) { res.statusCode = 429; return res.end(loginPage("Too many attempts. Please wait a few minutes.")); }
+    if (ADMIN_PW && ctEq(body.password || "", ADMIN_PW)) {
+      res.statusCode = 302;
+      res.setHeader("Set-Cookie", adminCookie(makeAdminSession()));
+      res.setHeader("Location", "/api/admin");
+      return res.end();
+    }
+    res.statusCode = 401;
+    return res.end(loginPage("Incorrect password."));
+  }
+
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  if (!authed) { res.statusCode = 200; return res.end(loginPage("")); }
+
+  let stops;
+  try { stops = await fetchStops(); }
+  catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load customers: " + (e.message || "error"))); }
+
+  if (/[?&]csv=1/.test(req.url || "")) {
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", "attachment; filename=cleanbins360-route.csv");
+    return res.end(toCSV(stops));
+  }
+
+  res.statusCode = 200;
+  return res.end(dashboardPage(stops));
+}
