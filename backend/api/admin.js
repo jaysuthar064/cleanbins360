@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { stripe } from "../lib/stripe.js";
-import { makeAdminSession, verifyAdminSession, adminCookie, getCookie } from "../lib/auth.js";
+import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie } from "../lib/auth.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
@@ -129,7 +129,7 @@ function dashboardPage(stops) {
   }).join("");
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Route Dashboard — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
-<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360"><div class="bar__r"><span class="muted">Owner Route Dashboard</span><a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin-logout">Log out</a></div></div></div>
+<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360"><div class="bar__r"><span class="muted">Owner Route Dashboard</span><a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a></div></div></div>
 <div class="wrap">
   <h1>Recurring route</h1>
   <p class="sub">${total} active recurring customer${total === 1 ? "" : "s"}, grouped by trash day and sorted by ZIP.</p>
@@ -142,6 +142,14 @@ function dashboardPage(stops) {
 }
 
 export default async function handler(req, res) {
+  // Logout (folded in here to stay under Vercel Hobby's 12-function limit)
+  if (/[?&]logout=1/.test(req.url || "")) {
+    res.statusCode = 302;
+    res.setHeader("Set-Cookie", clearAdminCookie());
+    res.setHeader("Location", "/api/admin");
+    return res.end();
+  }
+
   const authed = !!verifyAdminSession(getCookie(req, "cb_admin"));
 
   // Login
