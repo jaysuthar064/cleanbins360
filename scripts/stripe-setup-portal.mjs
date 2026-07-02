@@ -31,15 +31,17 @@ const params = {
 };
 
 (async () => {
-  // reuse an existing configuration if present
-  const existing = await stripe("billing_portal/configurations?limit=1&is_default=true");
+  // Use OUR OWN dedicated config (tagged), NEVER the account default — so we don't change
+  // the billing-portal experience of the client's pre-existing customers.
+  const existingId = process.env.STRIPE_PORTAL_CONFIG;
   let cfg;
-  if (existing.data && existing.data.length) {
-    cfg = await stripe("billing_portal/configurations/" + existing.data[0].id, "POST", params);
-    console.log("updated portal configuration:", cfg.id);
+  if (existingId) {
+    cfg = await stripe("billing_portal/configurations/" + existingId, "POST", params);
+    console.log("updated our portal configuration:", cfg.id);
   } else {
-    cfg = await stripe("billing_portal/configurations", "POST", params);
-    console.log("created portal configuration:", cfg.id);
+    cfg = await stripe("billing_portal/configurations", "POST", { ...params, "metadata[app]": "cleanbins360" });
+    console.log("created our portal configuration:", cfg.id);
+    console.log(">> Set STRIPE_PORTAL_CONFIG =", cfg.id, "in Vercel (and .env) so we always use this one.");
   }
   console.log("Customer can: update card ✓, view invoices ✓, update email/address/phone ✓");
   console.log("Customer CANNOT self-cancel ✗ — cancellation requires calling the business (T3).");

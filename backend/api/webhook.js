@@ -18,22 +18,21 @@ export default async function handler(req, res) {
   catch { return res.status(400).json({ error: "event not found — not authentic" }); }
 
   try {
-    const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
     const obj = (event.data && event.data.object) || {};
+    const relevant = event.type === "invoice.payment_failed" || event.type === "customer.subscription.deleted";
 
-    if (event.type === "invoice.payment_failed") {
-      let email = obj.customer_email, name = obj.customer_name;
-      if (!email && obj.customer) { const c = await stripe("customers/" + obj.customer); email = c.email; name = c.name; }
-      if (email) {
-        await sendEmail({
-          to: email, subject: "Payment issue — please update your card",
-          html: paymentFailedEmail({ name: name, manageUrl: "https://clean-bins-360.myshopify.com/pages/account" }),
-        });
-      }
-    } else if (event.type === "customer.subscription.deleted") {
-      if (obj.customer) {
-        const c = await stripe("customers/" + obj.customer);
-        if (c.email) {
+    // SAFETY: only ever act on customers created by THIS site. The client's live account
+    // has pre-existing customers (from their old payment links) — we must never email them.
+    if (relevant && obj.customer) {
+      const c = await stripe("customers/" + obj.customer);
+      const ours = c && c.metadata && c.metadata.source === "cleanbins360-signup";
+      if (ours && c.email) {
+        if (event.type === "invoice.payment_failed") {
+          await sendEmail({
+            to: c.email, subject: "Payment issue — please update your card",
+            html: paymentFailedEmail({ name: c.name, manageUrl: "https://clean-bins-360.myshopify.com/pages/account" }),
+          });
+        } else {
           await sendEmail({
             to: c.email, subject: "Your Clean Bins 360 subscription was cancelled",
             html: subscriptionCancelledEmail({ name: c.name }),
