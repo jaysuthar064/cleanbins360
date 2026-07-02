@@ -28,8 +28,11 @@ export default async function handler(req, res) {
 
     const amount = priceCents(plan, bins); // server-side price (don't trust client)
 
-    // Reuse the abandoned-cart lead (same email) to avoid duplicates.
+    // Reuse the abandoned-cart lead (same email) to avoid duplicates — but ONLY if it's one
+    // of OUR customers. Never modify the client's pre-existing (non-our) customers; if the
+    // email matches one of theirs, create a fresh customer instead.
     let existing = await findCustomerByEmail(b.email);
+    if (existing && !(existing.metadata && existing.metadata.source === "cleanbins360-signup")) existing = null;
 
     // ---- Referral TRACKING only (no reward) — record who referred whom ----
     let referrer = null;
