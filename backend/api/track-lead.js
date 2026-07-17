@@ -1,4 +1,4 @@
-import { stripe, findCustomerByEmail, priceCents, cors } from "../lib/stripe.js";
+import { stripe, findCustomerByEmail, priceCents, getPricing, cors } from "../lib/stripe.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
@@ -15,11 +15,12 @@ export default async function handler(req, res) {
 
     const plan = ["monthly", "quarterly", "ondemand"].includes(b.plan) ? b.plan : "quarterly";
     const bins = parseInt(b.bins, 10) || 2;
+    const pricing = await getPricing();
     const meta = {
       signup_status: "incomplete",
       plan, bins: String(bins),
       first_name: b.first_name || "",
-      lead_price: String(priceCents(plan, bins) / 100),
+      lead_price: String(priceCents(plan, bins, pricing) / 100),
       updated_at: String(Math.floor(Date.now() / 1000)),
       source: "cleanbins360-signup",
     };

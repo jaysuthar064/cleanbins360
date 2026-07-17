@@ -1,4 +1,4 @@
-import { stripe, priceCents, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
+import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail } from "../lib/email.js";
 import { genReferralCode, findReferrer } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
@@ -26,7 +26,8 @@ export default async function handler(req, res) {
     if (!pm) return res.status(400).json({ error: "Missing payment method." });
     if (!b.email) return res.status(400).json({ error: "Missing email." });
 
-    const amount = priceCents(plan, bins); // server-side price (don't trust client)
+    const pricing = await getPricing();
+    const amount = priceCents(plan, bins, pricing); // server-side price (don't trust client)
 
     // Reuse the abandoned-cart lead (same email) to avoid duplicates — but ONLY if it's one
     // of OUR customers. Never modify the client's pre-existing (non-our) customers; if the
@@ -34,13 +35,28 @@ export default async function handler(req, res) {
     let existing = await findCustomerByEmail(b.email);
     if (existing && !(existing.metadata && existing.metadata.source === "cleanbins360-signup")) existing = null;
 
-    // ---- Referral TRACKING only (no reward) — record who referred whom ----
+    // ---- Coupon code (client-created Stripe promotion code) vs referral code ----
+    // The promo field accepts EITHER: try it as a Stripe discount code first; if it isn't one,
+    // treat it as a referral code (tracking only). Coupons and referrals are separate systems.
+    let discountCents = 0, couponCode = "";
     let referrer = null;
     if (b.promo_code) {
-      referrer = await findReferrer(b.promo_code);
-      if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
+      const code = String(b.promo_code).trim();
+      try {
+        const pc = await stripe("promotion_codes?code=" + encodeURIComponent(code) + "&active=true&limit=1");
+        const promo = pc.data && pc.data[0];
+        if (promo && promo.coupon) {
+          if (promo.coupon.percent_off) discountCents = Math.round(amount * promo.coupon.percent_off / 100);
+          else if (promo.coupon.amount_off) discountCents = Math.min(amount, promo.coupon.amount_off);
+          if (discountCents > 0) couponCode = promo.code;
+        }
+      } catch (e) { /* not a coupon — fall through to referral */ }
+      if (!couponCode) {
+        referrer = await findReferrer(code);
+        if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
+      }
     }
-    const firstAmount = amount; // no referral discount
+    const firstAmount = Math.max(0, amount - discountCents); // coupon discounts the first charge
     const myReferralCode = (existing && existing.metadata && existing.metadata.referral_code) || genReferralCode(b.first_name);
     // account password (for login) — hash now; keep existing if not re-supplied
     const pwHash = b.password ? hashPassword(b.password) : ((existing && existing.metadata && existing.metadata.pw) || "");
@@ -63,6 +79,8 @@ export default async function handler(req, res) {
         service_address: [b.service_address, b.service_city, b.service_zip].filter(Boolean).join(", "),
         billing_same: b.billing_same === false ? "no" : "yes",
         billing_address: b.billing_same === false ? [b.billing_address, b.billing_city, b.billing_zip].filter(Boolean).join(", ") : "",
+        coupon_code: couponCode,                                                // Stripe promo code applied (if any)
+        coupon_discount: couponCode ? String(discountCents / 100) : "",
         referral_code: myReferralCode,                                          // their OWN shareable code
         referred_by_code: referrer ? String(b.promo_code).trim().toUpperCase() : "",
         referred_by: referrer ? referrer.id : "",

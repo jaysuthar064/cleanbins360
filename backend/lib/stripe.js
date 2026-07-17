@@ -33,12 +33,48 @@ export async function stripe(path, method = "GET", body) {
   return json;
 }
 
-// ---- Pricing (server-side source of truth; mirrors signup-flow defaults) ----
-export function priceCents(plan, bins) {
+// ---- Pricing — editable by the client in the Shopify theme customizer ----
+// Defaults mirror the current prices and are the safe fallback if the theme can't be read.
+export const DEFAULT_PRICING = { monthly_base: 45, quarterly_base: 65, additional_bin: 20, ondemand_base: 125, ondemand_additional: 50 };
+
+let _pxCache = null, _pxAt = 0;
+async function shopifyGet(path) {
+  const store = process.env.SHOPIFY_STORE, token = process.env.SHOPIFY_ADMIN_TOKEN, ver = process.env.SHOPIFY_API_VERSION || "2024-10";
+  const r = await fetch("https://" + store + "/admin/api/" + ver + "/" + path, { headers: { "X-Shopify-Access-Token": token } });
+  if (!r.ok) throw new Error("shopify " + r.status);
+  return r.json();
+}
+
+// Reads the signup section's price settings from the LIVE theme (cached 5 min).
+// The client edits these in Online Store > Customize > Sign up page > Signup flow.
+export async function getPricing() {
+  if (_pxCache && Date.now() - _pxAt < 300000) return _pxCache;
+  try {
+    const themes = await shopifyGet("themes.json");
+    const live = (themes.themes || []).find((t) => t.role === "main");
+    const asset = await shopifyGet("themes/" + live.id + "/assets.json?asset[key]=templates/page.signup.json");
+    const s = ((JSON.parse(asset.asset.value).sections || {}).signup || {}).settings || {};
+    const n = (v, d) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : d; };
+    _pxCache = {
+      monthly_base: n(s.monthly_base, DEFAULT_PRICING.monthly_base),
+      quarterly_base: n(s.quarterly_base, DEFAULT_PRICING.quarterly_base),
+      additional_bin: n(s.additional_bin, DEFAULT_PRICING.additional_bin),
+      ondemand_base: n(s.ondemand_base, DEFAULT_PRICING.ondemand_base),
+      ondemand_additional: n(s.ondemand_additional, DEFAULT_PRICING.ondemand_additional),
+    };
+    _pxAt = Date.now();
+    return _pxCache;
+  } catch (e) {
+    return DEFAULT_PRICING; // safe: charge current prices if the theme read fails
+  }
+}
+
+export function priceCents(plan, bins, p) {
+  p = p || DEFAULT_PRICING;
   bins = Math.max(1, Math.min(8, parseInt(bins, 10) || 2));
-  if (plan === "ondemand") return (125 + Math.max(0, bins - 2) * 50) * 100; // $125 first 2 bins, +$50 each additional
-  const base = plan === "monthly" ? 45 : 65;
-  const dollars = bins <= 2 ? base : base + (bins - 2) * 20;
+  if (plan === "ondemand") return (p.ondemand_base + Math.max(0, bins - 2) * p.ondemand_additional) * 100;
+  const base = plan === "monthly" ? p.monthly_base : p.quarterly_base;
+  const dollars = bins <= 2 ? base : base + (bins - 2) * p.additional_bin;
   return dollars * 100;
 }
 
