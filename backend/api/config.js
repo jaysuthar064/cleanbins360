@@ -24,8 +24,11 @@ export default async function handler(req, res) {
   const sk = process.env.STRIPE_SECRET_KEY || "";
   let apiCheck = "skip", skLen = sk.length;
   if (/[?&]diag=1/.test(req.url || "")) {
-    try { const t = await stripe("promotion_codes?limit=1"); apiCheck = "ok:" + (t.data ? t.data.length : "?"); }
-    catch (e) { apiCheck = "ERR:" + String(e.message || e).slice(0, 90); }
+    try {
+      const t = await stripe("promotion_codes?code=CB360LIVETEST&active=true&limit=1");
+      const p = t.data && t.data[0];
+      apiCheck = "found:" + (t.data ? t.data.length : "?") + " couponType:" + (p ? typeof p.coupon : "no-row") + " amtOff:" + (p && p.coupon ? p.coupon.amount_off : "n/a");
+    } catch (e) { apiCheck = "ERR:" + String(e.message || e).slice(0, 100); }
   }
   res.status(200).json({
     publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",
