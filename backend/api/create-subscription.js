@@ -43,7 +43,7 @@ export default async function handler(req, res) {
     if (b.promo_code) {
       const code = String(b.promo_code).trim();
       try {
-        const pc = await stripe("promotion_codes?code=" + encodeURIComponent(code) + "&active=true&limit=1");
+        const pc = await stripe("promotion_codes?code=" + encodeURIComponent(code) + "&active=true&limit=1&expand[]=data.coupon");
         const promo = pc.data && pc.data[0];
         if (promo && promo.coupon) {
           if (promo.coupon.percent_off) discountCents = Math.round(amount * promo.coupon.percent_off / 100);
