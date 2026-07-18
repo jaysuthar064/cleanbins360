@@ -21,8 +21,11 @@ export default async function handler(req, res) {
     return res.status(200).json({ valid: false });
   }
 
+  const sk = process.env.STRIPE_SECRET_KEY || "";
   res.status(200).json({
     publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",
-    ready: Boolean(process.env.STRIPE_SECRET_KEY),
+    ready: Boolean(sk),
+    secretMode: sk.startsWith("sk_live") ? "live" : (sk.startsWith("sk_test") ? "test" : "unset"),
+    pubMode: (process.env.STRIPE_PUBLISHABLE_KEY || "").startsWith("pk_live") ? "live" : "test/unset",
   });
 }
