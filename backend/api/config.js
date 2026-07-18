@@ -11,7 +11,7 @@ export default async function handler(req, res) {
     const code = decodeURIComponent(m[1]).trim();
     if (code) {
       try {
-        const pc = await stripe("promotion_codes?code=" + encodeURIComponent(code) + "&active=true&limit=1&expand[]=data.coupon");
+        const pc = await stripe("promotion_codes?code=" + encodeURIComponent(code) + "&active=true&limit=1", "GET", undefined, { "Stripe-Version": "2023-10-16" });
         const promo = pc.data && pc.data[0];
         if (promo && promo.coupon) {
           return res.status(200).json({ valid: true, code: promo.code, percent_off: promo.coupon.percent_off || 0, amount_off: promo.coupon.amount_off || 0 });
@@ -25,7 +25,7 @@ export default async function handler(req, res) {
   let apiCheck = "skip", skLen = sk.length;
   if (/[?&]diag=1/.test(req.url || "")) {
     try {
-      const t = await stripe("promotion_codes?code=CB360LIVETEST&active=true&limit=1&expand[]=data.coupon");
+      const t = await stripe("promotion_codes?code=CB360LIVETEST&active=true&limit=1", "GET", undefined, { "Stripe-Version": "2023-10-16" });
       const p = t.data && t.data[0];
       apiCheck = "found:" + (t.data ? t.data.length : "?") + " couponType:" + (p ? typeof p.coupon : "no-row") + " amtOff:" + (p && p.coupon ? p.coupon.amount_off : "n/a");
     } catch (e) { apiCheck = "ERR:" + String(e.message || e).slice(0, 100); }

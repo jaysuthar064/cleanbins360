@@ -15,13 +15,13 @@ function encode(obj, prefix, out) {
   return out;
 }
 
-export async function stripe(path, method = "GET", body) {
+export async function stripe(path, method = "GET", body, extraHeaders) {
   const res = await fetch("https://api.stripe.com/v1/" + path, {
     method,
-    headers: {
+    headers: Object.assign({
       Authorization: "Bearer " + SECRET,
       "Content-Type": "application/x-www-form-urlencoded",
-    },
+    }, extraHeaders || {}),
     body: body ? encode(body).toString() : undefined,
   });
   const json = await res.json();
