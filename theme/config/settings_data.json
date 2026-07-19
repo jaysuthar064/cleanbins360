@@ -4,7 +4,12 @@
     "color_green": "#78d97e",
     "phone": "818-925-BINS",
     "phone_link": "tel:818-925-2467",
-    "email": "hello@cleanbins360.com"
+    "email": "hello@cleanbins360.com",
+    "monthly_base": 45,
+    "quarterly_base": 65,
+    "additional_bin": 20,
+    "ondemand_base": 125,
+    "ondemand_additional": 50
   },
   "presets": {
     "Clean Bins 360": {

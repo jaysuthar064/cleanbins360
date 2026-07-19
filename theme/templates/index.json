@@ -31,10 +31,10 @@
       "type": "services",
       "settings": { "eyebrow": "", "heading": "Our Services" },
       "blocks": {
-        "s1": { "type": "service", "settings": { "asset_image": "step-deodorize.jpg", "title": "Trash Bin Cleaning", "tagline": "Curbside, sanitized, deodorized", "url": "/pages/residential-trash-bin-cleaning" } },
+        "s1": { "type": "service", "settings": { "asset_image": "trash-bin-cleaning.jpg", "title": "Trash Bin Cleaning", "tagline": "Curbside, sanitized, deodorized", "url": "/pages/residential-trash-bin-cleaning" } },
         "s2": { "type": "service", "settings": { "asset_image": "service-pressure.jpg", "title": "Pressure Washing", "tagline": "Sidewalks, walkways, driveways, hardscapes", "url": "/pages/pressure-washing" } },
-        "s3": { "type": "service", "settings": { "asset_image": "service-junk.jpg", "title": "Junk Removal", "tagline": "Fast, affordable, hassle-free cleanouts", "url": "/pages/junk-removal" } },
-        "s4": { "type": "service", "settings": { "asset_image": "service-dumpster.png", "title": "Dumpster Rentals", "tagline": "Dumpsters delivered to your driveway", "url": "/pages/dumpster-rentals" } }
+        "s3": { "type": "service", "settings": { "asset_image": "junk-removal.jpeg", "title": "Junk Removal", "tagline": "Fast, affordable, hassle-free cleanouts", "url": "/pages/junk-removal" } },
+        "s4": { "type": "service", "settings": { "asset_image": "dumpster-rentals.jpg", "title": "Dumpster Rentals", "tagline": "Dumpsters delivered to your driveway", "url": "/pages/dumpster-rentals" } }
       },
       "block_order": ["s1", "s2", "s3", "s4"]
     },
@@ -42,9 +42,9 @@
       "type": "how-it-works",
       "settings": { "eyebrow": "", "heading": "Our Trash Bin Cleaning Process" },
       "blocks": {
-        "h1": { "type": "step", "settings": { "asset_image": "step-curb.jpg", "title": "You Leave Your Bins at the Curb", "text": "Leave your bins out after collection — we provide service the very next day." } },
-        "h2": { "type": "step", "settings": { "asset_image": "step-clean.jpg", "title": "We Deep Clean & Sanitize", "text": "Our truck-mounted pressurized hot water system removes grime, grease, and bacteria." } },
-        "h3": { "type": "step", "settings": { "asset_image": "step-deodorize.jpg", "title": "We Deodorize & Inspect", "text": "We deodorize, inspect, and return your bins to the curb." } }
+        "h1": { "type": "step", "settings": { "asset_image": "leave-your-clean-bins.jpg", "title": "You Leave Your Bins at the Curb", "text": "Leave your bins out after collection — we provide service the very next day." } },
+        "h2": { "type": "step", "settings": { "asset_image": "deep-clean.jpg", "title": "We Deep Clean & Sanitize", "text": "Our truck-mounted pressurized hot water system removes grime, grease, and bacteria." } },
+        "h3": { "type": "step", "settings": { "asset_image": "we-detorize-inspect.png", "title": "We Deodorize & Inspect", "text": "We deodorize, inspect, and return your bins to the curb." } }
       },
       "block_order": ["h1", "h2", "h3"]
     },
@@ -63,6 +63,7 @@
             "featured": false,
             "title": "Monthly Cleaning Plan",
             "frequency": "Best for staying clean year-round!",
+            "plan": "monthly",
             "price": "$45",
             "price_note": "First 2 Bins · $20 Each Additional Bin",
             "features": "Billed monthly | 6 month minimum",
@@ -77,6 +78,7 @@
             "badge": "Most Popular",
             "title": "Quarterly Cleaning Plan",
             "frequency": "Great for a seasonal refresh!",
+            "plan": "quarterly",
             "price": "$65",
             "price_note": "First 2 Bins · $20 Each Additional Bin",
             "features": "Billed every 3 months | 4 quarter minimum",
@@ -90,6 +92,7 @@
             "featured": false,
             "title": "On Demand Cleaning",
             "frequency": "No commitment, just clean!",
+            "plan": "ondemand",
             "price": "$125",
             "price_note": "First 2 Bins · $50 Each Additional Bin",
             "features": "Billed once | No commitment required",

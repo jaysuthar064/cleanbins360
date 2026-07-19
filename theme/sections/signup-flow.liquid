@@ -4,11 +4,11 @@
 <section class="signup"
   data-signup
   data-zips="{{ zips | escape }}"
-  data-monthly-base="{{ section.settings.monthly_base | default: 45 }}"
-  data-quarterly-base="{{ section.settings.quarterly_base | default: 65 }}"
-  data-additional="{{ section.settings.additional_bin | default: 20 }}"
-  data-ondemand-base="{{ section.settings.ondemand_base | default: 125 }}"
-  data-ondemand-additional="{{ section.settings.ondemand_additional | default: 50 }}"
+  data-monthly-base="{{ settings.monthly_base | default: 45 }}"
+  data-quarterly-base="{{ settings.quarterly_base | default: 65 }}"
+  data-additional="{{ settings.additional_bin | default: 20 }}"
+  data-ondemand-base="{{ settings.ondemand_base | default: 125 }}"
+  data-ondemand-additional="{{ settings.ondemand_additional | default: 50 }}"
   data-pk="{{ section.settings.stripe_pk }}"
   data-backend="{{ section.settings.backend_url }}">
   <div class="container">
@@ -16,7 +16,6 @@
     <div class="signup__progress" aria-hidden="true">
       <div class="signup__progress-step is-active" data-pstep="1"><span>1</span> Plan</div>
       <div class="signup__progress-step" data-pstep="2"><span>2</span> Details &amp; Payment</div>
-      <div class="signup__progress-step" data-pstep="3"><span>3</span> Confirm</div>
     </div>
 
     <div class="signup__layout">
@@ -32,7 +31,7 @@
               <span class="plan-select__card">
                 <span class="plan-select__badge">Most Popular</span>
                 <span class="plan-select__name">Quarterly Cleaning</span>
-                <span class="plan-select__price" data-plan-price="quarterly">$65</span>
+                <span class="plan-select__price" data-plan-price="quarterly">${{ settings.quarterly_base | default: 65 }}</span>
                 <span class="plan-select__meta">First 2 bins · billed every 3 months · 4-quarter minimum</span>
               </span>
             </label>
@@ -40,7 +39,7 @@
               <input type="radio" name="plan" value="monthly">
               <span class="plan-select__card">
                 <span class="plan-select__name">Monthly Cleaning</span>
-                <span class="plan-select__price" data-plan-price="monthly">$45</span>
+                <span class="plan-select__price" data-plan-price="monthly">${{ settings.monthly_base | default: 45 }}</span>
                 <span class="plan-select__meta">First 2 bins · billed monthly · 6-month minimum</span>
               </span>
             </label>
@@ -48,8 +47,8 @@
               <input type="radio" name="plan" value="ondemand">
               <span class="plan-select__card">
                 <span class="plan-select__name">On Demand</span>
-                <span class="plan-select__price" data-plan-price="ondemand">$125</span>
-                <span class="plan-select__meta">$125 first 2 bins · $50 each additional · no commitment</span>
+                <span class="plan-select__price" data-plan-price="ondemand">${{ settings.ondemand_base | default: 125 }}</span>
+                <span class="plan-select__meta">${{ settings.ondemand_base | default: 125 }} first 2 bins · ${{ settings.ondemand_additional | default: 50 }} each additional · no commitment</span>
               </span>
             </label>
           </div>
@@ -75,7 +74,7 @@
             <div class="field"><label>First name *</label><input type="text" name="first_name" required></div>
             <div class="field"><label>Last name *</label><input type="text" name="last_name" required></div>
             <div class="field"><label>Email *</label><input type="email" name="email" required></div>
-            <div class="field"><label>Cell phone * <small>(for text alerts)</small></label><input type="tel" name="phone" required></div>
+            <div class="field"><label>Cell phone * <small>(10 digits, for text alerts)</small></label><input type="tel" name="phone" id="phone" inputmode="numeric" maxlength="10" pattern="\d{10}" title="Enter a 10-digit phone number" placeholder="10-digit number" required></div>
           </div>
           <div class="field"><label>Create a password * <small>(to log in &amp; manage your account)</small></label><input type="password" name="password" minlength="6" autocomplete="new-password" required></div>
 
@@ -143,14 +142,25 @@
             <div class="field"><label>Street address</label><input type="text" name="billing_address"></div>
             <div class="signup__grid">
               <div class="field"><label>City</label><input type="text" name="billing_city"></div>
-              <div class="field"><label>ZIP code</label><input type="text" name="billing_zip"></div>
+              <div class="field"><label>ZIP code</label><input type="text" name="billing_zip" inputmode="numeric" maxlength="5" pattern="\d{5}"></div>
             </div>
           </div>
 
           <h3 style="margin-top:26px">Payment</h3>
+
+          <div class="field">
+            <label>Promo / referral code (optional) <small>(apply before paying)</small></label>
+            <div class="promo-row">
+              <input type="text" name="promo_code" id="promo-code" placeholder="Enter code" autocomplete="off">
+              <button type="button" class="btn btn--secondary" id="promo-apply">Apply</button>
+            </div>
+            <p class="promo-msg" id="promo-msg"></p>
+          </div>
+
           <p class="signup__hint">Your card is securely saved for your subscription. Apple Pay &amp; Google Pay supported.</p>
 
           <div id="payment-request-button"><!-- Apple/Google Pay button mounts here --></div>
+          <p class="signup__wallet-note" id="wallet-note" hidden>By paying with Apple Pay or Google Pay you agree to our <a href="/pages/terms" target="_blank">Terms</a> and <a href="/pages/privacy-policy" target="_blank">Privacy Policy</a>.</p>
 
           <div class="field">
             <label>Card details</label>
@@ -161,38 +171,38 @@
             <p class="form-error" id="card-step-error" style="display:none"></p>
           </div>
 
-          <div class="field">
-            <label>Promo / referral code (optional)</label>
-            <input type="text" name="promo_code" placeholder="Enter code">
-          </div>
-
           <div class="signup__nav">
             <button type="button" class="btn btn--secondary" data-prev>Back</button>
-            <button type="button" class="btn btn--primary" data-next>Review order <span class="arrow">&rarr;</span></button>
+            <button type="button" class="btn btn--primary" id="open-review">Sign Up <span class="arrow">&rarr;</span></button>
           </div>
         </div>
 
-        <!-- STEP 3 — Review & Confirm -->
-        <div class="signup__step" data-step="3">
-          <h2>Review &amp; confirm</h2>
-          <div class="signup__review" data-review></div>
+        <!-- Review & confirm — MODAL (opens from step 2 so payment stays "on step 2") -->
+        <div class="signup__modal" id="review-modal" hidden>
+          <div class="signup__modal-overlay" data-close-review></div>
+          <div class="signup__modal-card" role="dialog" aria-modal="true" aria-labelledby="review-modal-title" data-lenis-prevent>
+            <button type="button" class="signup__modal-close" data-close-review aria-label="Close">&times;</button>
+            <h2 id="review-modal-title">Review &amp; confirm</h2>
+            <div class="signup__review" data-review></div>
 
-          <div class="billing-explain">
-            <h3>How billing works</h3>
-            <p data-billing-explain></p>
+            <div class="billing-explain">
+              <h3>How billing works</h3>
+              <p data-billing-explain></p>
+            </div>
+
+            <label class="checkbox" style="margin:14px 0">
+              <input type="checkbox" id="agree" required> I agree to the
+              <a href="/pages/terms" target="_blank">Terms</a> and
+              <a href="/pages/privacy-policy" target="_blank">Privacy Policy</a>.
+            </label>
+
+            <div id="signup-status-slot"></div>
+
+            <div class="signup__nav">
+              <button type="button" class="btn btn--secondary" data-close-review>Edit details</button>
+              <button type="submit" class="btn btn--primary" id="signup-submit">Complete Sign Up <span class="arrow">&rarr;</span></button>
+            </div>
           </div>
-
-          <label class="checkbox" style="margin:14px 0">
-            <input type="checkbox" id="agree" required> I agree to the
-            <a href="/pages/terms" target="_blank">Terms</a> and
-            <a href="/pages/privacy-policy" target="_blank">Privacy Policy</a>.
-          </label>
-
-          <div class="signup__nav">
-            <button type="button" class="btn btn--secondary" data-prev>Back</button>
-            <button type="submit" class="btn btn--primary" id="signup-submit">Complete Sign Up <span class="arrow">&rarr;</span></button>
-          </div>
-          <p class="signup__stub-note">Payment processing connects once Stripe keys are added (build in progress).</p>
         </div>
       </form>
 
@@ -224,13 +234,9 @@
     { "type": "text", "id": "stripe_pk", "label": "Stripe publishable key (pk_test_… / pk_live_…)" },
     { "type": "text", "id": "backend_url", "label": "Backend base URL (Vercel)", "info": "e.g. https://your-app.vercel.app" },
     { "type": "text", "id": "google_maps_key", "label": "Google Maps API key (address autocomplete)", "info": "Optional. Enables type-ahead address completion on the service address. Get one from Google Cloud → Places API." },
-    { "type": "header", "content": "Service area & pricing" },
+    { "type": "header", "content": "Service area" },
     { "type": "text", "id": "service_zips", "label": "Service-area ZIP codes (comma-separated)", "default": "91301,91320,91360,91361,91362,91377" },
-    { "type": "number", "id": "monthly_base", "label": "Monthly base price (first 2 bins)", "default": 45 },
-    { "type": "number", "id": "quarterly_base", "label": "Quarterly base price (first 2 bins)", "default": 65 },
-    { "type": "number", "id": "additional_bin", "label": "Each additional bin", "default": 20 },
-    { "type": "number", "id": "ondemand_base", "label": "On Demand base price (first 2 bins)", "default": 125 },
-    { "type": "number", "id": "ondemand_additional", "label": "On Demand price each additional bin", "default": 50 }
+    { "type": "paragraph", "content": "Prices are set in Theme settings → Pricing (one place, updates everywhere)." }
   ],
   "presets": [{ "name": "Signup flow" }]
 }

@@ -8,12 +8,26 @@
 
     <div class="grid grid--3" style="align-items:stretch">
       {%- for block in section.blocks -%}
+        {%- liquid
+          assign card_price = block.settings.price
+          assign card_note = block.settings.price_note
+          if block.settings.plan == 'monthly'
+            assign card_price = settings.monthly_base | default: 45 | prepend: '$'
+            assign card_note = settings.additional_bin | default: 20 | prepend: 'First 2 Bins · $' | append: ' Each Additional Bin'
+          elsif block.settings.plan == 'quarterly'
+            assign card_price = settings.quarterly_base | default: 65 | prepend: '$'
+            assign card_note = settings.additional_bin | default: 20 | prepend: 'First 2 Bins · $' | append: ' Each Additional Bin'
+          elsif block.settings.plan == 'ondemand'
+            assign card_price = settings.ondemand_base | default: 125 | prepend: '$'
+            assign card_note = settings.ondemand_additional | default: 50 | prepend: 'First 2 Bins · $' | append: ' Each Additional Bin'
+          endif
+        -%}
         <div class="card plan-card {% if block.settings.featured %}plan-card--featured{% endif %}" {{ block.shopify_attributes }}>
           {%- if block.settings.badge != blank -%}<span class="plan-card__badge">{{ block.settings.badge }}</span>{%- endif -%}
           <h3>{{ block.settings.title }}</h3>
           <p style="min-height:48px;margin-bottom:0">{{ block.settings.frequency }}</p>
-          <div class="plan-card__price">{{ block.settings.price }}</div>
-          <p class="plan-card__meta">{{ block.settings.price_note }}</p>
+          <div class="plan-card__price">{{ card_price }}</div>
+          <p class="plan-card__meta">{{ card_note }}</p>
           <ul class="plan-card__list">
             {%- assign features = block.settings.features | split: '|' -%}
             {%- for f in features -%}
@@ -47,8 +61,9 @@
         { "type": "text", "id": "badge", "label": "Badge (e.g. Most Popular)" },
         { "type": "text", "id": "title", "label": "Plan name", "default": "Quarterly Cleaning" },
         { "type": "text", "id": "frequency", "label": "Frequency line", "default": "Every 13 weeks" },
-        { "type": "text", "id": "price", "label": "Price", "default": "$65" },
-        { "type": "text", "id": "price_note", "label": "Price note", "default": "first 2 bins · $20 each additional" },
+        { "type": "select", "id": "plan", "label": "Auto-price from Pricing settings", "info": "Pulls price + note from Theme settings → Pricing. Choose Manual to type them below.", "options": [ { "value": "none", "label": "Manual" }, { "value": "monthly", "label": "Monthly" }, { "value": "quarterly", "label": "Quarterly" }, { "value": "ondemand", "label": "On Demand" } ], "default": "none" },
+        { "type": "text", "id": "price", "label": "Price (manual only)", "default": "$65" },
+        { "type": "text", "id": "price_note", "label": "Price note (manual only)", "default": "first 2 bins · $20 each additional" },
         { "type": "textarea", "id": "features", "label": "Features (separate with |)", "default": "Sanitized & deodorized | Day after trash day | No need to be home" },
         { "type": "text", "id": "cta_label", "label": "Button label", "default": "Sign Up" },
         { "type": "url", "id": "cta_url", "label": "Button URL" }
