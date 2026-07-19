@@ -45,15 +45,18 @@ async function shopifyGet(path) {
   return r.json();
 }
 
-// Reads the signup section's price settings from the LIVE theme (cached 5 min).
-// The client edits these in Online Store > Customize > Sign up page > Signup flow.
+// Reads the ONE pricing source — the theme's global settings (Customize > Theme settings > Pricing).
+// Same source the homepage cards + signup form read, so everything stays in sync. Cached 5 min.
 export async function getPricing() {
   if (_pxCache && Date.now() - _pxAt < 300000) return _pxCache;
   try {
     const themes = await shopifyGet("themes.json");
     const live = (themes.themes || []).find((t) => t.role === "main");
-    const asset = await shopifyGet("themes/" + live.id + "/assets.json?asset[key]=templates/page.signup.json");
-    const s = ((JSON.parse(asset.asset.value).sections || {}).signup || {}).settings || {};
+    const asset = await shopifyGet("themes/" + live.id + "/assets.json?asset[key]=config/settings_data.json");
+    const data = JSON.parse(asset.asset.value);
+    let s = data.current;
+    if (typeof s === "string") s = (data.presets || {})[s] || {};
+    s = s || {};
     const n = (v, d) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : d; };
     _pxCache = {
       monthly_base: n(s.monthly_base, DEFAULT_PRICING.monthly_base),
