@@ -76,7 +76,11 @@
             <div class="field"><label>Email *</label><input type="email" name="email" required></div>
             <div class="field"><label>Cell phone * <small>(10 digits, for text alerts)</small></label><input type="tel" name="phone" id="phone" inputmode="numeric" maxlength="10" pattern="\d{10}" title="Enter a 10-digit phone number" placeholder="10-digit number" required></div>
           </div>
-          <div class="field"><label>Create a password * <small>(to log in &amp; manage your account)</small></label><input type="password" name="password" minlength="6" autocomplete="new-password" required></div>
+          <div class="field" id="password-field">
+            <label>Create a password * <small>(to log in &amp; manage your account)</small></label>
+            <input type="password" name="password" id="password-input" minlength="6" autocomplete="new-password" required>
+            <p class="signup__hint" id="phone-signup-note" hidden>Phone sign-up: leave blank — the customer gets an email to set their own password &amp; log in.</p>
+          </div>
 
           <h3>Service address</h3>
           <div class="field signup__addr">
@@ -149,12 +153,17 @@
           <h3 style="margin-top:26px">Payment</h3>
 
           <div class="field">
-            <label>Promo / referral code (optional) <small>(apply before paying)</small></label>
+            <label>Coupon code (optional) <small>(a discount — apply before paying)</small></label>
             <div class="promo-row">
-              <input type="text" name="promo_code" id="promo-code" placeholder="Enter code" autocomplete="off">
-              <button type="button" class="btn btn--secondary" id="promo-apply">Apply</button>
+              <input type="text" name="coupon_code" id="coupon-code" placeholder="Enter coupon" autocomplete="off">
+              <button type="button" class="btn btn--secondary" id="coupon-apply">Apply</button>
             </div>
-            <p class="promo-msg" id="promo-msg"></p>
+            <p class="promo-msg" id="coupon-msg"></p>
+          </div>
+
+          <div class="field">
+            <label>Referral code (optional) <small>(who referred you)</small></label>
+            <input type="text" name="referral_code" id="referral-code" placeholder="Enter referral code" autocomplete="off">
           </div>
 
           <p class="signup__hint">Your card is securely saved for your subscription. Apple Pay &amp; Google Pay supported.</p>

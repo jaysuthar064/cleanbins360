@@ -26,6 +26,16 @@
     return n <= 2 ? p.base : p.base + (n - 2) * p.add;
   }
 
+  // ---- Coupon code (client-created Stripe promotion codes; separate from referrals) ----
+  var coupon = null; // { percent_off, amount_off(cents), code } from /api/config?promo=
+  function couponOff(price) {
+    if (!coupon) return 0;
+    if (coupon.percent_off) return Math.round(price * coupon.percent_off) / 100;
+    if (coupon.amount_off) return Math.min(price, coupon.amount_off / 100);
+    return 0;
+  }
+  function chargeToday(pk, n) { var p = priceFor(pk, n); return Math.round((p - couponOff(p)) * 100) / 100; }
+
   // ---- Live price on the plan cards (shown for current bin count) ----
   function refreshPlanPrices() {
     var n = bins();
@@ -38,21 +48,21 @@
   function monthName(d) { return ['January','February','March','April','May','June','July','August','September','October','November','December'][d.getMonth()]; }
 
   function refreshSummary() {
-    var pk = plan(), n = bins(), price = priceFor(pk, n);
+    var pk = plan(), n = bins(), charge = chargeToday(pk, n);
     root.querySelector('[data-sum-plan]').textContent = PRICES[pk].name;
     root.querySelector('[data-sum-bins]').textContent = n;
-    root.querySelector('[data-sum-price]').textContent = '$' + price;
+    root.querySelector('[data-sum-price]').textContent = '$' + charge;
 
     var note = '', explain = '';
     var today = new Date();
     if (pk === 'ondemand') {
       note = 'One-time service — no recurring billing.';
-      explain = 'You’ll be charged $' + price + ' today for a one-time On Demand cleaning of ' + n + ' bin' + (n > 1 ? 's' : '') + '. There is no recurring charge.';
+      explain = 'You’ll be charged $' + charge + ' today for a one-time On Demand cleaning of ' + n + ' bin' + (n > 1 ? 's' : '') + '. There is no recurring charge.';
     } else {
       var next = new Date(today.getFullYear(), today.getMonth() + PRICES[pk].months, 1);
       var label = monthName(next) + ' ' + next.getFullYear();
       note = 'Renews ' + PRICES[pk].cadence + '. Future charges on the 1st of the service month.';
-      explain = 'You’ll be charged $' + price + ' today for your first service. Your next ' + PRICES[pk].cadence + ' service falls in ' + label + ', and that service will be billed on ' + monthName(next) + ' 1st, ' + next.getFullYear() + '. All future charges occur on the 1st of the month your service takes place.';
+      explain = 'You’ll be charged $' + charge + ' today for your first service. Your next ' + PRICES[pk].cadence + ' service falls in ' + label + ', and that service will be billed on ' + monthName(next) + ' 1st, ' + next.getFullYear() + '. All future charges occur on the 1st of the month your service takes place.';
     }
     root.querySelector('[data-sum-note]').textContent = note;
     var ex = root.querySelector('[data-billing-explain]'); if (ex) ex.textContent = explain;
@@ -61,7 +71,7 @@
   // ---- Review block (step 4) ----
   function refreshReview() {
     var fd = new FormData(form);
-    var pk = plan(), n = bins();
+    var pk = plan(), n = bins(), price = priceFor(pk, n), off = couponOff(price);
     var rows = [
       ['Plan', PRICES[pk].name],
       ['Bins', n],
@@ -70,9 +80,10 @@
       ['Phone', fd.get('phone') || ''],
       ['Service address', [fd.get('service_address'), fd.get('service_city'), fd.get('service_zip')].filter(Boolean).join(', ')],
       ['Trash day', fd.get('trash_day') || ''],
-      ['Emptied by', fd.get('emptied_by') || ''],
-      ['Today’s charge', '$' + priceFor(pk, n)]
+      ['Emptied by', fd.get('emptied_by') || '']
     ];
+    if (off > 0) rows.push(['Promo' + (coupon && coupon.code ? ' (' + coupon.code + ')' : ''), '−$' + (Math.round(off * 100) / 100)]);
+    rows.push(['Today’s charge', '$' + (Math.round((price - off) * 100) / 100)]);
     var el = root.querySelector('[data-review]');
     if (el) el.innerHTML = rows.map(function (r) {
       return '<div class="summary-row"><span>' + r[0] + '</span><strong>' + (r[1] || '—') + '</strong></div>';
@@ -103,10 +114,58 @@
     billingSame.addEventListener('change', function () { billingBlock.hidden = billingSame.checked; });
   }
 
+  // ---- Coupon "Apply" — previews the discount (backend re-checks + applies at charge) ----
+  var promoApply = document.getElementById('coupon-apply');
+  var promoInput = document.getElementById('coupon-code');
+  var promoMsg = document.getElementById('coupon-msg');
+  if (promoApply && promoInput) {
+    promoApply.addEventListener('click', function () {
+      var code = (promoInput.value || '').trim();
+      coupon = null;
+      if (!code) { if (promoMsg) { promoMsg.textContent = ''; promoMsg.className = 'promo-msg'; } refreshSummary(); return; }
+      if (!BACKEND) return;
+      promoApply.disabled = true; promoApply.textContent = '…';
+      fetch(BACKEND + '/api/config?promo=' + encodeURIComponent(code))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          promoApply.disabled = false; promoApply.textContent = 'Apply';
+          if (d && d.valid) {
+            coupon = { percent_off: d.percent_off, amount_off: d.amount_off, code: d.code };
+            if (promoMsg) { promoMsg.className = 'promo-msg promo-msg--ok'; promoMsg.textContent = 'Coupon applied — $' + couponOff(priceFor(plan(), bins())) + ' off your first service.'; }
+          } else if (promoMsg) {
+            promoMsg.className = 'promo-msg promo-msg--warn';
+            promoMsg.textContent = 'That’s not a valid coupon. Have a referral code? Enter it in the Referral code field below.';
+          }
+          refreshSummary();
+        })
+        .catch(function () { promoApply.disabled = false; promoApply.textContent = 'Apply'; });
+    });
+  }
+
+  // ---- Phone/admin sign-up mode (?phone=1): staff filling the form on a call — password optional ----
+  var phoneMode = /[?&]phone=1/.test(location.search);
+  if (phoneMode) {
+    var pwInput = document.getElementById('password-input');
+    var pwNote = document.getElementById('phone-signup-note');
+    var pwField = document.getElementById('password-field');
+    if (pwInput) { pwInput.required = false; pwInput.value = ''; }
+    var pwLabel = pwField && pwField.querySelector('label');
+    if (pwLabel) pwLabel.innerHTML = 'Create a password <small>(optional — leave blank for phone sign-ups)</small>';
+    if (pwNote) pwNote.hidden = false;
+  }
+
   // ---- Abandoned-cart: capture the lead as soon as we have an email ----
   // (Details + Payment are one step now, so we no longer wait for a step change.)
   var emailField = form.querySelector('input[name="email"]');
   if (emailField) emailField.addEventListener('blur', function () { if (emailField.value) trackLead(); });
+
+  // ---- Phone: digits only, max 10 (US) ----
+  var phoneField = form.querySelector('input[name="phone"]');
+  if (phoneField) phoneField.addEventListener('input', function () {
+    phoneField.value = phoneField.value.replace(/\D/g, '').slice(0, 10);
+  });
+  var bzip = form.querySelector('input[name="billing_zip"]');
+  if (bzip) bzip.addEventListener('input', function () { bzip.value = bzip.value.replace(/\D/g, '').slice(0, 5); });
 
   // ---- Google Places (New API) address autocomplete — custom dropdown, optional ----
   var placesReady = false;
@@ -222,7 +281,6 @@
     current = Math.max(0, Math.min(steps.length - 1, i));
     steps[current].classList.add('is-active');
     pSteps.forEach(function (p, idx) { p.classList.toggle('is-active', idx <= current); });
-    if (current === 2) { refreshReview(); refreshSummary(); } // review is now the last step
     window.scrollTo({ top: root.offsetTop - 80, behavior: 'smooth' });
   }
   function validateStep(i) {
@@ -237,21 +295,39 @@
   root.querySelectorAll('[data-next]').forEach(function (b) {
     b.addEventListener('click', function () {
       if (!validateStep(current)) return;
-      // Leaving the combined Details+Payment step (index 1): require a complete card first.
-      if (current === 1 && stripe && cardElement && !cardComplete) {
-        var ce = document.getElementById('card-step-error');
-        if (ce) { ce.textContent = 'Please enter your card details to continue.'; ce.style.display = 'block'; }
-        return;
-      }
       var n = Math.min(steps.length - 1, current + 1);
       show(n);
       history.pushState({ cbStep: n }, '', '#step-' + (n + 1));
     });
   });
+
+  // ---- Review modal (opens from step 2 so payment stays "on step 2") ----
+  var reviewModal = document.getElementById('review-modal');
+  function openReview() {
+    if (!validateStep(current)) return;                // details valid
+    if (stripe && cardElement && !cardComplete) {       // card valid
+      var ce = document.getElementById('card-step-error');
+      if (ce) { ce.textContent = 'Please enter your card details to continue.'; ce.style.display = 'block'; }
+      return;
+    }
+    refreshReview(); refreshSummary();
+    if (reviewModal) reviewModal.hidden = false;
+    document.body.classList.add('signup-modal-open');
+    history.pushState({ cbStep: current, modal: true }, '', '#review');
+  }
+  function closeReview() {
+    if (reviewModal) reviewModal.hidden = true;
+    document.body.classList.remove('signup-modal-open');
+  }
+  var openBtn = document.getElementById('open-review');
+  if (openBtn) openBtn.addEventListener('click', openReview);
+  root.querySelectorAll('[data-close-review]').forEach(function (b) { b.addEventListener('click', closeReview); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && reviewModal && !reviewModal.hidden) closeReview(); });
   root.querySelectorAll('[data-prev]').forEach(function (b) {
     b.addEventListener('click', function () { history.back(); }); // same as browser Back → previous step
   });
   window.addEventListener('popstate', function (e) {
+    if (reviewModal && !reviewModal.hidden) closeReview();
     var s = (e.state && typeof e.state.cbStep === 'number') ? e.state.cbStep : 0;
     show(s);
   });
@@ -264,7 +340,7 @@
 
   function setStatus(msg, kind) {
     var el = document.getElementById('signup-status');
-    if (!el) { el = document.createElement('p'); el.id = 'signup-status'; var nav = steps[2].querySelector('.signup__nav'); nav.parentNode.insertBefore(el, nav); }
+    if (!el) { el = document.createElement('p'); el.id = 'signup-status'; var slot = document.getElementById('signup-status-slot'); if (slot) slot.appendChild(el); }
     el.className = kind === 'error' ? 'form-error' : 'form-success';
     el.textContent = msg;
   }
@@ -302,13 +378,17 @@
     // Apple Pay / Google Pay
     paymentRequest = stripe.paymentRequest({
       country: 'US', currency: 'usd',
-      total: { label: 'Clean Bins 360 — first service', amount: priceFor(plan(), bins()) * 100 },
+      total: { label: 'Clean Bins 360 — first service', amount: Math.round(chargeToday(plan(), bins()) * 100) },
       requestPayerName: true, requestPayerEmail: true
     });
     var prEl = elements.create('paymentRequestButton', { paymentRequest: paymentRequest });
     paymentRequest.canMakePayment().then(function (result) {
-      if (result) { prEl.mount('#payment-request-button'); }
-      else { var c = document.getElementById('payment-request-button'); if (c) c.style.display = 'none'; }
+      if (result) {
+        prEl.mount('#payment-request-button');
+        var wn = document.getElementById('wallet-note'); if (wn) wn.hidden = false;
+      } else {
+        var c = document.getElementById('payment-request-button'); if (c) c.style.display = 'none';
+      }
     });
     paymentRequest.on('paymentmethod', function (ev) {
       submitToBackend(ev.paymentMethod.id, ev);
@@ -326,12 +406,15 @@
       billing_same: !bsame || bsame.checked,
       billing_address: fd.get('billing_address') || '', billing_city: fd.get('billing_city') || '', billing_zip: fd.get('billing_zip') || '',
       trash_day: fd.get('trash_day'), emptied_by: fd.get('emptied_by'), how_heard: fd.get('how_heard'),
-      gate_code: fd.get('gate_code'), instructions: fd.get('instructions'), promo_code: fd.get('promo_code')
+      gate_code: fd.get('gate_code'), instructions: fd.get('instructions'),
+      coupon_code: fd.get('coupon_code') || '', referral_code: fd.get('referral_code') || '',
+      phone_signup: phoneMode
     };
   }
 
   function showSuccess(data) {
     done = true;
+    document.body.classList.remove('signup-modal-open');
     var box = root.querySelector('.signup__form');
     box.innerHTML = '<div class="signup__done"><h2>You’re all set! 🎉</h2>' +
       '<p>Thanks for signing up with Clean Bins 360. A confirmation is on its way to your email, and we’ll schedule your first service shortly.</p>' +
@@ -390,7 +473,7 @@
 
   // keep Apple/Google Pay total in sync
   var _origSummary = refreshSummary;
-  refreshSummary = function () { _origSummary(); if (paymentRequest) { try { paymentRequest.update({ total: { label: 'Clean Bins 360 — first service', amount: priceFor(plan(), bins()) * 100 } }); } catch (e) {} } };
+  refreshSummary = function () { _origSummary(); if (paymentRequest) { try { paymentRequest.update({ total: { label: 'Clean Bins 360 — first service', amount: Math.round(chargeToday(plan(), bins()) * 100) } }); } catch (e) {} } };
 
   // init
   refreshPlanPrices();

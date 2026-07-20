@@ -1,8 +1,9 @@
+import crypto from "node:crypto";
 import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
-import { sendEmail, welcomeEmail } from "../lib/email.js";
+import { sendEmail, welcomeEmail, magicLinkEmail } from "../lib/email.js";
 import { genReferralCode, findReferrer } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
-import { hashPassword } from "../lib/auth.js";
+import { hashPassword, makeMagicToken } from "../lib/auth.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
@@ -35,26 +36,32 @@ export default async function handler(req, res) {
     let existing = await findCustomerByEmail(b.email);
     if (existing && !(existing.metadata && existing.metadata.source === "cleanbins360-signup")) existing = null;
 
-    // ---- Coupon code (client-created Stripe promotion code) vs referral code ----
-    // The promo field accepts EITHER: try it as a Stripe discount code first; if it isn't one,
-    // treat it as a referral code (tracking only). Coupons and referrals are separate systems.
+    // ---- Coupon code and referral code — now SEPARATE fields ----
+    // coupon_code = a Stripe discount (% or $ off the first charge).
+    // referral_code = who referred them (tracking; reward is applied by the referral system).
+    // Legacy fallback: an old single "promo_code" is tried as a coupon, then as a referral.
     let discountCents = 0, couponCode = "";
-    let referrer = null;
-    if (b.promo_code) {
-      const code = String(b.promo_code).trim();
+    let referrer = null, referredByCode = "";
+
+    const couponInput = String(b.coupon_code || b.promo_code || "").trim();
+    if (couponInput) {
       try {
-        const pc = await stripe("promotion_codes?code=" + encodeURIComponent(code) + "&active=true&limit=1", "GET", undefined, { "Stripe-Version": "2023-10-16" });
+        const pc = await stripe("promotion_codes?code=" + encodeURIComponent(couponInput) + "&active=true&limit=1", "GET", undefined, { "Stripe-Version": "2023-10-16" });
         const promo = pc.data && pc.data[0];
         if (promo && promo.coupon) {
           if (promo.coupon.percent_off) discountCents = Math.round(amount * promo.coupon.percent_off / 100);
           else if (promo.coupon.amount_off) discountCents = Math.min(amount, promo.coupon.amount_off);
           if (discountCents > 0) couponCode = promo.code;
         }
-      } catch (e) { /* not a coupon — fall through to referral */ }
-      if (!couponCode) {
-        referrer = await findReferrer(code);
-        if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
-      }
+      } catch (e) { /* not a valid coupon — ignore */ }
+    }
+
+    // Referral: explicit field, or a legacy promo_code that turned out not to be a coupon.
+    const referralInput = String(b.referral_code || (couponCode ? "" : (b.coupon_code ? "" : b.promo_code)) || "").trim();
+    if (referralInput) {
+      referrer = await findReferrer(referralInput);
+      if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
+      referredByCode = referralInput.toUpperCase();
     }
     const firstAmount = Math.max(0, amount - discountCents); // coupon discounts the first charge
     const myReferralCode = (existing && existing.metadata && existing.metadata.referral_code) || genReferralCode(b.first_name);
@@ -82,7 +89,7 @@ export default async function handler(req, res) {
         coupon_code: couponCode,                                                // Stripe promo code applied (if any)
         coupon_discount: couponCode ? String(discountCents / 100) : "",
         referral_code: myReferralCode,                                          // their OWN shareable code
-        referred_by_code: referrer ? String(b.promo_code).trim().toUpperCase() : "",
+        referred_by_code: referrer ? referredByCode : "",
         referred_by: referrer ? referrer.id : "",
         source: "cleanbins360-signup",
       },
@@ -134,6 +141,17 @@ export default async function handler(req, res) {
     const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
     const manageUrl = "https://clean-bins-360.myshopify.com/pages/account"; // log in, then manage (no direct id-based access)
     const emailExtras = { referralCode: myReferralCode };
+
+    // Phone/admin sign-up with no password (staff filled the form on a call):
+    // email the customer a secure link to log in and set their own password.
+    if (b.phone_signup && !b.password) {
+      try {
+        const nonce = crypto.randomBytes(9).toString("hex");
+        await stripe("customers/" + customer.id, "POST", { metadata: { auth_nonce: nonce } });
+        const link = base + "/api/auth-verify?token=" + encodeURIComponent(makeMagicToken(customer.id, nonce));
+        await sendEmail({ to: b.email, subject: "Set up your Clean Bins 360 account", html: magicLinkEmail({ name: b.first_name, link }) });
+      } catch (e) { /* non-fatal — the Shopify account invite is also sent */ }
+    }
 
     // 3) On Demand = one-time only, no subscription
     if (plan === "ondemand") {
