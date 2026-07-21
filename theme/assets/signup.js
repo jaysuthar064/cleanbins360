@@ -34,7 +34,17 @@
     if (coupon.amount_off) return Math.min(price, coupon.amount_off / 100);
     return 0;
   }
-  function chargeToday(pk, n) { var p = priceFor(pk, n); return Math.round((p - couponOff(p)) * 100) / 100; }
+  // ---- Referral code (a person's code; separate from coupons — the two stack) ----
+  var referral = null; // { amount_off(cents), code } from /api/config?referral=
+  function referralOff() { return referral ? referral.amount_off / 100 : 0; }
+
+  // Coupon + referral both come off the first service. Never below $0.50 (Stripe's
+  // minimum charge) — the backend applies the same floor, so the two always agree.
+  function totalOff(price) { return couponOff(price) + referralOff(); }
+  function chargeToday(pk, n) {
+    var p = priceFor(pk, n);
+    return Math.max(0.5, Math.round((p - totalOff(p)) * 100) / 100);
+  }
 
   // ---- Live price on the plan cards (shown for current bin count) ----
   function refreshPlanPrices() {
@@ -71,7 +81,7 @@
   // ---- Review block (step 4) ----
   function refreshReview() {
     var fd = new FormData(form);
-    var pk = plan(), n = bins(), price = priceFor(pk, n), off = couponOff(price);
+    var pk = plan(), n = bins(), price = priceFor(pk, n), off = couponOff(price), roff = referralOff();
     var rows = [
       ['Plan', PRICES[pk].name],
       ['Bins', n],
@@ -82,8 +92,9 @@
       ['Trash day', fd.get('trash_day') || ''],
       ['Emptied by', fd.get('emptied_by') || '']
     ];
-    if (off > 0) rows.push(['Promo' + (coupon && coupon.code ? ' (' + coupon.code + ')' : ''), '−$' + (Math.round(off * 100) / 100)]);
-    rows.push(['Today’s charge', '$' + (Math.round((price - off) * 100) / 100)]);
+    if (off > 0) rows.push(['Coupon' + (coupon && coupon.code ? ' (' + coupon.code + ')' : ''), '−$' + (Math.round(off * 100) / 100)]);
+    if (roff > 0) rows.push(['Referral' + (referral && referral.code ? ' (' + referral.code + ')' : ''), '−$' + (Math.round(roff * 100) / 100)]);
+    rows.push(['Today’s charge', '$' + chargeToday(pk, n)]);
     var el = root.querySelector('[data-review]');
     if (el) el.innerHTML = rows.map(function (r) {
       return '<div class="summary-row"><span>' + r[0] + '</span><strong>' + (r[1] || '—') + '</strong></div>';
@@ -139,6 +150,34 @@
           refreshSummary();
         })
         .catch(function () { promoApply.disabled = false; promoApply.textContent = 'Apply'; });
+    });
+  }
+
+  // ---- Referral "Apply" — confirms the code belongs to a real customer, shows the $10 ----
+  var refApply = document.getElementById('referral-apply');
+  var refInput = document.getElementById('referral-code');
+  var refMsg = document.getElementById('referral-msg');
+  if (refApply && refInput) {
+    refApply.addEventListener('click', function () {
+      var code = (refInput.value || '').trim();
+      referral = null;
+      if (!code) { if (refMsg) { refMsg.textContent = ''; refMsg.className = 'promo-msg'; } refreshSummary(); return; }
+      if (!BACKEND) return;
+      refApply.disabled = true; refApply.textContent = '…';
+      fetch(BACKEND + '/api/config?referral=' + encodeURIComponent(code))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          refApply.disabled = false; refApply.textContent = 'Apply';
+          if (d && d.valid) {
+            referral = { amount_off: d.amount_off, code: d.code };
+            if (refMsg) { refMsg.className = 'promo-msg promo-msg--ok'; refMsg.textContent = 'Referral applied — $' + referralOff() + ' off your first service.'; }
+          } else if (refMsg) {
+            refMsg.className = 'promo-msg promo-msg--warn';
+            refMsg.textContent = 'We couldn’t find that referral code. Check the spelling, or leave it blank.';
+          }
+          refreshSummary();
+        })
+        .catch(function () { refApply.disabled = false; refApply.textContent = 'Apply'; });
     });
   }
 

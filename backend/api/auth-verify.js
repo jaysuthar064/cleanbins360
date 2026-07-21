@@ -1,5 +1,6 @@
 import { stripe } from "../lib/stripe.js";
 import { verifyMagicToken, makeSession, sessionCookie } from "../lib/auth.js";
+import { siteUrl } from "../lib/site.js";
 
 // Customer clicks the magic link. Verifies token + one-time nonce, then sets a session cookie.
 export default async function handler(req, res) {
@@ -28,5 +29,5 @@ function page(msg) {
   return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<div style="font-family:Poppins,Arial,sans-serif;max-width:460px;margin:80px auto;text-align:center;color:#1a1a1a;padding:0 20px">' +
     '<h2 style="color:#133cd1">Clean Bins 360</h2><p>' + msg + '</p>' +
-    '<p><a href="https://clean-bins-360.myshopify.com/pages/account" style="color:#133cd1;font-weight:600">Request a new link &rarr;</a></p></div>';
+    '<p><a href="' + siteUrl("/pages/account") + '" style="color:#133cd1;font-weight:600">Request a new link &rarr;</a></p></div>';
 }

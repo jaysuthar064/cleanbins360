@@ -1,8 +1,9 @@
 import { stripe } from "../lib/stripe.js";
 import { sendEmail, abandonedEmail } from "../lib/email.js";
+import { siteUrl } from "../lib/site.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
-const RESUME_URL = "https://clean-bins-360.myshopify.com/pages/signup";
+const RESUME_URL = siteUrl("/pages/signup");
 const MIN_AGE = 60 * 60;        // wait 1 hour before nudging
 const MAX_AGE = 7 * 24 * 60 * 60; // don't chase leads older than 7 days
 

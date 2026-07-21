@@ -1,6 +1,7 @@
 import { stripe } from "./stripe.js";
 
-// Reward amounts — CONFIRM WITH CLIENT. Override via Vercel env vars.
+// Reward amounts — confirmed by the client 2026-07-21: $10 each way.
+// Override via Vercel env vars (REFERRAL_DISCOUNT_CENTS / REFERRER_CREDIT_CENTS) — no code change needed.
 export const REFEREE_DISCOUNT_CENTS = parseInt(process.env.REFERRAL_DISCOUNT_CENTS || "1000", 10); // new customer off first service ($10)
 export const REFERRER_CREDIT_CENTS = parseInt(process.env.REFERRER_CREDIT_CENTS || "1000", 10);    // referrer account credit ($10)
 

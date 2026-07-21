@@ -1,5 +1,6 @@
 import { stripe } from "../lib/stripe.js";
 import { sendEmail, paymentFailedEmail, subscriptionCancelledEmail } from "../lib/email.js";
+import { siteUrl } from "../lib/site.js";
 
 // Stripe webhook. Authenticates each event by RE-FETCHING it from Stripe (an attacker
 // can't forge a real event id, and the re-fetched data is authoritative), which avoids
@@ -30,7 +31,7 @@ export default async function handler(req, res) {
         if (event.type === "invoice.payment_failed") {
           await sendEmail({
             to: c.email, subject: "Payment issue — please update your card",
-            html: paymentFailedEmail({ name: c.name, manageUrl: "https://clean-bins-360.myshopify.com/pages/account" }),
+            html: paymentFailedEmail({ name: c.name, manageUrl: siteUrl("/pages/account") }),
           });
         } else {
           await sendEmail({

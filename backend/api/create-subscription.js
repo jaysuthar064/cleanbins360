@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail, magicLinkEmail } from "../lib/email.js";
-import { genReferralCode, findReferrer } from "../lib/referral.js";
+import { genReferralCode, findReferrer, creditReferrer, REFEREE_DISCOUNT_CENTS, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
 import { hashPassword, makeMagicToken } from "../lib/auth.js";
+import { siteUrl } from "../lib/site.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
@@ -63,7 +64,14 @@ export default async function handler(req, res) {
       if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
       referredByCode = referralInput.toUpperCase();
     }
-    const firstAmount = Math.max(0, amount - discountCents); // coupon discounts the first charge
+    // Coupon and referral STACK. A valid referral takes $10 off the new customer's first
+    // service; the referrer gets $10 credit after the payment succeeds (further below).
+    // Never discount below Stripe's minimum charge, or the PaymentIntent would fail.
+    const MIN_CHARGE_CENTS = 50;
+    const referralDiscount = referrer ? REFEREE_DISCOUNT_CENTS : 0;
+    const maxDiscount = Math.max(0, amount - MIN_CHARGE_CENTS);
+    const totalDiscount = Math.min(discountCents + referralDiscount, maxDiscount);
+    const firstAmount = amount - totalDiscount;
     const myReferralCode = (existing && existing.metadata && existing.metadata.referral_code) || genReferralCode(b.first_name);
     // account password (for login) — hash now; keep existing if not re-supplied
     const pwHash = b.password ? hashPassword(b.password) : ((existing && existing.metadata && existing.metadata.pw) || "");
@@ -90,6 +98,7 @@ export default async function handler(req, res) {
         coupon_discount: couponCode ? String(discountCents / 100) : "",
         referral_code: myReferralCode,                                          // their OWN shareable code
         referred_by_code: referrer ? referredByCode : "",
+        referral_discount: referrer ? String(referralDiscount / 100) : "",
         referred_by: referrer ? referrer.id : "",
         source: "cleanbins360-signup",
       },
@@ -120,12 +129,18 @@ export default async function handler(req, res) {
       return res.status(402).json({ error: "First payment could not be completed.", status: pi.status });
     }
 
-    // ---- Referral tracking: bump the referrer's count (no reward) ----
+    // ---- Referral reward: credit the referrer once the payment has actually succeeded ----
+    // The credit is a negative customer balance, so Stripe applies it to their next invoice
+    // automatically. Done after the charge so a failed signup never pays out a reward.
     if (referrer) {
       try {
         const count = parseInt((referrer.metadata && referrer.metadata.referral_count) || "0", 10) + 1;
-        await stripe("customers/" + referrer.id, "POST", { metadata: { referral_count: String(count) } });
-      } catch (e) { /* tracking failure shouldn't fail the signup */ }
+        const earned = parseInt((referrer.metadata && referrer.metadata.referral_credit_cents) || "0", 10) + REFERRER_CREDIT_CENTS;
+        await stripe("customers/" + referrer.id, "POST", {
+          metadata: { referral_count: String(count), referral_credit_cents: String(earned) },
+        });
+        await creditReferrer(referrer.id, REFERRER_CREDIT_CENTS, "Referral credit — " + (b.first_name || "new signup"));
+      } catch (e) { /* reward failure shouldn't fail the signup */ }
     }
 
     // ---- Create + link a Shopify customer (enables login + dashboard) ----
@@ -139,7 +154,7 @@ export default async function handler(req, res) {
     } catch (e) { /* don't fail the signup if Shopify linking has an issue */ }
 
     const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
-    const manageUrl = "https://clean-bins-360.myshopify.com/pages/account"; // log in, then manage (no direct id-based access)
+    const manageUrl = siteUrl("/pages/account"); // log in, then manage (no direct id-based access)
     const emailExtras = { referralCode: myReferralCode };
 
     // Phone/admin sign-up with no password (staff filled the form on a call):

@@ -1,5 +1,6 @@
 import { stripe } from "../lib/stripe.js";
 import { verifySession, getCookie } from "../lib/auth.js";
+import { siteUrl } from "../lib/site.js";
 
 const LOGO = "https://irp.cdn-website.com/3c22dabb/dms3rep/multi/360-blue-transparent.png";
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
@@ -15,7 +16,7 @@ const badge = (status) => {
 
 export default async function handler(req, res) {
   const sess = verifySession(getCookie(req, "cb_session"));
-  const toLogin = () => { res.statusCode = 302; res.setHeader("Location", "https://clean-bins-360.myshopify.com/pages/account"); return res.end(); };
+  const toLogin = () => { res.statusCode = 302; res.setHeader("Location", siteUrl("/pages/account")); return res.end(); };
   if (!sess) return toLogin();
 
   let c, subs = { data: [] }, charges = { data: [] }, pm = null;
@@ -51,7 +52,7 @@ export default async function handler(req, res) {
     </div>
     <p class="muted small" style="margin:14px 0 0">Need to cancel or change your plan? Give us a call at <a href="tel:818-925-2467">818-925-BINS (818-925-2467)</a> and we'll take care of it.</p>`
     : `<div class="panel__head"><div><div class="panel__plan">No active subscription</div><div class="muted small">You're not subscribed yet.</div></div></div>
-       <div class="panel__bill"><a class="btn" href="https://clean-bins-360.myshopify.com/pages/signup">Sign up &rarr;</a></div>`;
+       <div class="panel__bill"><a class="btn" href="${siteUrl("/pages/signup")}">Sign up &rarr;</a></div>`;
 
   const rows = (charges.data || []).length
     ? charges.data.map((ch) => `<tr>
@@ -128,9 +129,9 @@ th:last-child,td:last-child{padding-right:0}
 }
 </style></head><body>
 <div class="bar"><div class="bar__in">
-  <a class="bar__logo" href="https://clean-bins-360.myshopify.com/"><img src="${LOGO}" alt="Clean Bins 360"></a>
+  <a class="bar__logo" href="${siteUrl("/")}"><img src="${LOGO}" alt="Clean Bins 360"></a>
   <div class="bar__r">
-    <a class="bar__back" href="https://clean-bins-360.myshopify.com/"><span aria-hidden="true">&larr;</span> Back to site</a>
+    <a class="bar__back" href="${siteUrl("/")}"><span aria-hidden="true">&larr;</span> Back to site</a>
     <div class="acct"><span class="avatar">${esc(initials)}</span><span class="acct__name">${esc(first)}</span></div>
     <a class="logout" href="/api/auth-logout">Log out</a>
   </div>

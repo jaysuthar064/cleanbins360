@@ -1,4 +1,6 @@
 // Email via Resend. Fails soft — a send error never breaks signup.
+import { siteUrl } from "./site.js";
+
 const RESEND_KEY = process.env.RESEND_API_KEY;
 const FROM = process.env.EMAIL_FROM || "Clean Bins 360 <onboarding@resend.dev>";
 
@@ -52,7 +54,7 @@ export function subscriptionCancelledEmail(o) {
   '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
     '<p>Hi ' + (o.name || 'there') + ', your Clean Bins 360 subscription has been cancelled and won’t renew. Any service you’ve already paid for will still be completed.</p>' +
     '<p>Changed your mind? You can sign up again anytime:</p>' +
-    '<table style="width:100%"><tbody><tr><td style="padding:8px 0 22px"><a href="https://clean-bins-360.myshopify.com/pages/signup" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:12px 26px;border-radius:999px;display:inline-block">Sign up again &rarr;</a></td></tr></tbody></table>' +
+    '<table style="width:100%"><tbody><tr><td style="padding:8px 0 22px"><a href="' + siteUrl("/pages/signup") + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:12px 26px;border-radius:999px;display:inline-block">Sign up again &rarr;</a></td></tr></tbody></table>' +
     '<p style="color:#555;font-size:14px">Thanks for being a customer! Questions? Call <a href="tel:818-925-2467">818-925-BINS</a>.</p>' +
     '<p style="color:#9aa3b2;font-size:12px;margin-top:20px">Clean Bins 360 · Conejo Valley, CA</p>' +
   '</div></div>';
@@ -70,7 +72,7 @@ export function abandonedEmail(o) {
     '<p>Hi ' + (o.name || 'there') + ', you were almost done signing up with Clean Bins 360 — finish in under a minute and we’ll get your bins fresh and clean.</p>' +
     (o.planName ? '<p style="color:#555">You were looking at: <strong>' + o.planName + (o.bins ? ' · ' + o.bins + ' bins' : '') + (o.price ? ' · $' + o.price : '') + '</strong></p>' : '') +
     '<table style="width:100%"><tbody><tr><td style="padding:14px 0 22px">' +
-      '<a href="' + (o.resumeUrl || 'https://clean-bins-360.myshopify.com/pages/signup') + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:12px 26px;border-radius:999px;display:inline-block">Finish my sign up &rarr;</a>' +
+      '<a href="' + (o.resumeUrl || siteUrl("/pages/signup")) + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:12px 26px;border-radius:999px;display:inline-block">Finish my sign up &rarr;</a>' +
     '</td></tr></tbody></table>' +
     '<p style="color:#555;font-size:14px">Questions? Call <a href="tel:818-925-2467">818-925-BINS</a> or email <a href="mailto:hello@cleanbins360.com">hello@cleanbins360.com</a>.</p>' +
     '<p style="color:#9aa3b2;font-size:12px;margin-top:20px">Clean Bins 360 · Conejo Valley, CA</p>' +
