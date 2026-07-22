@@ -173,7 +173,7 @@
             if (refMsg) { refMsg.className = 'promo-msg promo-msg--ok'; refMsg.textContent = 'Referral applied — $' + referralOff() + ' off your first service.'; }
           } else if (refMsg) {
             refMsg.className = 'promo-msg promo-msg--warn';
-            refMsg.textContent = 'We couldn’t find that referral code. Check the spelling, or leave it blank.';
+            refMsg.textContent = 'Not a referral code. If it’s a coupon or promo code, enter it in the Coupon code box above.';
           }
           refreshSummary();
         })

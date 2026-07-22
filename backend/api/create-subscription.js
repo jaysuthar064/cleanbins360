@@ -83,6 +83,11 @@ export default async function handler(req, res) {
     // account password (for login) — hash now; keep existing if not re-supplied
     const pwHash = b.password ? hashPassword(b.password) : ((existing && existing.metadata && existing.metadata.pw) || "");
 
+    // Stripe DELETES a metadata key when its value is an empty string, which makes the
+    // field vanish from downstream tools (Zapier can't map a key that isn't there).
+    // Optional fields therefore carry "None" so they always exist and stay mappable.
+    const orNone = (v) => (v && String(v).trim()) || "None";
+
     // 1) Customer with all custom fields + referral data in metadata
     const fields = {
       email: b.email,
@@ -93,18 +98,20 @@ export default async function handler(req, res) {
         signup_status: "complete",
         pw: pwHash,
         plan, bins: String(bins),
+        first_name: b.first_name || "",   // kept separate so Workiz gets a real first/last name
+        last_name: b.last_name || "",
         trash_day: b.trash_day || "",
         emptied_by: b.emptied_by || "",
         how_heard: b.how_heard || "",
-        gate_code: b.gate_code || "",
-        instructions: b.instructions || "",
+        gate_code: orNone(b.gate_code),
+        instructions: orNone(b.instructions),
         service_address: [b.service_address, b.service_city, b.service_zip].filter(Boolean).join(", "),
         billing_same: b.billing_same === false ? "no" : "yes",
         billing_address: b.billing_same === false ? [b.billing_address, b.billing_city, b.billing_zip].filter(Boolean).join(", ") : "",
-        coupon_code: couponCode,                                                // Stripe promo code applied (if any)
+        coupon_code: orNone(couponCode),                                        // Stripe promo code applied (if any)
         coupon_discount: couponCode ? String(discountCents / 100) : "",
-        referral_code: myReferralCode,                                          // their OWN shareable code
-        referred_by_code: referrer ? referredByCode : "",
+        referral_code: myReferralCode,                                          // their OWN shareable code — NOT who referred them
+        referred_by_code: orNone(referrer ? referredByCode : ""),               // who referred THEM
         referral_discount: referrer ? String(referralDiscount / 100) : "",
         referred_by: referrer ? referrer.id : "",
         source: "cleanbins360-signup",
