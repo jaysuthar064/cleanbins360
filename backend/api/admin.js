@@ -18,6 +18,65 @@ function esc(s) {
 }
 function zipOf(addr) { const m = String(addr || "").match(/(\d{5})(?!.*\d{5})/); return m ? m[1] : ""; }
 
+// ---- Promo codes -----------------------------------------------------------
+// Newer Stripe API versions omit the coupon object from promotion_codes, so every
+// promotion_codes call is pinned to a version that still returns it inline.
+const PROMO_VER = { "Stripe-Version": "2023-10-16" };
+
+async function fetchPromos() {
+  const r = await stripe("promotion_codes?limit=100", "GET", undefined, PROMO_VER);
+  return (r.data || []).map((p) => {
+    const c = p.coupon || {};
+    return {
+      id: p.id,
+      code: p.code,
+      active: p.active,
+      discount: c.percent_off ? c.percent_off + "% off" : (c.amount_off ? "$" + (c.amount_off / 100) + " off" : "—"),
+      used: p.times_redeemed || 0,
+      limit: p.max_redemptions || null,
+      expires: p.expires_at ? new Date(p.expires_at * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : null,
+    };
+  });
+}
+
+// Creates the coupon then the shareable code. duration:"once" = discount applies to the
+// first service only, which matches how checkout applies it.
+async function createPromo(f) {
+  const code = String(f.code || "").trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9-]{2,29}$/.test(code)) throw new Error("Code must be 3–30 characters: letters, numbers or dashes.");
+
+  const value = Number(f.value);
+  if (!Number.isFinite(value) || value <= 0) throw new Error("Enter a discount amount greater than zero.");
+
+  const coupon = { duration: "once", name: code };
+  if (f.type === "percent") {
+    if (value > 100) throw new Error("A percentage discount can't be more than 100%.");
+    coupon.percent_off = value;
+  } else {
+    coupon.amount_off = Math.round(value * 100);
+    coupon.currency = "usd";
+  }
+
+  const existing = await stripe("promotion_codes?code=" + encodeURIComponent(code) + "&limit=1", "GET", undefined, PROMO_VER);
+  if (existing.data && existing.data.length) throw new Error("That code already exists. Pick a different one.");
+
+  const made = await stripe("coupons", "POST", coupon, PROMO_VER);
+  const promo = { coupon: made.id, code };
+  const max = parseInt(f.max_redemptions, 10);
+  if (Number.isFinite(max) && max > 0) promo.max_redemptions = max;
+  const days = parseInt(f.expires_days, 10);
+  if (Number.isFinite(days) && days > 0) promo.expires_at = Math.floor(Date.now() / 1000) + days * 86400;
+
+  await stripe("promotion_codes", "POST", promo, PROMO_VER);
+  return code;
+}
+
+// Stripe allows deactivating a promotion code, never deleting it — so history stays intact.
+async function setPromoActive(id, active) {
+  if (!/^promo_[A-Za-z0-9]+$/.test(String(id || ""))) throw new Error("Invalid code reference.");
+  await stripe("promotion_codes/" + id, "POST", { active: active ? "true" : "false" }, PROMO_VER);
+}
+
 // Pull every live recurring subscriber (active / trialing / past_due), customer expanded.
 async function fetchStops() {
   const stops = [];
@@ -129,7 +188,7 @@ function dashboardPage(stops) {
   }).join("");
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Route Dashboard — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
-<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360"><div class="bar__r"><span class="muted">Owner Route Dashboard</span><a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a></div></div></div>
+${navBar("route")}
 <div class="wrap">
   <h1>Recurring route</h1>
   <p class="sub">${total} active recurring customer${total === 1 ? "" : "s"}, grouped by trash day and sorted by ZIP.</p>
@@ -138,6 +197,72 @@ function dashboardPage(stops) {
     <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Refresh</a>
   </div>
   ${total ? sections : `<div class="empty">No active recurring customers yet. New monthly/quarterly signups will appear here automatically.</div>`}
+</div></body></html>`;
+}
+
+function navBar(active) {
+  const tab = (href, label, on) =>
+    `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
+  return `<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360">
+    <div class="bar__r" style="gap:6px">
+      ${tab("/api/admin", "Route", active === "route")}
+      ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
+      <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a>
+    </div></div></div>`;
+}
+
+function promosPage(promos, msg, err) {
+  const rows = promos.map((p) => `<tr>
+    <td data-label="Code"><span class="code">${esc(p.code)}</span></td>
+    <td data-label="Discount"><b>${esc(p.discount)}</b></td>
+    <td data-label="Used">${p.used}${p.limit ? " / " + p.limit : ""}</td>
+    <td data-label="Expires">${p.expires ? esc(p.expires) : "<span class='muted'>Never</span>"}</td>
+    <td data-label="Status">${p.active ? "<span class='pill'>Active</span>" : "<span class='muted'>Off</span>"}</td>
+    <td data-label="">${p.active
+      ? `<form method="POST" action="/api/admin" style="margin:0"><input type="hidden" name="action" value="promo_off"><input type="hidden" name="id" value="${esc(p.id)}"><button class="btn--ghost" style="padding:7px 12px;border-radius:8px;cursor:pointer">Turn off</button></form>`
+      : `<form method="POST" action="/api/admin" style="margin:0"><input type="hidden" name="action" value="promo_on"><input type="hidden" name="id" value="${esc(p.id)}"><button class="btn--ghost" style="padding:7px 12px;border-radius:8px;cursor:pointer">Turn on</button></form>`}</td>
+  </tr>`).join("");
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Promo codes — Clean Bins 360</title><style>${PAGE_CSS}
+  .fld{display:flex;flex-direction:column;gap:5px}
+  .fld label{font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:#8a93a3;font-weight:600}
+  .fld input,.fld select{padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;background:#fff}
+  .ok{background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px}
+  .grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;align-items:end}
+  </style></head><body>
+${navBar("promos")}
+<div class="wrap">
+  <h1>Promo codes</h1>
+  <p class="sub">Create a discount code customers can enter in the <b>Coupon code</b> box at checkout. Discounts apply to the first service.</p>
+
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+
+  <div class="daycard" style="padding:20px">
+    <div class="daycard__h"><h2>Create a new code</h2></div>
+    <form method="POST" action="/api/admin">
+      <input type="hidden" name="action" value="promo_new">
+      <div class="grid4">
+        <div class="fld"><label>Code</label><input name="code" placeholder="SPRING20" required></div>
+        <div class="fld"><label>Discount type</label>
+          <select name="type"><option value="amount">$ off</option><option value="percent">% off</option></select>
+        </div>
+        <div class="fld"><label>Amount</label><input name="value" type="number" step="0.01" min="0.01" placeholder="20" required></div>
+        <div class="fld"><label>Usage limit</label><input name="max_redemptions" type="number" min="1" placeholder="Unlimited"></div>
+        <div class="fld"><label>Expires in (days)</label><input name="expires_days" type="number" min="1" placeholder="Never"></div>
+        <div class="fld"><button class="btn" type="submit" style="cursor:pointer">Create code</button></div>
+      </div>
+    </form>
+    <p class="muted" style="font-size:.84rem;margin:14px 0 0">Usage limit and expiry are optional — leave blank for a code that never runs out.</p>
+  </div>
+
+  <div class="daycard">
+    <div class="daycard__h"><h2>Existing codes</h2><span class="pill">${promos.length}</span></div>
+    ${promos.length
+      ? `<table><thead><tr><th>Code</th><th>Discount</th><th>Used</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<div class="empty">No promo codes yet. Create one above.</div>`}
+  </div>
+  <p class="muted" style="font-size:.84rem">Codes can be turned off but never deleted, so your records stay intact. A code that's off will simply be rejected at checkout.</p>
 </div></body></html>`;
 }
 
@@ -152,11 +277,27 @@ export default async function handler(req, res) {
 
   const authed = !!verifyAdminSession(getCookie(req, "cb_admin"));
 
-  // Login
   if (req.method === "POST") {
     let body = req.body;
     if (typeof body === "string") { try { body = Object.fromEntries(new URLSearchParams(body)); } catch { body = {}; } }
     body = body || {};
+
+    // Promo actions — only for an already-authenticated owner, never part of the login path.
+    if (authed && body.action) {
+      let q = "?promos=1";
+      try {
+        if (body.action === "promo_new") q += "&ok=" + encodeURIComponent("Code " + (await createPromo(body)) + " created.");
+        else if (body.action === "promo_off") { await setPromoActive(body.id, false); q += "&ok=" + encodeURIComponent("Code turned off."); }
+        else if (body.action === "promo_on") { await setPromoActive(body.id, true); q += "&ok=" + encodeURIComponent("Code turned back on."); }
+      } catch (e) {
+        q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
+      }
+      res.statusCode = 302;
+      res.setHeader("Location", "/api/admin" + q);
+      return res.end();
+    }
+
+    // Login
     const rl = await rateLimit("admin:" + clientIp(req), 5, 900);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     if (!rl.allowed) { res.statusCode = 429; return res.end(loginPage("Too many attempts. Please wait a few minutes.")); }
@@ -172,6 +313,17 @@ export default async function handler(req, res) {
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   if (!authed) { res.statusCode = 200; return res.end(loginPage("")); }
+
+  // Promo codes view
+  if (/[?&]promos=1/.test(req.url || "")) {
+    const q = (name) => { const m = (req.url || "").match(new RegExp("[?&]" + name + "=([^&]*)")); return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : ""; };
+    let promos = [];
+    let err = q("err");
+    try { promos = await fetchPromos(); }
+    catch (e) { err = err || ("Couldn't load promo codes: " + (e.message || "error")); }
+    res.statusCode = 200;
+    return res.end(promosPage(promos, q("ok"), err));
+  }
 
   let stops;
   try { stops = await fetchStops(); }
