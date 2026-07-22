@@ -198,10 +198,24 @@
   var emailField = form.querySelector('input[name="email"]');
   if (emailField) emailField.addEventListener('blur', function () { if (emailField.value) trackLead(); });
 
-  // ---- Phone: digits only, max 10 (US) ----
+  // ---- Phone: US format as you type -> (555) 123-4567. Digits only are sent to the backend. ----
+  function phoneDigits(v) {
+    var d = String(v || '').replace(/\D/g, '');
+    // Autofill/paste often gives +1 818… — drop the US country code so it doesn't shift the digits.
+    if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+    return d.slice(0, 10);
+  }
+  function fmtUsPhone(v) {
+    var d = phoneDigits(v);
+    if (d.length < 4) return d;
+    return '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + (d.length > 6 ? '-' + d.slice(6) : '');
+  }
   var phoneField = form.querySelector('input[name="phone"]');
   if (phoneField) phoneField.addEventListener('input', function () {
-    phoneField.value = phoneField.value.replace(/\D/g, '').slice(0, 10);
+    var atEnd = phoneField.selectionStart === phoneField.value.length;
+    phoneField.value = fmtUsPhone(phoneField.value);
+    // Keep the caret at the end when typing straight through; leave it alone when editing mid-number.
+    if (atEnd) { var p = phoneField.value.length; phoneField.setSelectionRange(p, p); }
   });
   var bzip = form.querySelector('input[name="billing_zip"]');
   if (bzip) bzip.addEventListener('input', function () { bzip.value = bzip.value.replace(/\D/g, '').slice(0, 5); });
@@ -440,7 +454,7 @@
     return {
       plan: plan(), bins: bins(), payment_method_id: pmId,
       first_name: fd.get('first_name'), last_name: fd.get('last_name'),
-      email: fd.get('email'), phone: fd.get('phone'), password: fd.get('password'),
+      email: fd.get('email'), phone: phoneDigits(fd.get('phone')), password: fd.get('password'),
       service_address: fd.get('service_address'), service_city: fd.get('service_city'), service_zip: fd.get('service_zip'),
       billing_same: !bsame || bsame.checked,
       billing_address: fd.get('billing_address') || '', billing_city: fd.get('billing_city') || '', billing_zip: fd.get('billing_zip') || '',
@@ -503,7 +517,7 @@
       : { line1: fd.get('billing_address') || '', city: fd.get('billing_city') || '', postal_code: fd.get('billing_zip') || '', country: 'US' };
     stripe.createPaymentMethod({
       type: 'card', card: cardElement,
-      billing_details: { name: [fd.get('first_name'), fd.get('last_name')].filter(Boolean).join(' '), email: fd.get('email'), phone: fd.get('phone'), address: bAddr }
+      billing_details: { name: [fd.get('first_name'), fd.get('last_name')].filter(Boolean).join(' '), email: fd.get('email'), phone: phoneDigits(fd.get('phone')), address: bAddr }
     }).then(function (res) {
       if (res.error) { setStatus(res.error.message, 'error'); return; }
       submitToBackend(res.paymentMethod.id, null);

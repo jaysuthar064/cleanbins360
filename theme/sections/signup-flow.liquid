@@ -74,7 +74,7 @@
             <div class="field"><label>First name *</label><input type="text" name="first_name" required></div>
             <div class="field"><label>Last name *</label><input type="text" name="last_name" required></div>
             <div class="field"><label>Email *</label><input type="email" name="email" required></div>
-            <div class="field"><label>Cell phone * <small>(10 digits, for text alerts)</small></label><input type="tel" name="phone" id="phone" inputmode="numeric" maxlength="10" pattern="\d{10}" title="Enter a 10-digit phone number" placeholder="10-digit number" required></div>
+            <div class="field"><label>Cell phone * <small>(for text alerts)</small></label><input type="tel" name="phone" id="phone" inputmode="numeric" autocomplete="tel-national" maxlength="14" pattern="\(\d{3}\) \d{3}-\d{4}" title="Enter a 10-digit US phone number" placeholder="(555) 123-4567" required></div>
           </div>
           <div class="field" id="password-field">
             <label>Create a password * <small>(to log in &amp; manage your account)</small></label>
