@@ -318,6 +318,10 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .cta-band { background: var(--color-blue); color: #fff; padding: var(--section-y) 0; }
 .cta-band h2, .cta-band p { color: #fff; }
 .cta-band p { color: rgba(255,255,255,.85); max-width: 540px; margin: 0 auto 24px; }
+/* iOS turns phone numbers written in plain text into tel: links and paints them its own
+   blue — invisible against this blue band. Force them white; they stay tap-to-call. */
+.cta-band a[href^="tel:"],
+.cta-band p a:not(.btn) { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
 .btn--white { background: #fff; color: var(--color-blue); }
 .btn--white:hover { background: var(--color-tint); color: var(--color-blue-dark); }
 
@@ -498,6 +502,14 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .zip-msg--ok { color: var(--color-green-dark); }
 .zip-msg--warn { color: #b5402f; }
 
+/* promo / coupon row */
+.promo-row { display: flex; gap: 8px; }
+.promo-row input { flex: 1; }
+.promo-row .btn { padding: 10px 16px; white-space: nowrap; }
+.promo-msg { font-size: .85rem; margin: 6px 0 0; }
+.promo-msg--ok { color: #256a2b; }
+.promo-msg--warn { color: #8a5800; }
+
 /* success screen */
 .signup__done { text-align: center; padding: 40px 20px; }
 .signup__done h2 { margin-bottom: 10px; }
@@ -529,6 +541,18 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 @media (max-width: 560px) {
   .signup__grid { grid-template-columns: 1fr; }
 }
+
+/* Review modal — confirm + terms popup opened from step 2 */
+.signup__modal[hidden] { display: none; }
+.signup__modal { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.signup__modal-overlay { position: absolute; inset: 0; background: rgba(10, 20, 50, .55); }
+.signup__modal-card { position: relative; z-index: 1; background: #fff; border-radius: var(--radius-lg); box-shadow: 0 24px 70px rgba(0,0,0,.3); width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 30px; animation: modalIn var(--dur-base) var(--ease-out) both; }
+.signup__modal-card h2 { margin-top: 0; }
+.signup__modal-close { position: absolute; top: 12px; right: 14px; background: none; border: none; font-size: 1.7rem; line-height: 1; color: var(--color-text-soft); cursor: pointer; }
+.signup__wallet-note { font-size: .8rem; color: var(--color-text-soft); margin: 8px 0 2px; }
+body.signup-modal-open { overflow: hidden; }
+@keyframes modalIn { from { opacity: 0; transform: translateY(16px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (max-width: 560px) { .signup__modal-card { padding: 24px 20px; } }
 
 /* ---------- Gallery ---------- */
 .gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
