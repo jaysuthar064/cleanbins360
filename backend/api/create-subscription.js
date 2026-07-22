@@ -9,6 +9,13 @@ import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
+// Workiz sends the welcome email today (the client's choice for launch), so ours stays off
+// or customers receive two. When they're ready to move it to the website, set
+// WELCOME_EMAIL=on in Vercel and turn Workiz's off — no code change needed.
+// Every other email we send (abandoned cart, login link, payment failed, cancellation)
+// is unaffected: Workiz has no equivalent for any of them.
+const SEND_WELCOME = String(process.env.WELCOME_EMAIL || "").trim().toLowerCase() === "on";
+
 export default async function handler(req, res) {
   cors(res);
   if (req.method === "OPTIONS") return res.status(204).end();
@@ -170,7 +177,7 @@ export default async function handler(req, res) {
 
     // 3) On Demand = one-time only, no subscription
     if (plan === "ondemand") {
-      await sendEmail({
+      if (SEND_WELCOME) await sendEmail({
         to: b.email, subject: "Welcome to Clean Bins 360 🎉",
         html: welcomeEmail({ name: b.first_name, planName: PLAN_NAMES.ondemand, bins, price: firstAmount / 100, isSubscription: false, manageUrl, ...emailExtras }),
       });
@@ -196,7 +203,7 @@ export default async function handler(req, res) {
 
     const nextLabel = new Date(subscription.billing_cycle_anchor * 1000)
       .toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-    await sendEmail({
+    if (SEND_WELCOME) await sendEmail({
       to: b.email, subject: "Welcome to Clean Bins 360 🎉",
       html: welcomeEmail({
         name: b.first_name, planName: PLAN_NAMES[plan], bins, price: firstAmount / 100,
