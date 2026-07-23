@@ -6,7 +6,7 @@
         "tint": true,
         "asset_image": "hero-contact.jpg",
         "eyebrow": "Contact Us",
-        "heading": "Take the First Step – Free Quote Awaits",
+        "heading": "Take the First Step — Free Quote Awaits",
         "text": "Phone: 818-925-BINS (818-925-2467) · Email: hello@cleanbins360.com"
       }
     },
@@ -22,5 +22,8 @@
       }
     }
   },
-  "order": ["hero", "contact"]
+  "order": [
+    "hero",
+    "contact"
+  ]
 }
