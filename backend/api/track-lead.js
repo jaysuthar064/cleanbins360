@@ -1,9 +1,14 @@
 import { stripe, findCustomerByEmail, priceCents, getPricing, cors } from "../lib/stripe.js";
+import { subscribeToMailchimp } from "../lib/mailchimp.js";
+import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 // Captures a partial signup (abandoned-cart tracking). Called from the signup form
 // once we have the customer's email, before payment completes.
+// Also handles the email-capture popup (action:"subscribe") to add someone to Mailchimp.
 export default async function handler(req, res) {
   cors(res);
   if (req.method === "OPTIONS") return res.status(204).end();
@@ -11,6 +16,17 @@ export default async function handler(req, res) {
 
   try {
     const b = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+
+    // ---- Email-capture popup: add to Mailchimp, return the discount code ----
+    if (b.action === "subscribe") {
+      const email = String(b.email || "").trim();
+      if (!EMAIL_RE.test(email)) return res.status(400).json({ ok: false, error: "Please enter a valid email address." });
+      const rl = await rateLimit("subscribe:" + clientIp(req), 8, 600);
+      if (!rl.allowed) return res.status(429).json({ ok: false, error: "Too many attempts — please try again shortly." });
+      try { await subscribeToMailchimp(email, ["Email List", "Popup"]); } catch (e) { /* still give them the code */ }
+      return res.status(200).json({ ok: true });
+    }
+
     if (!b.email) return res.status(400).json({ error: "Missing email." });
 
     const plan = ["monthly", "quarterly", "ondemand"].includes(b.plan) ? b.plan : "quarterly";

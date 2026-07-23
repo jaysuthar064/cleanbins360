@@ -1,0 +1,107 @@
+{%- if settings.popup_enabled -%}
+<div class="cb-popup" id="cb-popup" hidden aria-hidden="true">
+  <div class="cb-popup__overlay" data-cb-close></div>
+  <div class="cb-popup__card" role="dialog" aria-modal="true" aria-labelledby="cb-popup-title" data-lenis-prevent>
+    <button type="button" class="cb-popup__close" data-cb-close aria-label="Close">&times;</button>
+
+    <div data-cb-form>
+      <h3 id="cb-popup-title">{{ settings.popup_heading | default: 'Get $20 Off Your First Clean' }}</h3>
+      <p>{{ settings.popup_text | default: 'Join our email list and we’ll send you a $20 off code for your first trash bin cleaning.' }}</p>
+      <form class="cb-popup__form" novalidate>
+        <input type="email" name="email" placeholder="Your email address" autocomplete="email" required>
+        <button type="submit" class="btn btn--primary">Get my code</button>
+      </form>
+      <p class="cb-popup__msg" data-cb-msg></p>
+      <p class="cb-popup__fine">No spam — just cleaning tips and the occasional offer. Unsubscribe anytime.</p>
+    </div>
+
+    <div data-cb-success hidden>
+      <div class="cb-popup__check" aria-hidden="true">&#10003;</div>
+      <h3>{{ settings.popup_success_heading | default: 'You’re on the list!' }}</h3>
+      <p>{{ settings.popup_success_text | default: 'Here’s your code — enter it in the Coupon code box at checkout:' }}</p>
+      <div class="cb-popup__code" data-cb-code>{{ settings.popup_code | default: 'WELCOME20' }}</div>
+      <a class="btn btn--primary" href="/pages/signup">Sign up &amp; use it &rarr;</a>
+    </div>
+  </div>
+</div>
+
+<style>
+  .cb-popup{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px}
+  .cb-popup[hidden]{display:none}
+  .cb-popup__overlay{position:absolute;inset:0;background:rgba(10,22,50,.55);backdrop-filter:blur(2px)}
+  .cb-popup__card{position:relative;background:#fff;border-radius:18px;max-width:420px;width:100%;padding:34px 30px;box-shadow:0 24px 60px rgba(10,22,50,.35);text-align:center;animation:cbpop .28s ease}
+  @keyframes cbpop{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  .cb-popup__close{position:absolute;top:12px;right:14px;background:none;border:none;font-size:1.7rem;line-height:1;color:#9aa4b5;cursor:pointer}
+  .cb-popup__card h3{margin:0 0 8px;font-size:1.4rem}
+  .cb-popup__card p{margin:0 0 16px;color:#5a6577}
+  .cb-popup__form{display:flex;flex-direction:column;gap:10px}
+  .cb-popup__form input{padding:13px 14px;border:1px solid #dbe4f0;border-radius:10px;font:inherit}
+  .cb-popup__form .btn{width:100%}
+  .cb-popup__msg{min-height:1.1em;margin:10px 0 0;font-size:.9rem}
+  .cb-popup__msg.is-error{color:#c0392b}
+  .cb-popup__fine{font-size:.76rem;color:#9aa4b5;margin:14px 0 0}
+  .cb-popup__check{width:54px;height:54px;margin:0 auto 12px;border-radius:50%;background:#e7f7ed;color:#12683a;font-size:1.6rem;line-height:54px}
+  .cb-popup__code{font-size:1.5rem;font-weight:700;letter-spacing:.06em;background:#f2f6fd;border:1px dashed #b7c6e6;border-radius:12px;padding:14px;margin:0 0 18px;color:var(--color-blue)}
+</style>
+
+<script>
+(function(){
+  var BACKEND = {{ settings.popup_backend | default: '' | json }};
+  var DELAY = {{ settings.popup_delay | default: 8 }} * 1000;
+  var KEY = 'cb_popup_v1';
+  var root = document.getElementById('cb-popup');
+  if(!root) return;
+
+  // Never interrupt someone mid-checkout or already logged in.
+  var path = location.pathname;
+  if(path.indexOf('/pages/signup') === 0 || path.indexOf('/pages/account') === 0) return;
+  try { if(localStorage.getItem(KEY)) return; } catch(e){}
+
+  var opened = false;
+  function open(){
+    if(opened) return; opened = true;
+    root.hidden = false; root.setAttribute('aria-hidden','false');
+    document.body.style.overflow = 'hidden';
+    try { localStorage.setItem(KEY, String(Date.now())); } catch(e){}
+  }
+  function close(){
+    root.hidden = true; root.setAttribute('aria-hidden','true');
+    document.body.style.overflow = '';
+  }
+
+  var timer = setTimeout(open, DELAY);
+  // Exit intent on desktop — mouse leaving the top of the window
+  document.addEventListener('mouseout', function(e){
+    if(!opened && e.clientY <= 0){ clearTimeout(timer); open(); }
+  });
+
+  root.querySelectorAll('[data-cb-close]').forEach(function(el){ el.addEventListener('click', close); });
+  document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && !root.hidden) close(); });
+
+  var form = root.querySelector('.cb-popup__form');
+  var msg = root.querySelector('[data-cb-msg]');
+  var formBox = root.querySelector('[data-cb-form]');
+  var successBox = root.querySelector('[data-cb-success]');
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var email = form.email.value.trim();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ msg.textContent = 'Please enter a valid email.'; msg.className = 'cb-popup__msg is-error'; return; }
+    var btn = form.querySelector('button'); btn.disabled = true; btn.textContent = 'Sending…';
+    msg.textContent = ''; msg.className = 'cb-popup__msg';
+
+    function done(){ formBox.hidden = true; successBox.hidden = false; }
+    if(!BACKEND){ done(); return; } // no backend set — still show the code
+    fetch(BACKEND + '/api/track-lead', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ action:'subscribe', email: email })
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if(d && d.ok){ done(); }
+      else { msg.textContent = (d && d.error) || 'Something went wrong — please try again.'; msg.className = 'cb-popup__msg is-error'; btn.disabled = false; btn.textContent = 'Get my code'; }
+    }).catch(function(){
+      done(); // network issue shouldn't cost them the code
+    });
+  });
+})();
+</script>
+{%- endif -%}
