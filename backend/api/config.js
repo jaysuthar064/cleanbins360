@@ -53,8 +53,10 @@ export default async function handler(req, res) {
     } catch (e) { apiCheck = "ERR:" + String(e.message || e).slice(0, 100); }
     try { pricing = await getPricing(); } catch (e) { pricing = "ERR:" + String(e.message || e).slice(0, 80); }
   }
+  const mcKey = process.env.MAILCHIMP_API_KEY || "", mcList = process.env.MAILCHIMP_LIST_ID || "";
   res.status(200).json({
     publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",
+    mailchimp: { keySet: Boolean(mcKey), listSet: Boolean(mcList), dc: mcKey.includes("-") ? mcKey.split("-").pop() : "" },
     ready: Boolean(sk),
     secretMode: sk.startsWith("sk_live") ? "live" : (sk.startsWith("sk_test") ? "test" : "unset"),
     pubMode: (process.env.STRIPE_PUBLISHABLE_KEY || "").startsWith("pk_live") ? "live" : "test/unset",
