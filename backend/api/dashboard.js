@@ -40,7 +40,13 @@ export default async function handler(req, res) {
   const nextAmt = s0 && s0.items && s0.items.data[0] && s0.items.data[0].price ? s0.items.data[0].price.unit_amount : null;
   const nextDate = s0 ? fmtDate(s0.current_period_end || s0.billing_cycle_anchor) : "—";
 
-  const primary = s0 ? `
+  // Distinguish three states: an active subscription, an On Demand customer (paid a one-time
+  // service, so no subscription is correct), or someone who hasn't purchased at all.
+  const isOnDemand = !s0 && (m.plan === "ondemand" || (charges.data || []).length > 0);
+
+  let primary;
+  if (s0) {
+    primary = `
     <div class="panel__head">
       <div><div class="eyebrow">Current plan</div><div class="panel__plan">${esc(planName)}</div>
         <div class="muted small">${esc((s0.metadata && s0.metadata.bins) || m.bins || "—")} bins${active.length > 1 ? " · +" + (active.length - 1) + " more plan" + (active.length - 1 === 1 ? "" : "s") : ""}</div></div>
@@ -50,9 +56,23 @@ export default async function handler(req, res) {
       <div class="panel__amt"><div class="eyebrow">Next payment</div><div class="amt">${money(nextAmt)}</div><div class="muted small">on ${nextDate}</div></div>
       <a class="btn" href="/api/portal-session">Manage subscription &rarr;</a>
     </div>
-    <p class="muted small" style="margin:14px 0 0">Need to cancel or change your plan? Give us a call at <a href="tel:818-925-2467">818-925-BINS (818-925-2467)</a> and we'll take care of it.</p>`
-    : `<div class="panel__head"><div><div class="panel__plan">No active subscription</div><div class="muted small">You're not subscribed yet.</div></div></div>
+    <p class="muted small" style="margin:14px 0 0">Need to cancel or change your plan? Give us a call at <a href="tel:818-925-2467">818-925-BINS (818-925-2467)</a> and we'll take care of it.</p>`;
+  } else if (isOnDemand) {
+    primary = `
+    <div class="panel__head">
+      <div><div class="eyebrow">Your plan</div><div class="panel__plan">On Demand Cleaning</div>
+        <div class="muted small">One-time service · no recurring billing</div></div>
+      <span class="badge" style="background:#eef2fb;color:#133cd1">One-time</span>
+    </div>
+    <div class="panel__bill">
+      <div class="muted small" style="max-width:360px">You're on our On Demand service, so there's nothing to manage or cancel — you're only ever charged when you book a cleaning. Ready for another? Book anytime.</div>
+      <a class="btn" href="${siteUrl("/pages/signup")}">Book another cleaning &rarr;</a>
+    </div>
+    <p class="muted small" style="margin:14px 0 0">Want regular service instead? Ask us about our monthly and quarterly plans at <a href="tel:818-925-2467">818-925-BINS (818-925-2467)</a>.</p>`;
+  } else {
+    primary = `<div class="panel__head"><div><div class="panel__plan">No active subscription</div><div class="muted small">You're not subscribed yet.</div></div></div>
        <div class="panel__bill"><a class="btn" href="${siteUrl("/pages/signup")}">Sign up &rarr;</a></div>`;
+  }
 
   const rows = (charges.data || []).length
     ? charges.data.map((ch) => `<tr>
