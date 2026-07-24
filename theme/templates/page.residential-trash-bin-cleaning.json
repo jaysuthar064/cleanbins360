@@ -6,7 +6,7 @@
         "tint": true,
         "asset_image": "truck.png",
         "eyebrow": "Residential Trash Bin Cleaning",
-        "heading": "Residential Trash Bin Cleaning in Westlake Village, Agoura Hills, Oak Park, Thousand Oaks, and Newbury Park, CA",
+        "heading": "Residential Trash Bin Cleaning in the Conejo Valley",
         "text": "Trash bins are one of the dirtiest spots around your home. Over time, they become breeding grounds for bacteria, attract pests, and start to smell downright awful. We offer eco-friendly, curbside cleaning that leaves your bins sanitized, deodorized, and looking like new.",
         "cta_label": "Sign Up",
         "cta_url": "/pages/signup"
@@ -21,33 +21,150 @@
         "text": "Your first service is charged on the day you sign up; future services are billed on the 1st of your service month."
       },
       "blocks": {
-        "p1": { "type": "plan", "settings": { "featured": false, "title": "Monthly Cleaning Plan", "frequency": "Best for staying clean year-round!", "plan": "monthly", "price": "$45", "price_note": "First 2 Bins · $20 Each Additional Bin", "features": "Billed monthly | 6 month minimum", "cta_label": "Sign Up", "cta_url": "/pages/signup" } },
-        "p2": { "type": "plan", "settings": { "featured": true, "badge": "Most Popular", "title": "Quarterly Cleaning Plan", "frequency": "Great for a seasonal refresh!", "plan": "quarterly", "price": "$65", "price_note": "First 2 Bins · $20 Each Additional Bin", "features": "Billed every 3 months | 4 quarter minimum", "cta_label": "Sign Up", "cta_url": "/pages/signup" } },
-        "p3": { "type": "plan", "settings": { "featured": false, "title": "On Demand Cleaning", "frequency": "No commitment, just clean!", "plan": "ondemand", "price": "$125", "price_note": "First 2 Bins · $50 Each Additional Bin", "features": "Billed once | No commitment required", "cta_label": "Sign Up", "cta_url": "/pages/signup" } }
+        "p1": {
+          "type": "plan",
+          "settings": {
+            "featured": false,
+            "title": "Monthly Cleaning Plan",
+            "frequency": "Best for staying clean year-round!",
+            "plan": "monthly",
+            "price": "$45",
+            "price_note": "First 2 Bins · $20 Each Additional Bin",
+            "features": "Billed monthly | 6 month minimum",
+            "cta_label": "Sign Up",
+            "cta_url": "/pages/signup"
+          }
+        },
+        "p2": {
+          "type": "plan",
+          "settings": {
+            "featured": true,
+            "badge": "Most Popular",
+            "title": "Quarterly Cleaning Plan",
+            "frequency": "Great for a seasonal refresh!",
+            "plan": "quarterly",
+            "price": "$65",
+            "price_note": "First 2 Bins · $20 Each Additional Bin",
+            "features": "Billed every 3 months | 4 quarter minimum",
+            "cta_label": "Sign Up",
+            "cta_url": "/pages/signup"
+          }
+        },
+        "p3": {
+          "type": "plan",
+          "settings": {
+            "featured": false,
+            "title": "On Demand Cleaning",
+            "frequency": "No commitment, just clean!",
+            "plan": "ondemand",
+            "price": "$125",
+            "price_note": "First 2 Bins · $50 Each Additional Bin",
+            "features": "Billed once | No commitment required",
+            "cta_label": "Sign Up",
+            "cta_url": "/pages/signup"
+          }
+        }
       },
-      "block_order": ["p1", "p2", "p3"]
+      "block_order": [
+        "p1",
+        "p2",
+        "p3"
+      ]
     },
     "why_clean": {
       "type": "benefits",
-      "settings": { "tint": true, "heading": "Why Clean Your Trash Bins?", "columns": "3" },
-      "blocks": {
-        "b1": { "type": "benefit", "settings": { "icon": "droplet", "title": "Eliminate Odors", "text": "From food waste, diapers, and pet waste." } },
-        "b2": { "type": "benefit", "settings": { "icon": "shield", "title": "Kill Germs & Bacteria", "text": "Up to 99.9% of harmful bacteria like E. coli, Salmonella, and Listeria." } },
-        "b3": { "type": "benefit", "settings": { "icon": "bug", "title": "Keep Pests Away", "text": "Flies, maggots, rodents, and raccoons." } },
-        "b4": { "type": "benefit", "settings": { "icon": "leaf", "title": "Eco-Friendly", "text": "High-pressure, 200°F water with zero harsh chemicals." } },
-        "b5": { "type": "benefit", "settings": { "icon": "truck", "title": "Curbside Convenience", "text": "Cleaning the day after your trash pickup." } }
+      "settings": {
+        "tint": true,
+        "heading": "Why Clean Your Trash Bins?",
+        "columns": "3"
       },
-      "block_order": ["b1", "b2", "b3", "b4", "b5"]
+      "blocks": {
+        "b1": {
+          "type": "benefit",
+          "settings": {
+            "icon": "droplet",
+            "title": "Eliminate Odors",
+            "text": "From food waste, diapers, and pet waste."
+          }
+        },
+        "b2": {
+          "type": "benefit",
+          "settings": {
+            "icon": "shield",
+            "title": "Kill Germs & Bacteria",
+            "text": "Up to 99.9% of harmful bacteria like E. coli, Salmonella, and Listeria."
+          }
+        },
+        "b3": {
+          "type": "benefit",
+          "settings": {
+            "icon": "bug",
+            "title": "Keep Pests Away",
+            "text": "Flies, maggots, rodents, and raccoons."
+          }
+        },
+        "b4": {
+          "type": "benefit",
+          "settings": {
+            "icon": "leaf",
+            "title": "Eco-Friendly",
+            "text": "High-pressure, 200°F water with zero harsh chemicals."
+          }
+        },
+        "b5": {
+          "type": "benefit",
+          "settings": {
+            "icon": "truck",
+            "title": "Curbside Convenience",
+            "text": "Cleaning the day after your trash pickup."
+          }
+        }
+      },
+      "block_order": [
+        "b1",
+        "b2",
+        "b3",
+        "b4",
+        "b5"
+      ]
     },
     "process": {
       "type": "how-it-works",
-      "settings": { "eyebrow": "", "heading": "Our Trash Bin Cleaning Process" },
-      "blocks": {
-        "h1": { "type": "step", "settings": { "asset_image": "step-curb.jpg", "title": "You Leave Your Bins at the Curb", "text": "Leave your bins out after collection — cleaning occurs on your scheduled service date." } },
-        "h2": { "type": "step", "settings": { "asset_image": "step-clean.jpg", "title": "We Deep Clean & Sanitize", "text": "Our truck-mounted pressurized hot water system removes grime, grease, and bacteria." } },
-        "h3": { "type": "step", "settings": { "asset_image": "step-deodorize.jpg", "title": "We Deodorize & Inspect", "text": "We deodorize, inspect, and return your bins to the curb." } }
+      "settings": {
+        "eyebrow": "",
+        "heading": "Our Trash Bin Cleaning Process"
       },
-      "block_order": ["h1", "h2", "h3"]
+      "blocks": {
+        "h1": {
+          "type": "step",
+          "settings": {
+            "asset_image": "step-curb.jpg",
+            "title": "You Leave Your Bins at the Curb",
+            "text": "Leave your bins out after collection — cleaning occurs on your scheduled service date."
+          }
+        },
+        "h2": {
+          "type": "step",
+          "settings": {
+            "asset_image": "step-clean.jpg",
+            "title": "We Deep Clean & Sanitize",
+            "text": "Our truck-mounted pressurized hot water system removes grime, grease, and bacteria."
+          }
+        },
+        "h3": {
+          "type": "step",
+          "settings": {
+            "asset_image": "step-deodorize.jpg",
+            "title": "We Deodorize & Inspect",
+            "text": "We deodorize, inspect, and return your bins to the curb."
+          }
+        }
+      },
+      "block_order": [
+        "h1",
+        "h2",
+        "h3"
+      ]
     },
     "results": {
       "type": "image-with-text",
@@ -64,14 +181,51 @@
     },
     "why_choose": {
       "type": "benefits",
-      "settings": { "tint": true, "heading": "Why Choose Clean Bins 360", "columns": "4" },
-      "blocks": {
-        "c1": { "type": "benefit", "settings": { "icon": "home", "title": "Locally Owned & Operated", "text": "Reliable, on-time service." } },
-        "c2": { "type": "benefit", "settings": { "icon": "leaf", "title": "No Harsh Chemicals", "text": "Water and heat only." } },
-        "c3": { "type": "benefit", "settings": { "icon": "clock", "title": "Contactless Service", "text": "No need to be home." } },
-        "c4": { "type": "benefit", "settings": { "icon": "check", "title": "100% Satisfaction", "text": "Guaranteed." } }
+      "settings": {
+        "tint": true,
+        "heading": "Why Choose Clean Bins 360",
+        "columns": "4"
       },
-      "block_order": ["c1", "c2", "c3", "c4"]
+      "blocks": {
+        "c1": {
+          "type": "benefit",
+          "settings": {
+            "icon": "home",
+            "title": "Locally Owned & Operated",
+            "text": "Reliable, on-time service."
+          }
+        },
+        "c2": {
+          "type": "benefit",
+          "settings": {
+            "icon": "leaf",
+            "title": "No Harsh Chemicals",
+            "text": "Water and heat only."
+          }
+        },
+        "c3": {
+          "type": "benefit",
+          "settings": {
+            "icon": "clock",
+            "title": "Contactless Service",
+            "text": "No need to be home."
+          }
+        },
+        "c4": {
+          "type": "benefit",
+          "settings": {
+            "icon": "check",
+            "title": "100% Satisfaction",
+            "text": "Guaranteed."
+          }
+        }
+      },
+      "block_order": [
+        "c1",
+        "c2",
+        "c3",
+        "c4"
+      ]
     },
     "cta": {
       "type": "cta-band",
@@ -83,5 +237,13 @@
       }
     }
   },
-  "order": ["hero", "pricing", "why_clean", "process", "results", "why_choose", "cta"]
+  "order": [
+    "hero",
+    "pricing",
+    "why_clean",
+    "process",
+    "results",
+    "why_choose",
+    "cta"
+  ]
 }

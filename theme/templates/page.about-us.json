@@ -20,21 +20,58 @@
         "asset_image": "truck.png",
         "eyebrow": "Our story",
         "heading": "Your Neighborhood Bin-Cleaning Service",
-        "text": "Clean Bins 360 is a locally owned and operated service proudly serving Westlake Village, Agoura Hills, Oak Park, Thousand Oaks, and Newbury Park. We go beyond trash bin cleaning to keep your whole property looking its best — with pressure washing, junk removal, and dumpster rentals.",
+        "text": "Clean Bins 360 is a locally owned and operated service proudly serving the Conejo Valley. We go beyond trash bin cleaning to keep your whole property looking its best — with pressure washing, junk removal, and dumpster rentals.",
         "cta_label": "",
         "cta_url": ""
       }
     },
     "different": {
       "type": "benefits",
-      "settings": { "tint": true, "heading": "How We're Different", "columns": "4" },
-      "blocks": {
-        "d1": { "type": "benefit", "settings": { "icon": "leaf", "title": "Eco-Friendly by Design", "text": "200°F water, zero harsh chemicals — safe for kids, pets, and the planet." } },
-        "d2": { "type": "benefit", "settings": { "icon": "truck", "title": "Truck-Mounted System", "text": "Professional-grade equipment that cleans, sanitizes, and deodorizes at your curb." } },
-        "d3": { "type": "benefit", "settings": { "icon": "clock", "title": "Contactless & Convenient", "text": "Just leave your bins out — you never need to be home." } },
-        "d4": { "type": "benefit", "settings": { "icon": "home", "title": "Local & Reliable", "text": "We live and work in the communities we serve." } }
+      "settings": {
+        "tint": true,
+        "heading": "How We're Different",
+        "columns": "4"
       },
-      "block_order": ["d1", "d2", "d3", "d4"]
+      "blocks": {
+        "d1": {
+          "type": "benefit",
+          "settings": {
+            "icon": "leaf",
+            "title": "Eco-Friendly by Design",
+            "text": "200°F water, zero harsh chemicals — safe for kids, pets, and the planet."
+          }
+        },
+        "d2": {
+          "type": "benefit",
+          "settings": {
+            "icon": "truck",
+            "title": "Truck-Mounted System",
+            "text": "Professional-grade equipment that cleans, sanitizes, and deodorizes at your curb."
+          }
+        },
+        "d3": {
+          "type": "benefit",
+          "settings": {
+            "icon": "clock",
+            "title": "Contactless & Convenient",
+            "text": "Just leave your bins out — you never need to be home."
+          }
+        },
+        "d4": {
+          "type": "benefit",
+          "settings": {
+            "icon": "home",
+            "title": "Local & Reliable",
+            "text": "We live and work in the communities we serve."
+          }
+        }
+      },
+      "block_order": [
+        "d1",
+        "d2",
+        "d3",
+        "d4"
+      ]
     },
     "promise": {
       "type": "value-prop",
@@ -47,8 +84,19 @@
     },
     "cta": {
       "type": "cta-band",
-      "settings": { "heading": "Ready for Fresh, Clean Bins?", "text": "Sign up online in minutes, or call 818-925-BINS (818-925-2467).", "cta_label": "Sign Up", "cta_url": "/pages/signup" }
+      "settings": {
+        "heading": "Ready for Fresh, Clean Bins?",
+        "text": "Sign up online in minutes, or call 818-925-BINS (818-925-2467).",
+        "cta_label": "Sign Up",
+        "cta_url": "/pages/signup"
+      }
     }
   },
-  "order": ["hero", "story", "different", "promise", "cta"]
+  "order": [
+    "hero",
+    "story",
+    "different",
+    "promise",
+    "cta"
+  ]
 }
