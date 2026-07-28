@@ -88,12 +88,21 @@ export default async function handler(req, res) {
     // Optional fields therefore carry "None" so they always exist and stay mappable.
     const orNone = (v) => (v && String(v).trim()) || "None";
 
+    // The whole service area is the Conejo Valley (California), and the form never asks for
+    // state — so set it here. This keeps the state from being blank in Stripe/Workiz.
+    const STATE = "CA";
+    // Build a complete, single-line USPS-style address: "123 Oak St, Thousand Oaks, CA 91362".
+    const oneLineAddr = (street, city, zip) => {
+      const tail = [city, [STATE, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+      return [street, tail].filter(Boolean).join(", ");
+    };
+
     // 1) Customer with all custom fields + referral data in metadata
     const fields = {
       email: b.email,
       name: [b.first_name, b.last_name].filter(Boolean).join(" "),
       phone: b.phone,
-      address: { line1: b.service_address, city: b.service_city, postal_code: b.service_zip, country: "US" },
+      address: { line1: b.service_address, city: b.service_city, state: STATE, postal_code: b.service_zip, country: "US" },
       metadata: {
         signup_status: "complete",
         pw: pwHash,
@@ -105,9 +114,11 @@ export default async function handler(req, res) {
         how_heard: b.how_heard || "",
         gate_code: orNone(b.gate_code),
         instructions: orNone(b.instructions),
-        service_address: [b.service_address, b.service_city, b.service_zip].filter(Boolean).join(", "),
+        service_state: STATE,                                                   // separate field Zapier can map to Workiz
+        service_zip: b.service_zip || "",                                       // separate field Zapier can map to Workiz
+        service_address: oneLineAddr(b.service_address, b.service_city, b.service_zip),
         billing_same: b.billing_same === false ? "no" : "yes",
-        billing_address: b.billing_same === false ? [b.billing_address, b.billing_city, b.billing_zip].filter(Boolean).join(", ") : "",
+        billing_address: b.billing_same === false ? oneLineAddr(b.billing_address, b.billing_city, b.billing_zip) : "",
         coupon_code: orNone(couponCode),                                        // Stripe promo code applied (if any)
         coupon_discount: couponCode ? String(discountCents / 100) : "",
         referral_code: myReferralCode,                                          // their OWN shareable code — NOT who referred them
