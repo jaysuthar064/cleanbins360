@@ -1,4 +1,4 @@
-import { stripe, cors, getPricing } from "../lib/stripe.js";
+import { stripe, cors } from "../lib/stripe.js";
 import { findReferrer, REFEREE_DISCOUNT_CENTS } from "../lib/referral.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
@@ -44,29 +44,8 @@ export default async function handler(req, res) {
   }
 
   const sk = process.env.STRIPE_SECRET_KEY || "";
-  let apiCheck = "skip", skLen = sk.length, pricing = "skip", shopCheck = "skip";
-  if (/[?&]diag=1/.test(req.url || "")) {
-    try {
-      const store = process.env.SHOPIFY_STORE || "", token = process.env.SHOPIFY_ADMIN_TOKEN || "", ver = process.env.SHOPIFY_API_VERSION || "2024-10";
-      shopCheck = "store:" + (store ? store.slice(0, 10) : "UNSET") + " token:" + (token ? "set" : "UNSET");
-      const r = await fetch("https://" + store + "/admin/api/" + ver + "/themes.json", { headers: { "X-Shopify-Access-Token": token } });
-      shopCheck += " http:" + r.status;
-    } catch (e) { shopCheck += " ERR:" + String(e.message || e).slice(0, 60); }
-  }
-  if (/[?&]diag=1/.test(req.url || "")) {
-    try {
-      const t = await stripe("promotion_codes?code=CB360LIVETEST&active=true&limit=1", "GET", undefined, { "Stripe-Version": "2023-10-16" });
-      const p = t.data && t.data[0];
-      apiCheck = "found:" + (t.data ? t.data.length : "?") + " couponType:" + (p ? typeof p.coupon : "no-row") + " amtOff:" + (p && p.coupon ? p.coupon.amount_off : "n/a");
-    } catch (e) { apiCheck = "ERR:" + String(e.message || e).slice(0, 100); }
-    try { pricing = await getPricing(); } catch (e) { pricing = "ERR:" + String(e.message || e).slice(0, 80); }
-  }
   res.status(200).json({
     publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",
     ready: Boolean(sk),
-    secretMode: sk.startsWith("sk_live") ? "live" : (sk.startsWith("sk_test") ? "test" : "unset"),
-    pubMode: (process.env.STRIPE_PUBLISHABLE_KEY || "").startsWith("pk_live") ? "live" : "test/unset",
-    skLen, apiCheck, pricing, shopCheck,
-    emailFrom: process.env.EMAIL_FROM || "(unset)",
   });
 }
