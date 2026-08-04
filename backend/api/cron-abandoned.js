@@ -5,7 +5,7 @@ import { siteUrl } from "../lib/site.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
 const RESUME_URL = siteUrl("/pages/signup");
-const FIRST_AGE = 60 * 60;              // first nudge: 1 hour after they leave
+const FIRST_AGE = 60;                   // TEMP for testing (normally 60*60 = 1 hour after they leave)
 const SECOND_GAP = 7 * 24 * 60 * 60;    // second nudge: 1 week after the first
 const GIVE_UP = 21 * 24 * 60 * 60;      // stop chasing after 3 weeks
 
