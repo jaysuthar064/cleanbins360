@@ -10,25 +10,8 @@
     </ul>
 
     <div class="contact-forms">
-      <!-- Form 1: Simple Contact -->
       <div class="contact-form card">
         <h3>Contact Us</h3>
-        {%- form 'contact', id: 'contact-simple' -%}
-          {%- if form.posted_successfully? -%}
-            <p class="form-success" data-form-msg="contact-simple" style="display:none">Thank you for contacting us. We will get back to you as soon as possible.</p>
-          {%- endif -%}
-          {%- if form.errors -%}<p class="form-error" data-form-msg="contact-simple" style="display:none">{{ form.errors | default_errors }}</p>{%- endif -%}
-          <div class="field"><label>Name</label><input type="text" name="contact[name]" required></div>
-          <div class="field"><label>Email</label><input type="email" name="contact[email]" required></div>
-          <div class="field"><label>Phone</label><input type="tel" name="contact[phone]"></div>
-          <div class="field"><label>Message</label><textarea name="contact[body]" rows="4"></textarea></div>
-          <button type="submit" class="btn btn--primary">Send <span class="arrow">&rarr;</span></button>
-        {%- endform -%}
-      </div>
-
-      <!-- Form 2: Free Quote Request -->
-      <div class="contact-form card">
-        <h3>Take the First Step – Free Quote Awaits</h3>
         {%- form 'contact', id: 'contact-quote' -%}
           {%- if form.posted_successfully? -%}
             <p class="form-success" data-form-msg="contact-quote" style="display:none">Thank you for contacting us. We will get back to you as soon as possible.</p>
@@ -51,7 +34,7 @@
             <input type="hidden" name="contact[Area of Interest]" class="aoi-hidden">
           </div>
           <div class="field"><label>Details (Optional)</label><textarea name="contact[body]" rows="4"></textarea></div>
-          <button type="submit" class="btn btn--primary">Request a Free Quote <span class="arrow">&rarr;</span></button>
+          <button type="submit" class="btn btn--primary">Send <span class="arrow">&rarr;</span></button>
         {%- endform -%}
       </div>
     </div>

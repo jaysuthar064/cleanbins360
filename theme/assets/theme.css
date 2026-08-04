@@ -563,7 +563,7 @@ body.signup-modal-open { overflow: hidden; }
 @media (max-width: 560px) { .gallery { grid-template-columns: 1fr; } }
 
 /* ---------- Contact ---------- */
-.contact-forms { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; margin-top: 28px; }
+.contact-forms { max-width: 560px; margin: 28px auto 0; }
 .contact-form { padding: 30px; }
 .contact-form h3 { margin-bottom: 18px; }
 .contact-info__list { list-style: none; padding: 0; margin: 16px 0 0; }
