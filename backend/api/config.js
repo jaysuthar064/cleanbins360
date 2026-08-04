@@ -44,7 +44,15 @@ export default async function handler(req, res) {
   }
 
   const sk = process.env.STRIPE_SECRET_KEY || "";
-  let apiCheck = "skip", skLen = sk.length, pricing = "skip";
+  let apiCheck = "skip", skLen = sk.length, pricing = "skip", shopCheck = "skip";
+  if (/[?&]diag=1/.test(req.url || "")) {
+    try {
+      const store = process.env.SHOPIFY_STORE || "", token = process.env.SHOPIFY_ADMIN_TOKEN || "", ver = process.env.SHOPIFY_API_VERSION || "2024-10";
+      shopCheck = "store:" + (store ? store.slice(0, 10) : "UNSET") + " token:" + (token ? "set" : "UNSET");
+      const r = await fetch("https://" + store + "/admin/api/" + ver + "/themes.json", { headers: { "X-Shopify-Access-Token": token } });
+      shopCheck += " http:" + r.status;
+    } catch (e) { shopCheck += " ERR:" + String(e.message || e).slice(0, 60); }
+  }
   if (/[?&]diag=1/.test(req.url || "")) {
     try {
       const t = await stripe("promotion_codes?code=CB360LIVETEST&active=true&limit=1", "GET", undefined, { "Stripe-Version": "2023-10-16" });
@@ -58,6 +66,6 @@ export default async function handler(req, res) {
     ready: Boolean(sk),
     secretMode: sk.startsWith("sk_live") ? "live" : (sk.startsWith("sk_test") ? "test" : "unset"),
     pubMode: (process.env.STRIPE_PUBLISHABLE_KEY || "").startsWith("pk_live") ? "live" : "test/unset",
-    skLen, apiCheck, pricing,
+    skLen, apiCheck, pricing, shopCheck,
   });
 }
