@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { stripe } from "../lib/stripe.js";
+import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie } from "../lib/auth.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
@@ -200,6 +201,36 @@ ${navBar("route")}
 </div></body></html>`;
 }
 
+// One-time (re-runnable) backfill: push every website-signup customer's full record
+// into Mailchimp — name, phone, structured address, Customer + plan tag. Idempotent.
+async function backfillMailchimp() {
+  const planTag = { monthly: "Monthly", quarterly: "Quarterly", ondemand: "On Demand" };
+  let page = "", processed = 0, wrote = 0, skipped = 0, errs = 0;
+  for (let guard = 0; guard < 12; guard++) {
+    const q = "customers/search?query=" + encodeURIComponent("metadata['source']:'cleanbins360-signup'") +
+      "&limit=100" + (page ? "&page=" + encodeURIComponent(page) : "");
+    const res = await stripe(q);
+    for (const c of (res.data || [])) {
+      const m = c.metadata || {};
+      if (m.signup_status !== "complete" || !c.email) { skipped++; continue; }
+      processed++;
+      const a = c.address || {};
+      const nameParts = (c.name || "").trim().split(/\s+/);
+      const mf = {
+        FNAME: m.first_name || nameParts[0] || "",
+        LNAME: m.last_name || nameParts.slice(1).join(" ") || "",
+      };
+      if (c.phone) mf.PHONE = String(c.phone).replace(/\D/g, "").slice(-10);
+      const zip = a.postal_code || m.service_zip;
+      if (zip) mf.ADDRESS = { addr1: a.line1 || "", city: a.city || "", state: a.state || "CA", zip };
+      try { await subscribeToMailchimp(c.email, ["Customer", planTag[m.plan]].filter(Boolean), mf); wrote++; }
+      catch (e) { errs++; }
+    }
+    if (res.has_more && res.next_page) page = res.next_page; else break;
+  }
+  return { processed, wrote, skipped, errs };
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
@@ -311,8 +342,16 @@ export default async function handler(req, res) {
     return res.end(loginPage("Incorrect password."));
   }
 
+  if (!authed) { res.setHeader("Content-Type", "text/html; charset=utf-8"); res.statusCode = 200; return res.end(loginPage("")); }
+
+  // One-time Mailchimp backfill (authed only): /api/admin?backfill=mc
+  if (/[?&]backfill=mc/.test(req.url || "")) {
+    res.setHeader("Content-Type", "application/json");
+    try { const r = await backfillMailchimp(); return res.end(JSON.stringify({ ok: true, ...r })); }
+    catch (e) { res.statusCode = 500; return res.end(JSON.stringify({ ok: false, error: String(e.message || e) })); }
+  }
+
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  if (!authed) { res.statusCode = 200; return res.end(loginPage("")); }
 
   // Promo codes view
   if (/[?&]promos=1/.test(req.url || "")) {
