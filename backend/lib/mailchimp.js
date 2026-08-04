@@ -29,17 +29,17 @@ async function mc(path, method, body) {
   return json;
 }
 
-// Upsert the subscriber (never overwrites an existing "subscribed" status), then add tags.
-export async function subscribeToMailchimp(email, tags) {
+// Upsert the subscriber (never overwrites an existing "subscribed" status), set merge
+// fields (name/phone/address), then add tags. mergeFields is optional.
+export async function subscribeToMailchimp(email, tags, mergeFields) {
   if (!mailchimpReady()) return { skipped: true };
   const clean = String(email || "").trim().toLowerCase();
   if (!clean) return { skipped: true };
   const hash = crypto.createHash("md5").update(clean).digest("hex");
 
-  await mc("lists/" + LIST + "/members/" + hash, "PUT", {
-    email_address: clean,
-    status_if_new: "subscribed",
-  });
+  const body = { email_address: clean, status_if_new: "subscribed" };
+  if (mergeFields && Object.keys(mergeFields).length) body.merge_fields = mergeFields;
+  await mc("lists/" + LIST + "/members/" + hash, "PUT", body);
 
   const list = (tags || []).filter(Boolean);
   if (list.length) {

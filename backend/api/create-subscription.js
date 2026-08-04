@@ -4,6 +4,7 @@ import { sendEmail, welcomeEmail, magicLinkEmail } from "../lib/email.js";
 import { genReferralCode, findReferrer, creditReferrer, REFEREE_DISCOUNT_CENTS, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
 import { hashPassword, makeMagicToken } from "../lib/auth.js";
+import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { siteUrl } from "../lib/site.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
@@ -167,6 +168,17 @@ export default async function handler(req, res) {
         await creditReferrer(referrer.id, REFERRER_CREDIT_CENTS, "Referral credit — " + (b.first_name || "new signup"));
       } catch (e) { /* reward failure shouldn't fail the signup */ }
     }
+
+    // ---- Mirror the customer into Mailchimp with FULL details ----
+    // The Zapier step only sets tags, so phone/address never reached Mailchimp. We write
+    // them directly here (name, phone, structured address) plus the Customer + plan tags.
+    try {
+      const planTag = { monthly: "Monthly", quarterly: "Quarterly", ondemand: "On Demand" }[plan];
+      const mf = { FNAME: b.first_name || "", LNAME: b.last_name || "" };
+      if (b.phone) mf.PHONE = b.phone;
+      if (b.service_zip) mf.ADDRESS = { addr1: b.service_address || "", city: b.service_city || "", state: STATE, zip: b.service_zip };
+      await subscribeToMailchimp(b.email, ["Customer", planTag].filter(Boolean), mf);
+    } catch (e) { /* never block signup on marketing sync */ }
 
     // ---- Create + link a Shopify customer (enables login + dashboard) ----
     try {
