@@ -67,5 +67,6 @@ export default async function handler(req, res) {
     secretMode: sk.startsWith("sk_live") ? "live" : (sk.startsWith("sk_test") ? "test" : "unset"),
     pubMode: (process.env.STRIPE_PUBLISHABLE_KEY || "").startsWith("pk_live") ? "live" : "test/unset",
     skLen, apiCheck, pricing, shopCheck,
+    emailFrom: process.env.EMAIL_FROM || "(unset)",
   });
 }
