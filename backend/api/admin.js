@@ -232,7 +232,7 @@ async function backfillMailchimp() {
 }
 
 // ---- Pricing: read/write the theme's single-source price settings ----
-const PRICE_KEYS = ["monthly_base", "quarterly_base", "additional_bin", "ondemand_base", "ondemand_additional"];
+const PRICE_KEYS = ["monthly_base", "monthly_additional", "quarterly_base", "quarterly_additional", "ondemand_base", "ondemand_additional"];
 
 async function shopifyAdmin(path, method, body) {
   const store = process.env.SHOPIFY_STORE, token = process.env.SHOPIFY_ADMIN_TOKEN, ver = process.env.SHOPIFY_API_VERSION || "2024-10";
@@ -257,7 +257,11 @@ async function readSettingsData(id) {
 async function readPrices() {
   const data = await readSettingsData(await liveThemeId());
   const cur = data.current || {};
-  const out = {}; PRICE_KEYS.forEach((k) => (out[k] = Number(cur[k]) || 0));
+  const out = {};
+  PRICE_KEYS.forEach((k) => (out[k] = Number(cur[k]) || 0));
+  // Pre-fill the new per-plan bin prices from the old shared value if not split yet.
+  if (!out.monthly_additional) out.monthly_additional = Number(cur.additional_bin) || 20;
+  if (!out.quarterly_additional) out.quarterly_additional = Number(cur.additional_bin) || 20;
   return out;
 }
 // Reads settings_data, replaces ONLY the 5 price keys, writes it back untouched otherwise.
@@ -312,8 +316,9 @@ ${navBar("pricing")}
       <input type="hidden" name="action" value="set_prices">
       <div class="prow">
         ${money("monthly_base", "Monthly — base price (first 2 bins)")}
+        ${money("monthly_additional", "Monthly — each additional bin")}
         ${money("quarterly_base", "Quarterly — base price (first 2 bins)")}
-        ${money("additional_bin", "Each additional bin (monthly & quarterly)")}
+        ${money("quarterly_additional", "Quarterly — each additional bin")}
         ${money("ondemand_base", "On Demand — base price (first 2 bins)")}
         ${money("ondemand_additional", "On Demand — each additional bin")}
       </div>

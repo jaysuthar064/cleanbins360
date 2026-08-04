@@ -35,7 +35,7 @@ export async function stripe(path, method = "GET", body, extraHeaders) {
 
 // ---- Pricing — editable by the client in the Shopify theme customizer ----
 // Defaults mirror the current prices and are the safe fallback if the theme can't be read.
-export const DEFAULT_PRICING = { monthly_base: 45, quarterly_base: 65, additional_bin: 20, ondemand_base: 125, ondemand_additional: 50 };
+export const DEFAULT_PRICING = { monthly_base: 45, monthly_additional: 20, quarterly_base: 65, quarterly_additional: 20, ondemand_base: 125, ondemand_additional: 50 };
 
 let _pxCache = null, _pxAt = 0;
 async function shopifyGet(path) {
@@ -58,10 +58,13 @@ export async function getPricing() {
     if (typeof s === "string") s = (data.presets || {})[s] || {};
     s = s || {};
     const n = (v, d) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : d; };
+    // monthly/quarterly per-bin are now separate; fall back to the old shared "additional_bin"
+    // for any theme that hasn't split them yet, then to the default.
     _pxCache = {
       monthly_base: n(s.monthly_base, DEFAULT_PRICING.monthly_base),
+      monthly_additional: n(s.monthly_additional, n(s.additional_bin, DEFAULT_PRICING.monthly_additional)),
       quarterly_base: n(s.quarterly_base, DEFAULT_PRICING.quarterly_base),
-      additional_bin: n(s.additional_bin, DEFAULT_PRICING.additional_bin),
+      quarterly_additional: n(s.quarterly_additional, n(s.additional_bin, DEFAULT_PRICING.quarterly_additional)),
       ondemand_base: n(s.ondemand_base, DEFAULT_PRICING.ondemand_base),
       ondemand_additional: n(s.ondemand_additional, DEFAULT_PRICING.ondemand_additional),
     };
@@ -77,7 +80,8 @@ export function priceCents(plan, bins, p) {
   bins = Math.max(1, Math.min(8, parseInt(bins, 10) || 2));
   if (plan === "ondemand") return (p.ondemand_base + Math.max(0, bins - 2) * p.ondemand_additional) * 100;
   const base = plan === "monthly" ? p.monthly_base : p.quarterly_base;
-  const dollars = bins <= 2 ? base : base + (bins - 2) * p.additional_bin;
+  const perBin = plan === "monthly" ? p.monthly_additional : p.quarterly_additional;
+  const dollars = bins <= 2 ? base : base + (bins - 2) * (perBin || p.additional_bin || 20);
   return dollars * 100;
 }
 

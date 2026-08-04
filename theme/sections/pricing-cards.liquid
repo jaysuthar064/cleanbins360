@@ -13,10 +13,10 @@
           assign card_note = block.settings.price_note
           if block.settings.plan == 'monthly'
             assign card_price = settings.monthly_base | default: 45 | prepend: '$'
-            assign card_note = settings.additional_bin | default: 20 | prepend: 'First 2 Bins · $' | append: ' Each Additional Bin'
+            assign card_note = settings.monthly_additional | default: 20 | prepend: 'First 2 Bins · $' | append: ' Each Additional Bin'
           elsif block.settings.plan == 'quarterly'
             assign card_price = settings.quarterly_base | default: 65 | prepend: '$'
-            assign card_note = settings.additional_bin | default: 20 | prepend: 'First 2 Bins · $' | append: ' Each Additional Bin'
+            assign card_note = settings.quarterly_additional | default: 20 | prepend: 'First 2 Bins · $' | append: ' Each Additional Bin'
           elsif block.settings.plan == 'ondemand'
             assign card_price = settings.ondemand_base | default: 125 | prepend: '$'
             assign card_note = settings.ondemand_additional | default: 50 | prepend: 'First 2 Bins · $' | append: ' Each Additional Bin'

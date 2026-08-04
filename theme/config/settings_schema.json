@@ -51,8 +51,9 @@
     "settings": [
       { "type": "paragraph", "content": "Set plan prices in ONE place. This drives the homepage pricing cards, the signup form, AND the amount charged. Enter numbers only (e.g. 45)." },
       { "type": "number", "id": "monthly_base", "label": "Monthly — base price (first 2 bins)", "default": 45 },
+      { "type": "number", "id": "monthly_additional", "label": "Monthly — each additional bin", "default": 20 },
       { "type": "number", "id": "quarterly_base", "label": "Quarterly — base price (first 2 bins)", "default": 65 },
-      { "type": "number", "id": "additional_bin", "label": "Each additional bin (monthly & quarterly)", "default": 20 },
+      { "type": "number", "id": "quarterly_additional", "label": "Quarterly — each additional bin", "default": 20 },
       { "type": "number", "id": "ondemand_base", "label": "On Demand — base price (first 2 bins)", "default": 125 },
       { "type": "number", "id": "ondemand_additional", "label": "On Demand — each additional bin", "default": 50 }
     ]

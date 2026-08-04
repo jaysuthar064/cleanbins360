@@ -12,8 +12,8 @@
   // ---- Config from data attributes ----
   var ZIPS = (root.dataset.zips || '').split(',').map(function (z) { return z.trim(); });
   var PRICES = {
-    monthly: { base: +root.dataset.monthlyBase, add: +root.dataset.additional, name: 'Monthly Cleaning', cadence: 'monthly', months: 1 },
-    quarterly: { base: +root.dataset.quarterlyBase, add: +root.dataset.additional, name: 'Quarterly Cleaning', cadence: 'quarterly', months: 3 },
+    monthly: { base: +root.dataset.monthlyBase, add: +root.dataset.monthlyAdditional, name: 'Monthly Cleaning', cadence: 'monthly', months: 1 },
+    quarterly: { base: +root.dataset.quarterlyBase, add: +root.dataset.quarterlyAdditional, name: 'Quarterly Cleaning', cadence: 'quarterly', months: 3 },
     ondemand: { base: +root.dataset.ondemandBase, add: +root.dataset.ondemandAdditional, name: 'On Demand', cadence: 'one-time', months: 0 }
   };
 

@@ -6,7 +6,8 @@
   data-zips="{{ zips | escape }}"
   data-monthly-base="{{ settings.monthly_base | default: 45 }}"
   data-quarterly-base="{{ settings.quarterly_base | default: 65 }}"
-  data-additional="{{ settings.additional_bin | default: 20 }}"
+  data-monthly-additional="{{ settings.monthly_additional | default: 20 }}"
+  data-quarterly-additional="{{ settings.quarterly_additional | default: 20 }}"
   data-ondemand-base="{{ settings.ondemand_base | default: 125 }}"
   data-ondemand-additional="{{ settings.ondemand_additional | default: 50 }}"
   data-pk="{{ section.settings.stripe_pk }}"
@@ -32,7 +33,7 @@
                 <span class="plan-select__badge">Most Popular</span>
                 <span class="plan-select__name">Quarterly Cleaning</span>
                 <span class="plan-select__price" data-plan-price="quarterly">${{ settings.quarterly_base | default: 65 }}</span>
-                <span class="plan-select__meta">First 2 bins · +${{ settings.additional_bin | default: 20 }} each additional bin · billed every 3 months · 4-quarter minimum</span>
+                <span class="plan-select__meta">First 2 bins · +${{ settings.quarterly_additional | default: 20 }} each additional bin · billed every 3 months · 4-quarter minimum</span>
               </span>
             </label>
             <label class="plan-select">
@@ -40,7 +41,7 @@
               <span class="plan-select__card">
                 <span class="plan-select__name">Monthly Cleaning</span>
                 <span class="plan-select__price" data-plan-price="monthly">${{ settings.monthly_base | default: 45 }}</span>
-                <span class="plan-select__meta">First 2 bins · +${{ settings.additional_bin | default: 20 }} each additional bin · billed monthly · 6-month minimum</span>
+                <span class="plan-select__meta">First 2 bins · +${{ settings.monthly_additional | default: 20 }} each additional bin · billed monthly · 6-month minimum</span>
               </span>
             </label>
             <label class="plan-select">
