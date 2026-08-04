@@ -231,15 +231,97 @@ async function backfillMailchimp() {
   return { processed, wrote, skipped, errs };
 }
 
+// ---- Pricing: read/write the theme's single-source price settings ----
+const PRICE_KEYS = ["monthly_base", "quarterly_base", "additional_bin", "ondemand_base", "ondemand_additional"];
+
+async function shopifyAdmin(path, method, body) {
+  const store = process.env.SHOPIFY_STORE, token = process.env.SHOPIFY_ADMIN_TOKEN, ver = process.env.SHOPIFY_API_VERSION || "2024-10";
+  const r = await fetch("https://" + store + "/admin/api/" + ver + "/" + path, {
+    method: method || "GET",
+    headers: { "X-Shopify-Access-Token": token, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) throw new Error("Shopify " + r.status);
+  return r.json();
+}
+async function liveThemeId() {
+  const t = await shopifyAdmin("themes.json");
+  const m = (t.themes || []).find((x) => x.role === "main");
+  if (!m) throw new Error("No live theme found.");
+  return m.id;
+}
+async function readSettingsData(id) {
+  const a = await shopifyAdmin("themes/" + id + "/assets.json?asset%5Bkey%5D=config/settings_data.json");
+  return JSON.parse(a.asset.value);
+}
+async function readPrices() {
+  const data = await readSettingsData(await liveThemeId());
+  const cur = data.current || {};
+  const out = {}; PRICE_KEYS.forEach((k) => (out[k] = Number(cur[k]) || 0));
+  return out;
+}
+// Reads settings_data, replaces ONLY the 5 price keys, writes it back untouched otherwise.
+async function writePrices(vals) {
+  const clean = {};
+  for (const k of PRICE_KEYS) {
+    const n = Number(vals[k]);
+    if (!Number.isFinite(n) || n <= 0) throw new Error("Every price must be a number greater than zero.");
+    clean[k] = n;
+  }
+  const id = await liveThemeId();
+  const data = await readSettingsData(id);
+  if (!data.current || typeof data.current !== "object") throw new Error("Unexpected theme settings — please edit prices in Shopify instead.");
+  for (const k of PRICE_KEYS) data.current[k] = clean[k];
+  await shopifyAdmin("themes/" + id + "/assets.json", "PUT", {
+    asset: { key: "config/settings_data.json", value: JSON.stringify(data) },
+  });
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
   return `<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360">
     <div class="bar__r" style="gap:6px">
       ${tab("/api/admin", "Route", active === "route")}
+      ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
       ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
       <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a>
     </div></div></div>`;
+}
+
+function pricingPage(p, msg, err) {
+  const money = (id, label) =>
+    `<div class="fld"><label>${label}</label><div class="pricewrap"><span class="dollar">$</span><input name="${id}" type="number" step="1" min="1" value="${esc(p[id])}" required></div></div>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Pricing — Clean Bins 360</title><style>${PAGE_CSS}
+  .fld{display:flex;flex-direction:column;gap:6px}
+  .fld label{font-size:.82rem;color:#42506a;font-weight:600}
+  .pricewrap{display:flex;align-items:center;border:1px solid #dbe4f0;border-radius:9px;overflow:hidden;background:#fff}
+  .pricewrap .dollar{padding:0 4px 0 12px;color:#8a93a3}
+  .pricewrap input{border:none;padding:12px 12px 12px 4px;font:inherit;width:100%;outline:none}
+  .ok{background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px}
+  .prow{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+  </style></head><body>
+${navBar("pricing")}
+<div class="wrap">
+  <h1>Pricing</h1>
+  <p class="sub">Set your plan prices in one place. This drives the homepage cards, the sign-up form, <b>and</b> the amount charged at checkout.</p>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+  <div class="daycard" style="padding:22px">
+    <form method="POST" action="/api/admin">
+      <input type="hidden" name="action" value="set_prices">
+      <div class="prow">
+        ${money("monthly_base", "Monthly — base price (first 2 bins)")}
+        ${money("quarterly_base", "Quarterly — base price (first 2 bins)")}
+        ${money("additional_bin", "Each additional bin (monthly & quarterly)")}
+        ${money("ondemand_base", "On Demand — base price (first 2 bins)")}
+        ${money("ondemand_additional", "On Demand — each additional bin")}
+      </div>
+      <button class="btn" type="submit" style="margin-top:20px;cursor:pointer">Save prices</button>
+    </form>
+    <p class="muted" style="font-size:.84rem;margin:16px 0 0">Prices update on the website right away. The amount charged at checkout follows within about 5 minutes.</p>
+  </div>
+</div></body></html>`;
 }
 
 function promosPage(promos, msg, err) {
@@ -320,8 +402,10 @@ export default async function handler(req, res) {
         if (body.action === "promo_new") q += "&ok=" + encodeURIComponent("Code " + (await createPromo(body)) + " created.");
         else if (body.action === "promo_off") { await setPromoActive(body.id, false); q += "&ok=" + encodeURIComponent("Code turned off."); }
         else if (body.action === "promo_on") { await setPromoActive(body.id, true); q += "&ok=" + encodeURIComponent("Code turned back on."); }
+        else if (body.action === "set_prices") { await writePrices(body); q = "?pricing=1&ok=" + encodeURIComponent("Prices saved."); }
       } catch (e) {
-        q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
+        if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
+        else q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
       }
       res.statusCode = 302;
       res.setHeader("Location", "/api/admin" + q);
@@ -352,6 +436,17 @@ export default async function handler(req, res) {
   }
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  const qparam = (name) => { const m = (req.url || "").match(new RegExp("[?&]" + name + "=([^&]*)")); return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : ""; };
+
+  // Pricing view
+  if (/[?&]pricing=1/.test(req.url || "")) {
+    let prices = { monthly_base: "", quarterly_base: "", additional_bin: "", ondemand_base: "", ondemand_additional: "" };
+    let err = qparam("err");
+    try { prices = await readPrices(); }
+    catch (e) { err = err || ("Couldn't load prices: " + (e.message || "error")); }
+    res.statusCode = 200;
+    return res.end(pricingPage(prices, qparam("ok"), err));
+  }
 
   // Promo codes view
   if (/[?&]promos=1/.test(req.url || "")) {
