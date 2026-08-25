@@ -356,12 +356,67 @@ async function setSubscriptionBins(email, nBins) {
   return { name: cust.name || email, plan, bins, amount: unit / 100 };
 }
 
+// Every active subscription with its next charge date + amount, soonest first.
+async function fetchUpcoming() {
+  const rows = [];
+  const keep = { active: 1, trialing: 1, past_due: 1 };
+  let after = "";
+  for (let guard = 0; guard < 25; guard++) {
+    const path = "subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : "");
+    const res = await stripe(path);
+    const data = res.data || [];
+    for (const s of data) {
+      if (!keep[s.status]) continue;
+      const c = s.customer && typeof s.customer === "object" ? s.customer : null;
+      const item = s.items && s.items.data && s.items.data[0];
+      const amount = item && item.price ? (item.price.unit_amount || 0) : 0;
+      rows.push({
+        name: (c && c.name) || "—",
+        email: (c && c.email) || "",
+        plan: (s.metadata && s.metadata.plan) || "",
+        bins: (s.metadata && s.metadata.bins) || (c && c.metadata && c.metadata.bins) || "",
+        next: s.current_period_end || s.billing_cycle_anchor || 0,
+        amount: amount / 100,
+        status: s.status,
+      });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  rows.sort((a, b) => (a.next || 0) - (b.next || 0));
+  return rows;
+}
+
+function upcomingPage(rows) {
+  const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";
+  const total = rows.reduce((s, r) => s + (r.amount || 0), 0);
+  const body = rows.map((r) => `<tr>
+    <td data-label="Customer"><b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.82rem">${esc(r.email)}</div>` : ""}</td>
+    <td data-label="Plan">${esc(r.plan) || "—"}</td>
+    <td data-label="Bins">${esc(r.bins) || "—"}</td>
+    <td data-label="Next charge">${fmt(r.next)}${r.status !== "active" ? ` <span class="muted">(${esc(r.status)})</span>` : ""}</td>
+    <td data-label="Amount" style="text-align:right">$${r.amount.toFixed(2)}</td>
+  </tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Upcoming charges — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("upcoming")}
+<div class="wrap">
+  <h1>Upcoming charges</h1>
+  <p class="sub">${rows.length} active subscription${rows.length === 1 ? "" : "s"}, sorted by next charge date. Total per cycle: <b>$${total.toFixed(2)}</b>.</p>
+  <div class="toolbar"><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?upcoming=1">Refresh</a></div>
+  <div class="daycard">
+    ${rows.length
+      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Next charge</th><th style="text-align:right">Amount</th></tr></thead><tbody>${body}</tbody></table>`
+      : `<div class="empty">No active subscriptions yet.</div>`}
+  </div>
+</div></body></html>`;
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
   return `<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360">
     <div class="bar__r" style="gap:6px">
       ${tab("/api/admin", "Route", active === "route")}
+      ${tab("/api/admin?upcoming=1", "Upcoming charges", active === "upcoming")}
       ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
       ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
       <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a>
@@ -531,6 +586,12 @@ export default async function handler(req, res) {
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   const qparam = (name) => { const m = (req.url || "").match(new RegExp("[?&]" + name + "=([^&]*)")); return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : ""; };
+
+  // Upcoming charges view
+  if (/[?&]upcoming=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(upcomingPage(await fetchUpcoming())); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load upcoming charges: " + (e.message || "error"))); }
+  }
 
   // Pricing view
   if (/[?&]pricing=1/.test(req.url || "")) {
