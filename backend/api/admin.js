@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { stripe, findCustomerByEmail, getPricing, priceCents, productId, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
+import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie } from "../lib/auth.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
@@ -367,7 +367,7 @@ async function setSubscriptionBins(email, nBins) {
   const unit = priceCents(plan, bins, await getPricing());
   const item = sub.items.data[0];
   await stripe("subscriptions/" + sub.id, "POST", {
-    items: [{ id: item.id, price_data: { currency: "usd", product: productId(plan), unit_amount: unit, recurring: { interval: "month", interval_count: intervalCount(plan) } } }],
+    items: [{ id: item.id, price_data: { currency: "usd", product: await resolveProduct(plan), unit_amount: unit, recurring: { interval: "month", interval_count: intervalCount(plan) } } }],
     proration_behavior: "none",
     metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
   });
