@@ -245,6 +245,44 @@ async function backfillMailchimp() {
   return { processed, wrote, skipped, errs };
 }
 
+// SAFE cleanup of the failed NMI import. Those records have the customer id wrongly stored
+// as the NAME (starts with "cus_") and were created around July 6, 2026. This ONLY matches
+// that fingerprint, NEVER a real website customer, and skips anyone with a subscription.
+// Preview by default — deletes only when explicitly confirmed. Deletions are permanent.
+async function purgeNmiImport(doDelete) {
+  const gte = Math.floor(Date.UTC(2026, 6, 5) / 1000);   // Jul 5 (month index 6 = July; wide for timezone)
+  const lt  = Math.floor(Date.UTC(2026, 6, 8) / 1000);   // Jul 8
+  const matches = [];
+  let after = "";
+  for (let guard = 0; guard < 60; guard++) {
+    const path = "customers?limit=100&created%5Bgte%5D=" + gte + "&created%5Blt%5D=" + lt + (after ? "&starting_after=" + after : "");
+    const res = await stripe(path);
+    const data = res.data || [];
+    for (const c of data) {
+      const name = (c.name || "").trim().toLowerCase();
+      const ours = c.metadata && c.metadata.source === "cleanbins360-signup"; // never touch our signups
+      if (name.startsWith("cus_") && !ours) matches.push(c);
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  const sample = matches.slice(0, 25).map((c) => ({
+    id: c.id, name: c.name, email: c.email || "(none)", created: new Date(c.created * 1000).toISOString().slice(0, 10),
+  }));
+  if (!doDelete) {
+    return { mode: "PREVIEW — nothing deleted", matched: matches.length, sample, next: "re-run the same URL with &confirm=DELETE to remove them" };
+  }
+  let deleted = 0, skippedHasSubscription = 0, errs = 0;
+  for (const c of matches) {
+    try {
+      const subs = await stripe("subscriptions?customer=" + c.id + "&status=all&limit=1");
+      if ((subs.data || []).some((s) => ["active", "trialing", "past_due"].includes(s.status))) { skippedHasSubscription++; continue; }
+      await stripe("customers/" + c.id, "DELETE");
+      deleted++;
+    } catch (e) { errs++; }
+  }
+  return { mode: "DELETED", matched: matches.length, deleted, skippedHasSubscription, errs };
+}
+
 // ---- Pricing: read/write the theme's single-source price settings ----
 const PRICE_KEYS = ["monthly_base", "monthly_additional", "quarterly_base", "quarterly_additional", "ondemand_base", "ondemand_additional"];
 
@@ -479,6 +517,15 @@ export default async function handler(req, res) {
   if (/[?&]backfill=mc/.test(req.url || "")) {
     res.setHeader("Content-Type", "application/json");
     try { const r = await backfillMailchimp(); return res.end(JSON.stringify({ ok: true, ...r })); }
+    catch (e) { res.statusCode = 500; return res.end(JSON.stringify({ ok: false, error: String(e.message || e) })); }
+  }
+
+  // Failed-NMI-import cleanup (authed only). Preview: /api/admin?purge=nmi
+  // Actually delete: /api/admin?purge=nmi&confirm=DELETE
+  if (/[?&]purge=nmi/.test(req.url || "")) {
+    res.setHeader("Content-Type", "application/json");
+    const confirm = /[?&]confirm=DELETE/.test(req.url || "");
+    try { return res.end(JSON.stringify(await purgeNmiImport(confirm), null, 2)); }
     catch (e) { res.statusCode = 500; return res.end(JSON.stringify({ ok: false, error: String(e.message || e) })); }
   }
 
