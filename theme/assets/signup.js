@@ -314,7 +314,7 @@
       var input = document.getElementById('bin-count');
       var min = plan() === 'ondemand' ? 2 : 1;
       var v = (parseInt(input.value, 10) || 2) + parseInt(btn.getAttribute('data-bins'), 10);
-      input.value = Math.max(min, Math.min(8, v));
+      input.value = Math.max(min, Math.min(20, v));
       refreshPlanPrices(); refreshSummary();
     });
   });

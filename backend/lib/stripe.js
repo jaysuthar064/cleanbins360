@@ -77,7 +77,7 @@ export async function getPricing() {
 
 export function priceCents(plan, bins, p) {
   p = p || DEFAULT_PRICING;
-  bins = Math.max(1, Math.min(8, parseInt(bins, 10) || 2));
+  bins = Math.max(1, Math.min(20, parseInt(bins, 10) || 2));
   if (plan === "ondemand") return (p.ondemand_base + Math.max(0, bins - 2) * p.ondemand_additional) * 100;
   const base = plan === "monthly" ? p.monthly_base : p.quarterly_base;
   const perBin = plan === "monthly" ? p.monthly_additional : p.quarterly_additional;
