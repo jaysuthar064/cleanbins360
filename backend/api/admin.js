@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { stripe, findCustomerByEmail, getPricing, priceCents, productId, intervalCount } from "../lib/stripe.js";
+import { stripe, findCustomerByEmail, getPricing, priceCents, productId, intervalCount, resolveProduct } from "../lib/stripe.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie } from "../lib/auth.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
@@ -577,6 +577,16 @@ export default async function handler(req, res) {
     res.setHeader("Content-Type", "application/json");
     try { const r = await backfillMailchimp(); return res.end(JSON.stringify({ ok: true, ...r })); }
     catch (e) { res.statusCode = 500; return res.end(JSON.stringify({ ok: false, error: String(e.message || e) })); }
+  }
+
+  // Create the hidden plan products in Stripe now (authed): /api/admin?create_plans=1
+  if (/[?&]create_plans=1/.test(req.url || "")) {
+    res.setHeader("Content-Type", "application/json");
+    try {
+      const bimonthly = await resolveProduct("bimonthly");
+      const biannual = await resolveProduct("biannual");
+      return res.end(JSON.stringify({ ok: true, bimonthly, biannual }));
+    } catch (e) { res.statusCode = 500; return res.end(JSON.stringify({ ok: false, error: String(e.message || e) })); }
   }
 
   // Failed-NMI-import cleanup (authed only). Preview: /api/admin?purge=nmi
