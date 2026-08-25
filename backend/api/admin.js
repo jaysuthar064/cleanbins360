@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { stripe } from "../lib/stripe.js";
+import { stripe, findCustomerByEmail, getPricing, priceCents, productId, intervalCount } from "../lib/stripe.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie } from "../lib/auth.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
@@ -167,7 +167,7 @@ function loginPage(error) {
 </form></body></html>`;
 }
 
-function dashboardPage(stops) {
+function dashboardPage(stops, msg, err) {
   const groups = groupByDay(stops);
   const total = stops.length;
   const sections = DAYS.concat(["Unspecified"]).map((day) => {
@@ -193,6 +193,20 @@ ${navBar("route")}
 <div class="wrap">
   <h1>Recurring route</h1>
   <p class="sub">${total} active recurring customer${total === 1 ? "" : "s"}, grouped by trash day and sorted by ZIP.</p>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Update a customer's bins</h2></div>
+    <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <input type="hidden" name="action" value="set_bins">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+        <input name="email" type="email" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:240px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">New bin count
+        <input name="bins" type="number" min="1" max="20" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:120px"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Update</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Changes what a monthly/quarterly customer is billed, starting their next cycle (nothing is charged now).</p>
+  </div>
   <div class="toolbar">
     <a class="btn" href="/api/admin?csv=1">Download CSV</a>
     <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Refresh</a>
@@ -279,6 +293,29 @@ async function writePrices(vals) {
   await shopifyAdmin("themes/" + id + "/assets.json", "PUT", {
     asset: { key: "config/settings_data.json", value: JSON.stringify(data) },
   });
+}
+
+// Change how many bins a recurring customer is billed for, from their NEXT cycle.
+// Recomputes the plan price for the new bin count; proration off so nothing is charged now.
+async function setSubscriptionBins(email, nBins) {
+  const bins = Math.max(1, Math.min(20, parseInt(nBins, 10) || 0));
+  if (!bins) throw new Error("Enter a valid bin count (1–20).");
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
+  const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
+  if (!sub) throw new Error("That customer has no active subscription (On Demand is one-time, nothing to update).");
+  const plan = (sub.metadata && sub.metadata.plan) || (cust.metadata && cust.metadata.plan);
+  if (!plan || plan === "ondemand") throw new Error("This tool only works for monthly/quarterly subscriptions.");
+  const unit = priceCents(plan, bins, await getPricing());
+  const item = sub.items.data[0];
+  await stripe("subscriptions/" + sub.id, "POST", {
+    items: [{ id: item.id, price_data: { currency: "usd", product: productId(plan), unit_amount: unit, recurring: { interval: "month", interval_count: intervalCount(plan) } } }],
+    proration_behavior: "none",
+    metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
+  });
+  await stripe("customers/" + cust.id, "POST", { metadata: { bins: String(bins) } });
+  return { name: cust.name || email, plan, bins, amount: unit / 100 };
 }
 
 function navBar(active) {
@@ -408,8 +445,13 @@ export default async function handler(req, res) {
         else if (body.action === "promo_off") { await setPromoActive(body.id, false); q += "&ok=" + encodeURIComponent("Code turned off."); }
         else if (body.action === "promo_on") { await setPromoActive(body.id, true); q += "&ok=" + encodeURIComponent("Code turned back on."); }
         else if (body.action === "set_prices") { await writePrices(body); q = "?pricing=1&ok=" + encodeURIComponent("Prices saved."); }
+        else if (body.action === "set_bins") {
+          const r = await setSubscriptionBins(body.email, body.bins);
+          q = "?ok=" + encodeURIComponent(`${r.name} — now billed for ${r.bins} bins ($${r.amount}/cycle) starting next cycle.`);
+        }
       } catch (e) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
+        else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
         else q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
       }
       res.statusCode = 302;
@@ -475,5 +517,5 @@ export default async function handler(req, res) {
   }
 
   res.statusCode = 200;
-  return res.end(dashboardPage(stops));
+  return res.end(dashboardPage(stops, qparam("ok"), qparam("err")));
 }
