@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { stripe, findCustomerByEmail, getPricing, priceCents, productId, intervalCount, resolveProduct } from "../lib/stripe.js";
+import { stripe, findCustomerByEmail, getPricing, priceCents, productId, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie } from "../lib/auth.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
@@ -207,6 +207,25 @@ ${navBar("route")}
     </form>
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Changes what a monthly/quarterly customer is billed, starting their next cycle (nothing is charged now).</p>
   </div>
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Switch a customer's plan</h2></div>
+    <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <input type="hidden" name="action" value="switch_preview">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+        <input name="email" type="email" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:220px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">New plan
+        <select name="plan" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">
+          <option value="monthly">Monthly</option>
+          <option value="bimonthly">Bi-Monthly</option>
+          <option value="quarterly">Quarterly</option>
+          <option value="biannual">Bi-Annual</option>
+        </select></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Bins
+        <input name="bins" type="number" min="1" max="20" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:100px"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Preview switch</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Charges the first service <b>today</b> on their saved card, cancels the current subscription, and starts the new plan on the 1st of the next service month. You'll confirm the amount before anything happens.</p>
+  </div>
   <div class="toolbar">
     <a class="btn" href="/api/admin?csv=1">Download CSV</a>
     <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Refresh</a>
@@ -410,6 +429,75 @@ ${navBar("upcoming")}
 </div></body></html>`;
 }
 
+const PLAN_LABEL = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Bi-Annual" };
+
+// Move a customer to a different recurring plan: charge the first service today on their
+// saved card, cancel the old subscription, and start the new one on the 1st of the next
+// service month. Preview by default; only acts when doIt=true. Charges REAL money.
+async function switchPlan(email, plan, nBins, doIt) {
+  if (!PLAN_LABEL[plan]) throw new Error("Pick Monthly, Bi-Monthly, Quarterly, or Bi-Annual.");
+  const bins = Math.max(1, Math.min(20, parseInt(nBins, 10) || 0));
+  if (!bins) throw new Error("Enter a valid bin count (1–20).");
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
+  const current = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
+  const pm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || (current && current.default_payment_method) || null;
+  if (!pm) throw new Error("This customer has no saved card we can charge — add one in Stripe first.");
+  const amount = priceCents(plan, bins, await getPricing());
+  const anchor = anchorTimestamp(plan);
+  const renews = new Date(anchor * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  let last4 = "----";
+  try { const p = await stripe("payment_methods/" + pm); last4 = (p.card && p.card.last4) || "----"; } catch (e) {}
+
+  if (!doIt) {
+    return { customer: cust.name || email, email, plan, bins, chargeToday: (amount / 100).toFixed(2), last4, renews,
+      currentPlan: current ? (PLAN_LABEL[(current.metadata && current.metadata.plan)] || "current subscription") : "no current subscription" };
+  }
+  // 1) charge the first service today on their saved card
+  const pi = await stripe("payment_intents", "POST", {
+    amount, currency: "usd", customer: cust.id, payment_method: pm, confirm: true, off_session: true,
+    description: "First " + plan + " service (" + bins + " bins)", metadata: { plan, bins: String(bins), kind: "first_service" },
+  });
+  if (pi.status !== "succeeded") throw new Error("Charge didn't go through (status: " + pi.status + "). Nothing was changed.");
+  // 2) cancel the old subscription so it won't renew
+  if (current) await stripe("subscriptions/" + current.id, "DELETE");
+  // 3) start the new plan, anchored to the 1st of the next service month
+  const sub = await stripe("subscriptions", "POST", {
+    customer: cust.id,
+    items: [{ price_data: { currency: "usd", product: await resolveProduct(plan), unit_amount: amount, recurring: { interval: "month", interval_count: intervalCount(plan) } } }],
+    billing_cycle_anchor: anchor, proration_behavior: "none", default_payment_method: pm,
+    metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
+  });
+  await stripe("customers/" + cust.id, "POST", { metadata: { plan, bins: String(bins) } });
+  return { customer: cust.name || email, charged: (amount / 100).toFixed(2), renews, subId: sub.id };
+}
+
+function switchPreviewPage(p) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Confirm plan switch — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("route")}
+<div class="wrap">
+  <h1>Confirm plan switch</h1>
+  <div class="daycard" style="padding:24px;max-width:600px">
+    <p style="font-size:1.05rem;margin:0 0 14px">You're about to switch <b>${esc(p.customer)}</b> — please confirm:</p>
+    <ul style="line-height:2;margin:0 0 20px;padding-left:20px">
+      <li>Cancel their <b>${esc(p.currentPlan)}</b></li>
+      <li><b>Charge $${esc(p.chargeToday)} today</b> on card ····${esc(p.last4)}</li>
+      <li>Start <b>${esc(PLAN_LABEL[p.plan] || p.plan)} Cleaning</b> — <b>${esc(p.bins)} bins</b></li>
+      <li>Next renews <b>${esc(p.renews)}</b> (and every cycle after)</li>
+    </ul>
+    <form method="POST" action="/api/admin" style="display:flex;gap:12px;align-items:center">
+      <input type="hidden" name="action" value="switch_confirm">
+      <input type="hidden" name="email" value="${esc(p.email)}">
+      <input type="hidden" name="plan" value="${esc(p.plan)}">
+      <input type="hidden" name="bins" value="${esc(p.bins)}">
+      <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; switch</button>
+      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Cancel</a>
+    </form>
+  </div>
+</div></body></html>`;
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
@@ -534,6 +622,13 @@ export default async function handler(req, res) {
     if (typeof body === "string") { try { body = Object.fromEntries(new URLSearchParams(body)); } catch { body = {}; } }
     body = body || {};
 
+    // Plan-switch preview renders a confirmation page (not a redirect).
+    if (authed && body.action === "switch_preview") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      try { res.statusCode = 200; return res.end(switchPreviewPage(await switchPlan(body.email, body.plan, body.bins, false))); }
+      catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
+    }
+
     // Promo actions — only for an already-authenticated owner, never part of the login path.
     if (authed && body.action) {
       let q = "?promos=1";
@@ -546,9 +641,14 @@ export default async function handler(req, res) {
           const r = await setSubscriptionBins(body.email, body.bins);
           q = "?ok=" + encodeURIComponent(`${r.name} — now billed for ${r.bins} bins ($${r.amount}/cycle) starting next cycle.`);
         }
+        else if (body.action === "switch_confirm") {
+          const r = await switchPlan(body.email, body.plan, body.bins, true);
+          q = "?ok=" + encodeURIComponent(`${r.customer} switched — charged $${r.charged} today, next renews ${r.renews}.`);
+        }
       } catch (e) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
         else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
+        else if (body.action === "switch_confirm") q = "?err=" + encodeURIComponent(e.message || "Switch failed.");
         else q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
       }
       res.statusCode = 302;
