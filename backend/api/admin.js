@@ -226,6 +226,27 @@ ${navBar("route")}
     </form>
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Charges the first service <b>today</b> on their saved card, cancels the current subscription, and starts the new plan on the 1st of the next service month. You'll confirm the amount before anything happens.</p>
   </div>
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Schedule a plan (start on a date, no charge now)</h2></div>
+    <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <input type="hidden" name="action" value="schedule_preview">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+        <input name="email" type="email" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:200px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Plan
+        <select name="plan" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">
+          <option value="monthly">Monthly</option>
+          <option value="bimonthly">Bi-Monthly</option>
+          <option value="quarterly">Quarterly</option>
+          <option value="biannual">Bi-Annual</option>
+        </select></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Bins
+        <input name="bins" type="number" min="1" max="20" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:90px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Start date
+        <input name="start" type="date" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Preview</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Starts the plan on the date you pick — the <b>first charge happens on that date</b>, nothing today. Cancels any current subscription. Use this for switches where the next service is later, or to set a billing date.</p>
+  </div>
   <div class="toolbar">
     <a class="btn" href="/api/admin?csv=1">Download CSV</a>
     <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Refresh</a>
@@ -498,6 +519,68 @@ ${navBar("route")}
 </div></body></html>`;
 }
 
+// Start a customer on a recurring plan beginning on a SPECIFIC date, with NO charge now
+// (uses a trial until that date). For plan changes where the first service is later, and
+// for the existing-customer billing migration. Preview by default.
+async function schedulePlan(email, plan, nBins, startDate, doIt) {
+  if (!PLAN_LABEL[plan]) throw new Error("Pick Monthly, Bi-Monthly, Quarterly, or Bi-Annual.");
+  const bins = Math.max(1, Math.min(20, parseInt(nBins, 10) || 0));
+  if (!bins) throw new Error("Enter a valid bin count (1–20).");
+  const m = String(startDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) throw new Error("Pick a valid start date.");
+  const startTs = Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3], 12, 0, 0) / 1000);
+  if (startTs <= Math.floor(Date.now() / 1000) + 3600) throw new Error("The start date must be in the future.");
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
+  const current = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
+  const pm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || (current && current.default_payment_method) || null;
+  if (!pm) throw new Error("This customer has no saved card — add one in Stripe first.");
+  const amount = priceCents(plan, bins, await getPricing());
+  const startLabel = new Date(startTs * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+  if (!doIt) {
+    return { customer: cust.name || email, email, plan, bins, startDate, startLabel, amount: (amount / 100).toFixed(2), hasCurrent: !!current };
+  }
+  if (current) await stripe("subscriptions/" + current.id, "DELETE"); // safety: no old sub left to double-bill
+  const sub = await stripe("subscriptions", "POST", {
+    customer: cust.id,
+    items: [{ price_data: { currency: "usd", product: await resolveProduct(plan), unit_amount: amount, recurring: { interval: "month", interval_count: intervalCount(plan) } } }],
+    trial_end: startTs,            // no charge until this date; then bills + anchors to it
+    proration_behavior: "none",
+    default_payment_method: pm,
+    metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
+  });
+  await stripe("customers/" + cust.id, "POST", { metadata: { plan, bins: String(bins) } });
+  return { customer: cust.name || email, amount: (amount / 100).toFixed(2), startLabel, subId: sub.id };
+}
+
+function schedulePreviewPage(p) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Confirm scheduled plan — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("route")}
+<div class="wrap">
+  <h1>Confirm scheduled plan</h1>
+  <div class="daycard" style="padding:24px;max-width:600px">
+    <p style="font-size:1.05rem;margin:0 0 14px">You're about to set up <b>${esc(p.customer)}</b> — please confirm:</p>
+    <ul style="line-height:2;margin:0 0 20px;padding-left:20px">
+      ${p.hasCurrent ? "<li>Cancel their <b>current subscription</b></li>" : ""}
+      <li>Start <b>${esc(PLAN_LABEL[p.plan] || p.plan)} Cleaning</b> — <b>${esc(p.bins)} bins</b></li>
+      <li><b>First charge $${esc(p.amount)} on ${esc(p.startLabel)}</b>, then every cycle after</li>
+      <li><b>No charge today</b></li>
+    </ul>
+    <form method="POST" action="/api/admin" style="display:flex;gap:12px;align-items:center">
+      <input type="hidden" name="action" value="schedule_confirm">
+      <input type="hidden" name="email" value="${esc(p.email)}">
+      <input type="hidden" name="plan" value="${esc(p.plan)}">
+      <input type="hidden" name="bins" value="${esc(p.bins)}">
+      <input type="hidden" name="start" value="${esc(p.startDate)}">
+      <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; schedule</button>
+      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Cancel</a>
+    </form>
+  </div>
+</div></body></html>`;
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
@@ -628,6 +711,11 @@ export default async function handler(req, res) {
       try { res.statusCode = 200; return res.end(switchPreviewPage(await switchPlan(body.email, body.plan, body.bins, false))); }
       catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
     }
+    if (authed && body.action === "schedule_preview") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, false))); }
+      catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
+    }
 
     // Promo actions — only for an already-authenticated owner, never part of the login path.
     if (authed && body.action) {
@@ -645,10 +733,15 @@ export default async function handler(req, res) {
           const r = await switchPlan(body.email, body.plan, body.bins, true);
           q = "?ok=" + encodeURIComponent(`${r.customer} switched — charged $${r.charged} today, next renews ${r.renews}.`);
         }
+        else if (body.action === "schedule_confirm") {
+          const r = await schedulePlan(body.email, body.plan, body.bins, body.start, true);
+          q = "?ok=" + encodeURIComponent(`${r.customer} scheduled — first charge $${r.amount} on ${r.startLabel} (nothing charged today).`);
+        }
       } catch (e) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
         else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
         else if (body.action === "switch_confirm") q = "?err=" + encodeURIComponent(e.message || "Switch failed.");
+        else if (body.action === "schedule_confirm") q = "?err=" + encodeURIComponent(e.message || "Schedule failed.");
         else q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
       }
       res.statusCode = 302;
