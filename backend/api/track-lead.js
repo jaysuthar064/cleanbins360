@@ -29,7 +29,7 @@ export default async function handler(req, res) {
 
     if (!b.email) return res.status(400).json({ error: "Missing email." });
 
-    const plan = ["monthly", "quarterly", "ondemand"].includes(b.plan) ? b.plan : "quarterly";
+    const plan = ["monthly", "bimonthly", "quarterly", "biannual", "ondemand"].includes(b.plan) ? b.plan : "quarterly";
     const bins = parseInt(b.bins, 10) || 2;
     const pricing = await getPricing();
     const meta = {

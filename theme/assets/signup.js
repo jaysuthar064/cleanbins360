@@ -13,7 +13,9 @@
   var ZIPS = (root.dataset.zips || '').split(',').map(function (z) { return z.trim(); });
   var PRICES = {
     monthly: { base: +root.dataset.monthlyBase, add: +root.dataset.monthlyAdditional, name: 'Monthly Cleaning', cadence: 'monthly', months: 1 },
+    bimonthly: { base: +root.dataset.bimonthlyBase, add: +root.dataset.bimonthlyAdditional, name: 'Bi-Monthly Cleaning', cadence: 'every 2 months', months: 2 },
     quarterly: { base: +root.dataset.quarterlyBase, add: +root.dataset.quarterlyAdditional, name: 'Quarterly Cleaning', cadence: 'quarterly', months: 3 },
+    biannual: { base: +root.dataset.biannualBase, add: +root.dataset.biannualAdditional, name: 'Bi-Annual Cleaning', cadence: 'every 6 months', months: 6 },
     ondemand: { base: +root.dataset.ondemandBase, add: +root.dataset.ondemandAdditional, name: 'On Demand', cadence: 'one-time', months: 0 }
   };
 
@@ -191,6 +193,8 @@
     var pwLabel = pwField && pwField.querySelector('label');
     if (pwLabel) pwLabel.innerHTML = 'Create a password <small>(optional — leave blank for phone sign-ups)</small>';
     if (pwNote) pwNote.hidden = false;
+    // Reveal the hidden Bi-Monthly / Bi-Annual plans (staff-only, not shown to the public).
+    root.querySelectorAll('[data-hidden-plan]').forEach(function (el) { el.hidden = false; });
   }
 
   // ---- Abandoned-cart: capture the lead as soon as we have an email ----

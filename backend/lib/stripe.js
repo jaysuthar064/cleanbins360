@@ -35,7 +35,13 @@ export async function stripe(path, method = "GET", body, extraHeaders) {
 
 // ---- Pricing — editable by the client in the Shopify theme customizer ----
 // Defaults mirror the current prices and are the safe fallback if the theme can't be read.
-export const DEFAULT_PRICING = { monthly_base: 45, monthly_additional: 20, quarterly_base: 65, quarterly_additional: 20, ondemand_base: 125, ondemand_additional: 50 };
+export const DEFAULT_PRICING = {
+  monthly_base: 45, monthly_additional: 20,
+  bimonthly_base: 55, bimonthly_additional: 20,   // every 2 months (hidden plan)
+  quarterly_base: 65, quarterly_additional: 20,
+  biannual_base: 95, biannual_additional: 30,      // every 6 months (hidden plan)
+  ondemand_base: 125, ondemand_additional: 50,
+};
 
 let _pxCache = null, _pxAt = 0;
 async function shopifyGet(path) {
@@ -63,8 +69,12 @@ export async function getPricing() {
     _pxCache = {
       monthly_base: n(s.monthly_base, DEFAULT_PRICING.monthly_base),
       monthly_additional: n(s.monthly_additional, n(s.additional_bin, DEFAULT_PRICING.monthly_additional)),
+      bimonthly_base: n(s.bimonthly_base, DEFAULT_PRICING.bimonthly_base),
+      bimonthly_additional: n(s.bimonthly_additional, DEFAULT_PRICING.bimonthly_additional),
       quarterly_base: n(s.quarterly_base, DEFAULT_PRICING.quarterly_base),
       quarterly_additional: n(s.quarterly_additional, n(s.additional_bin, DEFAULT_PRICING.quarterly_additional)),
+      biannual_base: n(s.biannual_base, DEFAULT_PRICING.biannual_base),
+      biannual_additional: n(s.biannual_additional, DEFAULT_PRICING.biannual_additional),
       ondemand_base: n(s.ondemand_base, DEFAULT_PRICING.ondemand_base),
       ondemand_additional: n(s.ondemand_additional, DEFAULT_PRICING.ondemand_additional),
     };
@@ -79,31 +89,49 @@ export function priceCents(plan, bins, p) {
   p = p || DEFAULT_PRICING;
   bins = Math.max(1, Math.min(20, parseInt(bins, 10) || 2));
   if (plan === "ondemand") return (p.ondemand_base + Math.max(0, bins - 2) * p.ondemand_additional) * 100;
-  const base = plan === "monthly" ? p.monthly_base : p.quarterly_base;
-  const perBin = plan === "monthly" ? p.monthly_additional : p.quarterly_additional;
-  const dollars = bins <= 2 ? base : base + (bins - 2) * (perBin || p.additional_bin || 20);
+  const base = { monthly: p.monthly_base, bimonthly: p.bimonthly_base, quarterly: p.quarterly_base, biannual: p.biannual_base }[plan];
+  const perBin = { monthly: p.monthly_additional, bimonthly: p.bimonthly_additional, quarterly: p.quarterly_additional, biannual: p.biannual_additional }[plan];
+  const b = Number(base) || p.quarterly_base || 65;
+  const dollars = bins <= 2 ? b : b + (bins - 2) * (Number(perBin) || p.additional_bin || 20);
   return dollars * 100;
 }
 
-// ---- Anchor: 1st of the month the next service occurs in ----
-// monthly => +1 month, quarterly => +3 months (per client billing rule).
+// months between renewals for each recurring plan
+export function intervalCount(plan) {
+  return { monthly: 1, bimonthly: 2, quarterly: 3, biannual: 6 }[plan] || 1;
+}
+
+// ---- Anchor: the 1st of the month the next service occurs in (per client billing rule) ----
 export function anchorTimestamp(plan) {
   const now = new Date();
-  const interval = plan === "monthly" ? 1 : 3;
+  const interval = intervalCount(plan); // months out
   const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + interval, 1, 12, 0, 0));
   return Math.floor(d.getTime() / 1000);
 }
 
-export function intervalCount(plan) {
-  return plan === "monthly" ? 1 : 3; // months
-}
-
-export function productId(plan) {
-  return {
+// Product id per plan. The 3 original plans come from env vars; the newer hidden plans
+// (bi-monthly / bi-annual) are found-or-created by name and cached, so no env setup needed.
+const _prodCache = {};
+const PLAN_PRODUCT_NAME = {
+  monthly: "Monthly Cleaning Plan", quarterly: "Quarterly Cleaning Plan", ondemand: "On Demand Cleaning",
+  bimonthly: "Bi-Monthly Cleaning Plan", biannual: "Bi-Annual Cleaning Plan",
+};
+export async function resolveProduct(plan) {
+  const envId = {
     monthly: process.env.STRIPE_PROD_MONTHLY,
     quarterly: process.env.STRIPE_PROD_QUARTERLY,
     ondemand: process.env.STRIPE_PROD_ONDEMAND,
+    bimonthly: process.env.STRIPE_PROD_BIMONTHLY,
+    biannual: process.env.STRIPE_PROD_BIANNUAL,
   }[plan];
+  if (envId) return envId;
+  if (_prodCache[plan]) return _prodCache[plan];
+  const name = PLAN_PRODUCT_NAME[plan] || "Clean Bins 360 Plan";
+  const list = await stripe("products?active=true&limit=100");
+  const found = (list.data || []).find((x) => x.name === name);
+  const id = found ? found.id : (await stripe("products", "POST", { name })).id;
+  _prodCache[plan] = id;
+  return id;
 }
 
 export async function findCustomerByEmail(email) {

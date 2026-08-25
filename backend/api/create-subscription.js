@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, productId, findCustomerByEmail, cors } from "../lib/stripe.js";
+import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, resolveProduct, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail, magicLinkEmail } from "../lib/email.js";
 import { genReferralCode, findReferrer, creditReferrer, REFEREE_DISCOUNT_CENTS, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
@@ -8,7 +8,7 @@ import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { siteUrl } from "../lib/site.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
-const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
+const PLAN_NAMES = { monthly: "Monthly Cleaning", bimonthly: "Bi-Monthly Cleaning", quarterly: "Quarterly Cleaning", biannual: "Bi-Annual Cleaning", ondemand: "On Demand Cleaning" };
 
 // Workiz sends the welcome email today (the client's choice for launch), so ours stays off
 // or customers receive two. When they're ready to move it to the website, set
@@ -27,7 +27,7 @@ export default async function handler(req, res) {
     if (!rl.allowed) return res.status(429).json({ error: "Too many attempts. Please try again in a little while." });
 
     const b = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
-    const plan = ["monthly", "quarterly", "ondemand"].includes(b.plan) ? b.plan : null;
+    const plan = ["monthly", "bimonthly", "quarterly", "biannual", "ondemand"].includes(b.plan) ? b.plan : null;
     const bins = parseInt(b.bins, 10) || 0;
     const pm = b.payment_method_id;
 
@@ -173,7 +173,7 @@ export default async function handler(req, res) {
     // The Zapier step only sets tags, so phone/address never reached Mailchimp. We write
     // them directly here (name, phone, structured address) plus the Customer + plan tags.
     try {
-      const planTag = { monthly: "Monthly", quarterly: "Quarterly", ondemand: "On Demand" }[plan];
+      const planTag = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Bi-Annual", ondemand: "On Demand" }[plan];
       const mf = { FNAME: b.first_name || "", LNAME: b.last_name || "" };
       if (b.phone) mf.PHONE = b.phone;
       if (b.service_zip) mf.ADDRESS = { addr1: b.service_address || "", city: b.service_city || "", state: STATE, zip: b.service_zip };
@@ -220,7 +220,7 @@ export default async function handler(req, res) {
       items: [{
         price_data: {
           currency: "usd",
-          product: productId(plan),
+          product: await resolveProduct(plan),
           unit_amount: amount,
           recurring: { interval: "month", interval_count: intervalCount(plan) },
         },
@@ -237,7 +237,7 @@ export default async function handler(req, res) {
       to: b.email, subject: "Welcome to Clean Bins 360 🎉",
       html: welcomeEmail({
         name: b.first_name, planName: PLAN_NAMES[plan], bins, price: firstAmount / 100,
-        isSubscription: true, cadence: plan === "monthly" ? "monthly" : "quarterly",
+        isSubscription: true, cadence: { monthly: "monthly", bimonthly: "every 2 months", quarterly: "quarterly", biannual: "every 6 months" }[plan] || "quarterly",
         nextBillingLabel: nextLabel, manageUrl, ...emailExtras,
       }),
     });

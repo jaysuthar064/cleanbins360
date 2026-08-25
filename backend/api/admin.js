@@ -284,7 +284,7 @@ async function purgeNmiImport(doDelete) {
 }
 
 // ---- Pricing: read/write the theme's single-source price settings ----
-const PRICE_KEYS = ["monthly_base", "monthly_additional", "quarterly_base", "quarterly_additional", "ondemand_base", "ondemand_additional"];
+const PRICE_KEYS = ["monthly_base", "monthly_additional", "bimonthly_base", "bimonthly_additional", "quarterly_base", "quarterly_additional", "biannual_base", "biannual_additional", "ondemand_base", "ondemand_additional"];
 
 async function shopifyAdmin(path, method, body) {
   const store = process.env.SHOPIFY_STORE, token = process.env.SHOPIFY_ADMIN_TOKEN, ver = process.env.SHOPIFY_API_VERSION || "2024-10";
@@ -447,8 +447,12 @@ ${navBar("pricing")}
       <div class="prow">
         ${money("monthly_base", "Monthly — base price (first 2 bins)")}
         ${money("monthly_additional", "Monthly — each additional bin")}
+        ${money("bimonthly_base", "Bi-Monthly — base price (first 2 bins)")}
+        ${money("bimonthly_additional", "Bi-Monthly — each additional bin")}
         ${money("quarterly_base", "Quarterly — base price (first 2 bins)")}
         ${money("quarterly_additional", "Quarterly — each additional bin")}
+        ${money("biannual_base", "Bi-Annual — base price (first 2 bins)")}
+        ${money("biannual_additional", "Bi-Annual — each additional bin")}
         ${money("ondemand_base", "On Demand — base price (first 2 bins)")}
         ${money("ondemand_additional", "On Demand — each additional bin")}
       </div>
