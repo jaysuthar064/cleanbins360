@@ -243,9 +243,11 @@ ${navBar("route")}
         <input name="bins" type="number" min="1" max="20" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:90px"></label>
       <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Start date
         <input name="start" type="date" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Price / service <span style="font-weight:400;color:#8a93a3">(optional)</span>
+        <input name="price" type="number" step="0.01" min="0.01" placeholder="standard" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:110px"></label>
       <button class="btn" type="submit" style="cursor:pointer">Preview</button>
     </form>
-    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Starts the plan on the date you pick — the <b>first charge happens on that date</b>, nothing today. Cancels any current subscription. Use this for switches where the next service is later, or to set a billing date.</p>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Starts the plan on the date you pick — the <b>first charge happens on that date</b>, nothing today. Cancels any current subscription. Leave <b>Price / service</b> blank for the standard price, or enter a custom amount to keep a customer on a different rate.</p>
   </div>
   <div class="toolbar">
     <a class="btn" href="/api/admin?csv=1">Download CSV</a>
@@ -522,7 +524,7 @@ ${navBar("route")}
 // Start a customer on a recurring plan beginning on a SPECIFIC date, with NO charge now
 // (uses a trial until that date). For plan changes where the first service is later, and
 // for the existing-customer billing migration. Preview by default.
-async function schedulePlan(email, plan, nBins, startDate, doIt) {
+async function schedulePlan(email, plan, nBins, startDate, customPrice, doIt) {
   if (!PLAN_LABEL[plan]) throw new Error("Pick Monthly, Bi-Monthly, Quarterly, or Bi-Annual.");
   const bins = Math.max(1, Math.min(20, parseInt(nBins, 10) || 0));
   if (!bins) throw new Error("Enter a valid bin count (1–20).");
@@ -536,20 +538,29 @@ async function schedulePlan(email, plan, nBins, startDate, doIt) {
   const current = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
   const pm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || (current && current.default_payment_method) || null;
   if (!pm) throw new Error("This customer has no saved card — add one in Stripe first.");
-  const amount = priceCents(plan, bins, await getPricing());
+  // Custom price overrides the standard plan price (e.g. keep an existing customer on their old rate).
+  let amount = priceCents(plan, bins, await getPricing());
+  const custom = customPrice !== undefined && customPrice !== null && String(customPrice).trim() !== "";
+  if (custom) {
+    const cp = Number(customPrice);
+    if (!Number.isFinite(cp) || cp <= 0) throw new Error("Custom price must be a number greater than zero (or leave it blank for the standard price).");
+    amount = Math.round(cp * 100);
+  }
   const startLabel = new Date(startTs * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 
   if (!doIt) {
-    return { customer: cust.name || email, email, plan, bins, startDate, startLabel, amount: (amount / 100).toFixed(2), hasCurrent: !!current };
+    return { customer: cust.name || email, email, plan, bins, startDate, startLabel, amount: (amount / 100).toFixed(2), custom, customPrice: custom ? String(customPrice).trim() : "", hasCurrent: !!current };
   }
   if (current) await stripe("subscriptions/" + current.id, "DELETE"); // safety: no old sub left to double-bill
+  const meta = { plan, bins: String(bins), source: "cleanbins360-signup" };
+  if (custom) meta.custom_price = (amount / 100).toFixed(2);
   const sub = await stripe("subscriptions", "POST", {
     customer: cust.id,
     items: [{ price_data: { currency: "usd", product: await resolveProduct(plan), unit_amount: amount, recurring: { interval: "month", interval_count: intervalCount(plan) } } }],
     trial_end: startTs,            // no charge until this date; then bills + anchors to it
     proration_behavior: "none",
     default_payment_method: pm,
-    metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
+    metadata: meta,
   });
   await stripe("customers/" + cust.id, "POST", { metadata: { plan, bins: String(bins) } });
   return { customer: cust.name || email, amount: (amount / 100).toFixed(2), startLabel, subId: sub.id };
@@ -565,7 +576,7 @@ ${navBar("route")}
     <ul style="line-height:2;margin:0 0 20px;padding-left:20px">
       ${p.hasCurrent ? "<li>Cancel their <b>current subscription</b></li>" : ""}
       <li>Start <b>${esc(PLAN_LABEL[p.plan] || p.plan)} Cleaning</b> — <b>${esc(p.bins)} bins</b></li>
-      <li><b>First charge $${esc(p.amount)} on ${esc(p.startLabel)}</b>, then every cycle after</li>
+      <li><b>First charge $${esc(p.amount)} on ${esc(p.startLabel)}</b>, then every cycle after${p.custom ? ' <span class="muted">(custom price)</span>' : ""}</li>
       <li><b>No charge today</b></li>
     </ul>
     <form method="POST" action="/api/admin" style="display:flex;gap:12px;align-items:center">
@@ -574,6 +585,7 @@ ${navBar("route")}
       <input type="hidden" name="plan" value="${esc(p.plan)}">
       <input type="hidden" name="bins" value="${esc(p.bins)}">
       <input type="hidden" name="start" value="${esc(p.startDate)}">
+      <input type="hidden" name="price" value="${esc(p.customPrice)}">
       <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; schedule</button>
       <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Cancel</a>
     </form>
@@ -713,7 +725,7 @@ export default async function handler(req, res) {
     }
     if (authed && body.action === "schedule_preview") {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
-      try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, false))); }
+      try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, false))); }
       catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
     }
 
@@ -734,7 +746,7 @@ export default async function handler(req, res) {
           q = "?ok=" + encodeURIComponent(`${r.customer} switched — charged $${r.charged} today, next renews ${r.renews}.`);
         }
         else if (body.action === "schedule_confirm") {
-          const r = await schedulePlan(body.email, body.plan, body.bins, body.start, true);
+          const r = await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, true);
           q = "?ok=" + encodeURIComponent(`${r.customer} scheduled — first charge $${r.amount} on ${r.startLabel} (nothing charged today).`);
         }
       } catch (e) {
