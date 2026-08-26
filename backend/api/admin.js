@@ -457,6 +457,16 @@ const PLAN_LABEL = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Qu
 // Move a customer to a different recurring plan: charge the first service today on their
 // saved card, cancel the old subscription, and start the new one on the 1st of the next
 // service month. Preview by default; only acts when doIt=true. Charges REAL money.
+// Find a usable card for the customer, even if their subscription was canceled: default
+// PM → any subscription's PM (incl. canceled) → any card attached to the customer → legacy source.
+async function resolveCard(cust, subs) {
+  let pm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || null;
+  if (!pm) { const s = (subs.data || []).find((x) => x.default_payment_method); if (s) pm = s.default_payment_method; }
+  if (!pm) { const pms = await stripe("payment_methods?customer=" + cust.id + "&type=card&limit=1"); if (pms.data && pms.data[0]) pm = pms.data[0].id; }
+  if (!pm && cust.default_source) pm = cust.default_source;
+  return pm;
+}
+
 async function switchPlan(email, plan, nBins, doIt) {
   if (!PLAN_LABEL[plan]) throw new Error("Pick Monthly, Bi-Monthly, Quarterly, or Bi-Annual.");
   const bins = Math.max(1, Math.min(20, parseInt(nBins, 10) || 0));
@@ -465,7 +475,7 @@ async function switchPlan(email, plan, nBins, doIt) {
   if (!cust) throw new Error("No customer found with that email.");
   const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
   const current = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
-  const pm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || (current && current.default_payment_method) || null;
+  const pm = await resolveCard(cust, subs);
   if (!pm) throw new Error("This customer has no saved card we can charge — add one in Stripe first.");
   const amount = priceCents(plan, bins, await getPricing());
   const anchor = anchorTimestamp(plan);
@@ -536,7 +546,7 @@ async function schedulePlan(email, plan, nBins, startDate, customPrice, doIt) {
   if (!cust) throw new Error("No customer found with that email.");
   const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
   const current = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
-  const pm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || (current && current.default_payment_method) || null;
+  const pm = await resolveCard(cust, subs);
   if (!pm) throw new Error("This customer has no saved card — add one in Stripe first.");
   // Custom price overrides the standard plan price (e.g. keep an existing customer on their old rate).
   let amount = priceCents(plan, bins, await getPricing());
