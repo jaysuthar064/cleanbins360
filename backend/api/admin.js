@@ -452,6 +452,72 @@ ${navBar("upcoming")}
 </div></body></html>`;
 }
 
+// Allow this report to run longer than the default (it scans every customer).
+export const config = { maxDuration: 60 };
+
+// Report of every customer and whether they have a saved card (brand + last4), for the
+// existing-customer card audit. Uses the expanded default card; for anyone without one,
+// checks for any attached card (so a canceled-sub customer isn't wrongly flagged).
+async function cardReport() {
+  const rows = [];
+  let after = "";
+  for (let guard = 0; guard < 40; guard++) {
+    const path = "customers?limit=100&expand[]=data.invoice_settings.default_payment_method" + (after ? "&starting_after=" + after : "");
+    const res = await stripe(path);
+    const data = res.data || [];
+    for (const c of data) {
+      const a = c.address || {};
+      const dpm = c.invoice_settings && c.invoice_settings.default_payment_method;
+      let brand = "", last4 = "", hasCard = false;
+      if (dpm && typeof dpm === "object" && dpm.card) { brand = dpm.card.brand; last4 = dpm.card.last4; hasCard = true; }
+      else if (c.default_source) { hasCard = true; brand = "card"; }
+      rows.push({ id: c.id, name: c.name || "", email: c.email || "",
+        address: [a.line1, a.city, a.state, a.postal_code].filter(Boolean).join(", "), brand, last4, hasCard });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  // Second pass only for those with no default card — find any attached card.
+  let checks = 0;
+  for (const r of rows) {
+    if (r.hasCard || checks >= 400) continue;
+    checks++;
+    try {
+      const pms = await stripe("payment_methods?customer=" + r.id + "&type=card&limit=1");
+      const pm = pms.data && pms.data[0];
+      if (pm && pm.card) { r.hasCard = true; r.brand = pm.card.brand; r.last4 = pm.card.last4; }
+    } catch (e) { /* skip */ }
+  }
+  // No-card customers first (that's what she needs to chase), then the rest.
+  rows.sort((x, y) => (x.hasCard === y.hasCard ? (x.name || "").localeCompare(y.name || "") : x.hasCard ? 1 : -1));
+  return rows;
+}
+
+function cardsCsv(rows) {
+  const cell = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const head = ["Name", "Email", "Address", "Has Card", "Card Brand", "Last 4"];
+  const lines = [head.map(cell).join(",")];
+  for (const r of rows) lines.push([r.name, r.email, r.address, r.hasCard ? "Yes" : "NO CARD", r.hasCard ? r.brand : "", r.hasCard && r.last4 ? "'" + r.last4 : ""].map(cell).join(","));
+  return lines.join("\r\n");
+}
+
+function cardsPage(rows) {
+  const noCard = rows.filter((r) => !r.hasCard);
+  const withCard = rows.length - noCard.length;
+  const list = noCard.map((r) => `<tr><td data-label="Name"><b>${esc(r.name) || "—"}</b></td><td data-label="Email">${esc(r.email) || "—"}</td><td data-label="Address">${esc(r.address) || "<span class='muted'>—</span>"}</td></tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Card audit — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("cards")}
+<div class="wrap">
+  <h1>Card audit</h1>
+  <p class="sub">${rows.length} customers · <b style="color:#12683a">${withCard}</b> have a card on file · <b style="color:#b5402f">${noCard.length}</b> have <b>no card</b>.</p>
+  <div class="toolbar"><a class="btn" href="/api/admin?cards=csv">Download full Excel (CSV)</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?cards=1">Refresh</a></div>
+  <div class="daycard">
+    <div class="daycard__h"><h2>Customers with NO card on file</h2><span class="pill">${noCard.length}</span></div>
+    ${noCard.length ? `<table><thead><tr><th>Name</th><th>Email</th><th>Address</th></tr></thead><tbody>${list}</tbody></table>` : `<div class="empty">Everyone has a card on file. 🎉</div>`}
+  </div>
+  <p class="muted" style="font-size:.84rem">The downloadable CSV includes everyone with name, email, address, whether they have a card, and the card brand + last 4.</p>
+</div></body></html>`;
+}
+
 const PLAN_LABEL = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Bi-Annual" };
 
 // Move a customer to a different recurring plan: charge the first service today on their
@@ -610,6 +676,7 @@ function navBar(active) {
     <div class="bar__r" style="gap:6px">
       ${tab("/api/admin", "Route", active === "route")}
       ${tab("/api/admin?upcoming=1", "Upcoming charges", active === "upcoming")}
+      ${tab("/api/admin?cards=1", "Card audit", active === "cards")}
       ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
       ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
       <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a>
@@ -820,6 +887,20 @@ export default async function handler(req, res) {
   if (/[?&]upcoming=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(upcomingPage(await fetchUpcoming())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load upcoming charges: " + (e.message || "error"))); }
+  }
+
+  // Card audit — CSV download or the summary view
+  if (/[?&]cards=csv/.test(req.url || "")) {
+    try {
+      const csv = cardsCsv(await cardReport());
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", "attachment; filename=cleanbins360-card-audit.csv");
+      res.statusCode = 200; return res.end(csv);
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build card report: " + (e.message || "error"))); }
+  }
+  if (/[?&]cards=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
   }
 
   // Pricing view
