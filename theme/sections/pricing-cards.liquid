@@ -40,6 +40,9 @@
         </div>
       {%- endfor -%}
     </div>
+    {%- if section.settings.footer_note != blank -%}
+      <p class="text-center" style="margin:28px auto 0;max-width:640px;color:#5a6577;font-size:.98rem;font-style:italic">{{ section.settings.footer_note }}</p>
+    {%- endif -%}
   </div>
 </section>
 
@@ -50,7 +53,8 @@
     { "type": "checkbox", "id": "tint", "label": "Tinted background", "default": false },
     { "type": "text", "id": "eyebrow", "label": "Eyebrow", "default": "Plans & pricing" },
     { "type": "text", "id": "heading", "label": "Heading", "default": "Pick Your Plan" },
-    { "type": "textarea", "id": "text", "label": "Text" }
+    { "type": "textarea", "id": "text", "label": "Text" },
+    { "type": "text", "id": "footer_note", "label": "Note below the cards", "default": "Custom cleaning plans available upon request" }
   ],
   "blocks": [
     {
