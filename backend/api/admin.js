@@ -500,6 +500,20 @@ function cardsCsv(rows) {
   return lines.join("\r\n");
 }
 
+// A real Excel file — an Office-HTML table Excel opens directly (columns already split,
+// last-4 kept as text so leading zeros survive). No external library needed.
+function cardsXls(rows) {
+  const td = (v) => "<td>" + esc(v == null ? "" : String(v)) + "</td>";
+  const body = rows.map((r) =>
+    "<tr>" + td(r.name) + td(r.email) + td(r.address) +
+    td(r.hasCard ? "Yes" : "NO CARD") + td(r.hasCard ? r.brand : "") +
+    (r.hasCard && r.last4 ? `<td style="mso-number-format:'\\@'">${esc(r.last4)}</td>` : "<td></td>") + "</tr>"
+  ).join("");
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body>
+<table border="1"><thead><tr><th>Name</th><th>Email</th><th>Address</th><th>Has Card</th><th>Card Brand</th><th>Last 4</th></tr></thead>
+<tbody>${body}</tbody></table></body></html>`;
+}
+
 function cardsPage(rows) {
   const noCard = rows.filter((r) => !r.hasCard);
   const withCard = rows.length - noCard.length;
@@ -509,7 +523,7 @@ ${navBar("cards")}
 <div class="wrap">
   <h1>Card audit</h1>
   <p class="sub">${rows.length} customers · <b style="color:#12683a">${withCard}</b> have a card on file · <b style="color:#b5402f">${noCard.length}</b> have <b>no card</b>.</p>
-  <div class="toolbar"><a class="btn" href="/api/admin?cards=csv">Download full Excel (CSV)</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?cards=1">Refresh</a></div>
+  <div class="toolbar"><a class="btn" href="/api/admin?cards=xls">Download Excel</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?cards=csv">Download CSV</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?cards=1">Refresh</a></div>
   <div class="daycard">
     <div class="daycard__h"><h2>Customers with NO card on file</h2><span class="pill">${noCard.length}</span></div>
     ${noCard.length ? `<table><thead><tr><th>Name</th><th>Email</th><th>Address</th></tr></thead><tbody>${list}</tbody></table>` : `<div class="empty">Everyone has a card on file. 🎉</div>`}
@@ -889,7 +903,15 @@ export default async function handler(req, res) {
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load upcoming charges: " + (e.message || "error"))); }
   }
 
-  // Card audit — CSV download or the summary view
+  // Card audit — Excel or CSV download, or the summary view
+  if (/[?&]cards=xls/.test(req.url || "")) {
+    try {
+      const xls = cardsXls(await cardReport());
+      res.setHeader("Content-Type", "application/vnd.ms-excel");
+      res.setHeader("Content-Disposition", "attachment; filename=cleanbins360-card-audit.xls");
+      res.statusCode = 200; return res.end(xls);
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build card report: " + (e.message || "error"))); }
+  }
   if (/[?&]cards=csv/.test(req.url || "")) {
     try {
       const csv = cardsCsv(await cardReport());
