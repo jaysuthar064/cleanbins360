@@ -466,6 +466,9 @@ async function cardReport() {
     const res = await stripe(path);
     const data = res.data || [];
     for (const c of data) {
+      // Skip records you can't act on: no email, or the failed-NMI-import junk (name = "cus_…").
+      const nm = (c.name || "").trim().toLowerCase();
+      if (!c.email || nm.startsWith("cus_")) continue;
       const a = c.address || {};
       const dpm = c.invoice_settings && c.invoice_settings.default_payment_method;
       let brand = "", last4 = "", hasCard = false;
