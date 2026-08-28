@@ -616,7 +616,9 @@ async function switchPlan(email, plan, nBins, doIt) {
   // 1) charge the first service today on their saved card
   const pi = await stripe("payment_intents", "POST", {
     amount, currency: "usd", customer: cust.id, payment_method: pm, confirm: true, off_session: true,
-    description: "First " + plan + " service (" + bins + " bins)", metadata: { plan, bins: String(bins), kind: "first_service" },
+    // kind is NOT "first_service", so the Workiz Zap's filter skips it — a plan switch for an
+    // existing customer must not create a new Workiz lead.
+    description: "First " + plan + " service (" + bins + " bins)", metadata: { plan, bins: String(bins), kind: "plan_switch" },
   });
   if (pi.status !== "succeeded") throw new Error("Charge didn't go through (status: " + pi.status + "). Nothing was changed.");
   // 2) cancel the old subscription so it won't renew. Tag it first so the webhook does NOT
