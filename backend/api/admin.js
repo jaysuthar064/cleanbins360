@@ -586,11 +586,17 @@ const PLAN_LABEL = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Qu
 // Find a usable card for the customer, even if their subscription was canceled: default
 // PM → any subscription's PM (incl. canceled) → any card attached to the customer → legacy source.
 async function resolveCard(cust, subs) {
-  let pm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || null;
-  if (!pm) { const s = (subs.data || []).find((x) => x.default_payment_method); if (s) pm = s.default_payment_method; }
-  if (!pm) { const pms = await stripe("payment_methods?customer=" + cust.id + "&type=card&limit=1"); if (pms.data && pms.data[0]) pm = pms.data[0].id; }
-  if (!pm && cust.default_source) pm = cust.default_source;
-  return pm;
+  // Only a PaymentMethod currently ATTACHED to this customer can be charged. A stored default
+  // (on the customer or a subscription) can point to a card that was later replaced/detached —
+  // charging that throws "may not be used again / attach it to a Customer first". So resolve
+  // against the live attached-cards list and never hand back a detached PM.
+  const attached = await stripe("payment_methods?customer=" + cust.id + "&type=card&limit=20");
+  const list = (attached && attached.data) || [];
+  const defaultPm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || null;
+  if (defaultPm && list.some((p) => p.id === defaultPm)) return defaultPm; // their default card, if still attached
+  if (list[0]) return list[0].id;                                          // else any attached card
+  if (cust.default_source) return cust.default_source;                     // legacy card source (older customers)
+  return null;
 }
 
 async function switchPlan(email, plan, nBins, doIt) {
