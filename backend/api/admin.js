@@ -197,12 +197,13 @@ ${navBar("route")}
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
   ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
   <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#eef5ff,#fff);border:1px solid #d5e3f7">
-    <div class="daycard__h"><h2>Add / migrate a customer</h2></div>
-    <p class="muted" style="font-size:.85rem;margin:0 0 14px">For customers who <b>aren't in Stripe yet</b>. Opens the phone sign-up form: collect their card on the call, pick a <b>start date</b> (nothing is charged today — the first charge lands on that date), and they're recorded here automatically with the right plan, bins &amp; billing.</p>
+    <div class="daycard__h"><h2>Add a customer</h2></div>
+    <p class="muted" style="font-size:.85rem;margin:0 0 14px">For people <b>not in Stripe yet</b>. Both open the private phone sign-up form — all five plans, card collected on the call. Hidden from the public website.</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
-      <a class="btn" style="text-decoration:none" href="${esc(siteUrl("/pages/signup?phone=1"))}" target="_blank" rel="noopener">Add / migrate a customer &rarr;</a>
-      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="${esc(siteUrl("/pages/signup?phone=1&plans=custom"))}" target="_blank" rel="noopener">Add on a custom plan (Bi-Monthly / Bi-Annual)</a>
+      <a class="btn" style="text-decoration:none" href="${esc(siteUrl("/pages/signup?phone=1"))}" target="_blank" rel="noopener">New customer &rarr;</a>
+      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="${esc(siteUrl("/pages/signup?phone=1&migrate=1"))}" target="_blank" rel="noopener">Migrate an existing customer &rarr;</a>
     </div>
+    <p class="muted" style="font-size:.8rem;margin:12px 0 0"><b>New customer</b> charges the first service today and creates a Workiz lead. <b>Migrate</b> lets you set a start date (no charge now) and does <b>not</b> create a Workiz lead.</p>
   </div>
   <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
     <div class="daycard__h"><h2>Update a customer's bins</h2></div>

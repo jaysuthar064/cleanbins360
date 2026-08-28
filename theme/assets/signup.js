@@ -61,7 +61,7 @@
 
   // Staff migration (phone mode): when a Start date is set, nothing is charged today.
   function scheduledStart() {
-    if (!phoneMode) return '';
+    if (!migrateMode) return '';
     var el = form.querySelector('input[name="start_date"]');
     return el && el.value ? el.value : '';
   }
@@ -199,8 +199,12 @@
     });
   }
 
-  // ---- Phone/admin sign-up mode (?phone=1): staff filling the form on a call — password optional ----
-  var phoneMode = /[?&]phone=1/.test(location.search);
+  // ---- Staff sign-up modes (hidden from the public website) ----
+  //   ?phone=1            → Action 1: sign up a NEW customer (all 5 plans; creates a Workiz lead)
+  //   ?phone=1&migrate=1  → Action 2: migrate an EXISTING customer (adds card, optional start date,
+  //                          NO Workiz lead — suppressed by a flag the Workiz Zap filters on)
+  var migrateMode = /[?&]migrate=1/.test(location.search);
+  var phoneMode = /[?&]phone=1/.test(location.search) || migrateMode;
   if (phoneMode) {
     var pwInput = document.getElementById('password-input');
     var pwNote = document.getElementById('phone-signup-note');
@@ -209,7 +213,9 @@
     var pwLabel = pwField && pwField.querySelector('label');
     if (pwLabel) pwLabel.innerHTML = 'Create a password <small>(optional — leave blank for phone sign-ups)</small>';
     if (pwNote) pwNote.hidden = false;
-    // Reveal staff-only fields (e.g. the migration "Start date").
+  }
+  if (migrateMode) {
+    // Reveal the migration "Start date" field (existing customers only).
     root.querySelectorAll('[data-phone-only]').forEach(function (el) { el.style.display = ''; });
     var startInput = form.querySelector('input[name="start_date"]');
     if (startInput) startInput.addEventListener('change', function () { refreshSummary(); refreshReview(); });
@@ -231,6 +237,10 @@
     hiddenCards.forEach(function (c) { setPlanShown(c, true); });
     var firstCustom = hiddenCards[0] && hiddenCards[0].querySelector('input[name="plan"]');
     if (firstCustom) firstCustom.checked = true;
+    refreshPlanPrices(); refreshSummary();
+  } else if (phoneMode) {
+    // Staff sign-up (Action 1 & 2): show ALL five plans, incl. Bi-Monthly / Bi-Annual.
+    hiddenCards.forEach(function (c) { setPlanShown(c, true); });
     refreshPlanPrices(); refreshSummary();
   } else {
     // Public form: keep the custom plans hidden and un-submittable.
@@ -515,7 +525,8 @@
       gate_code: fd.get('gate_code'), instructions: fd.get('instructions'),
       coupon_code: fd.get('coupon_code') || '', referral_code: fd.get('referral_code') || '',
       phone_signup: phoneMode,
-      start_date: phoneMode ? (fd.get('start_date') || '') : ''
+      migrate: migrateMode,
+      start_date: migrateMode ? (fd.get('start_date') || '') : ''
     };
   }
 

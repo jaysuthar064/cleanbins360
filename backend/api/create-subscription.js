@@ -141,6 +141,10 @@ export default async function handler(req, res) {
         referred_by_code: orNone(referrer ? referredByCode : ""),               // who referred THEM
         referral_discount: referrer ? String(referralDiscount / 100) : "",
         referred_by: referrer ? referrer.id : "",
+        // Workiz lead control: "yes" for real new sign-ups (public + Action 1 staff sign-up),
+        // "no" for Action 2 migrations of existing customers. The Workiz Zap filters on this
+        // field so migrated customers don't create a duplicate lead in Workiz.
+        workiz_lead: b.migrate ? "no" : "yes",
         source: "cleanbins360-signup",
       },
     };
