@@ -1,10 +1,36 @@
 import { stripe } from "../lib/stripe.js";
-import { sendEmail, paymentFailedEmail, subscriptionCancelledEmail } from "../lib/email.js";
+import { sendEmail, paymentFailedEmail, subscriptionCancelledEmail, ownerAlertEmail } from "../lib/email.js";
 import { siteUrl } from "../lib/site.js";
+
+// Who gets the internal "payment failed / subscription canceled" alerts. Comma-separated
+// list of emails, set in Vercel (OWNER_ALERT_EMAIL). Empty = owner alerts off.
+const OWNER_ALERTS = (process.env.OWNER_ALERT_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
+const PLAN_LABEL = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Bi-Annual", ondemand: "On Demand" };
+
+function fmtDate(unix) {
+  if (!unix) return "";
+  try { return new Date(unix * 1000).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric" }); }
+  catch { return ""; }
+}
+function planLabel(c, obj) {
+  const p = (obj && obj.metadata && obj.metadata.plan) || (c && c.metadata && c.metadata.plan) || "";
+  return PLAN_LABEL[p] || "";
+}
+async function alertOwner(fields) {
+  if (!OWNER_ALERTS.length) return;
+  const subject = fields.kind === "canceled"
+    ? "Subscription canceled (failed payments) — " + (fields.name || fields.email || "customer")
+    : "Payment failed — " + (fields.name || fields.email || "customer");
+  const html = ownerAlertEmail(fields);
+  for (const to of OWNER_ALERTS) {
+    try { await sendEmail({ to, subject, html }); } catch (e) { /* one bad address shouldn't stop the rest */ }
+  }
+}
 
 // Stripe webhook. Authenticates each event by RE-FETCHING it from Stripe (an attacker
 // can't forge a real event id, and the re-fetched data is authoritative), which avoids
-// raw-body signature handling on Vercel serverless. Handles failed renewals + cancellations.
+// raw-body signature handling on Vercel serverless. Handles failed renewals + cancellations:
+// emails the customer, and alerts the owner (OWNER_ALERT_EMAIL).
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
@@ -20,15 +46,18 @@ export default async function handler(req, res) {
 
   try {
     const obj = (event.data && event.data.object) || {};
-    const relevant = event.type === "invoice.payment_failed" || event.type === "customer.subscription.deleted";
+    const isFail = event.type === "invoice.payment_failed";
+    const isCancel = event.type === "customer.subscription.deleted";
 
-    // SAFETY: only ever act on customers created by THIS site. The client's live account
-    // has pre-existing customers (from their old payment links) — we must never email them.
-    if (relevant && obj.customer) {
+    if ((isFail || isCancel) && obj.customer) {
       const c = await stripe("customers/" + obj.customer);
+
+      // ---- Customer-facing email ----
+      // SAFETY: only ever email customers created by THIS site. The client's live account
+      // has pre-existing customers (from their old payment links) — we must never email them.
       const ours = c && c.metadata && c.metadata.source === "cleanbins360-signup";
       if (ours && c.email) {
-        if (event.type === "invoice.payment_failed") {
+        if (isFail) {
           await sendEmail({
             to: c.email, subject: "Payment issue — please update your card",
             html: paymentFailedEmail({ name: c.name, manageUrl: siteUrl("/pages/account") }),
@@ -38,6 +67,34 @@ export default async function handler(req, res) {
             to: c.email, subject: "Your Clean Bins 360 subscription was cancelled",
             html: subscriptionCancelledEmail({ name: c.name }),
           });
+        }
+      }
+
+      // ---- Owner alert ----
+      // Fires on every failed payment, and on cancellations that Stripe attributes to
+      // failed payments. It deliberately does NOT fire on owner-initiated cancellations
+      // (plan switches / manual cancels), whose reason is "cancellation_requested".
+      const cancelReason = obj.cancellation_details && obj.cancellation_details.reason;
+      const alertThis = isFail || (isCancel && cancelReason === "payment_failure");
+      if (alertThis) {
+        const base = {
+          name: c && c.name,
+          email: c && c.email,
+          phone: (c && (c.phone || (c.metadata && c.metadata.phone))) || "",
+          plan: planLabel(c, obj),
+          stripeUrl: "https://dashboard.stripe.com/customers/" + obj.customer,
+        };
+        if (isFail) {
+          await alertOwner({
+            ...base, kind: "failed",
+            amount: obj.amount_due != null ? (obj.amount_due / 100).toFixed(2) : "",
+            attempt: obj.attempt_count || "",
+            nextRetry: fmtDate(obj.next_payment_attempt),
+          });
+        } else {
+          const price = obj.items && obj.items.data && obj.items.data[0] && obj.items.data[0].price;
+          const amt = price && price.unit_amount;
+          await alertOwner({ ...base, kind: "canceled", amount: amt != null ? (amt / 100).toFixed(2) : "" });
         }
       }
     }

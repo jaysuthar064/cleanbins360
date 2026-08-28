@@ -60,6 +60,37 @@ export function subscriptionCancelledEmail(o) {
   '</div></div>';
 }
 
+// Internal alert to the owner (not the customer) — payment failed, or a subscription
+// died from repeated failed payments. Plain, scannable, links straight to Stripe.
+export function ownerAlertEmail(o) {
+  var red = "#b5402f", blue = "#133cd1";
+  var isCancel = o.kind === "canceled";
+  function tr(k, v) {
+    return '<tr><td style="padding:6px 14px 6px 0;color:#8a93a3;white-space:nowrap;vertical-align:top">' + k + '</td>' +
+           '<td style="padding:6px 0;font-weight:600">' + v + '</td></tr>';
+  }
+  return '' +
+'<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
+  '<div style="background:' + red + ';color:#fff;padding:20px 24px;border-radius:14px 14px 0 0"><h1 style="margin:0;font-size:20px">' +
+    (isCancel ? 'Subscription canceled — failed payments' : 'Payment failed') + '</h1></div>' +
+  '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
+    '<p style="margin:0 0 16px">' + (isCancel
+      ? 'A subscription was just canceled because the card kept failing after Stripe’s retries. You may want to reach out to win them back.'
+      : 'A customer’s scheduled payment just failed. Stripe will retry automatically — you may want to reach out so their service isn’t interrupted.') + '</p>' +
+    '<table style="border-collapse:collapse;font-size:14px">' +
+      tr('Customer', o.name || '—') +
+      tr('Email', o.email ? '<a href="mailto:' + o.email + '" style="color:' + blue + '">' + o.email + '</a>' : '—') +
+      (o.phone ? tr('Phone', o.phone) : '') +
+      (o.plan ? tr('Plan', o.plan) : '') +
+      (o.amount ? tr('Amount', '$' + o.amount) : '') +
+      (o.attempt ? tr('Attempt', String(o.attempt)) : '') +
+      (o.nextRetry ? tr('Next retry', o.nextRetry) : '') +
+    '</table>' +
+    '<table style="width:100%;margin-top:20px"><tbody><tr><td><a href="' + (o.stripeUrl || 'https://dashboard.stripe.com') + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:11px 24px;border-radius:999px;display:inline-block">View in Stripe &rarr;</a></td></tr></tbody></table>' +
+    '<p style="color:#9aa3b2;font-size:12px;margin-top:22px">Clean Bins 360 — automated owner alert</p>' +
+  '</div></div>';
+}
+
 export function abandonedEmail(o) {
   // o: { name, planName, bins, price, resumeUrl }
   var blue = "#133cd1";
