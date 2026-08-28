@@ -141,10 +141,6 @@ export default async function handler(req, res) {
         referred_by_code: orNone(referrer ? referredByCode : ""),               // who referred THEM
         referral_discount: referrer ? String(referralDiscount / 100) : "",
         referred_by: referrer ? referrer.id : "",
-        // Workiz lead control: "yes" for real new sign-ups (public + Action 1 staff sign-up),
-        // "no" for Action 2 migrations of existing customers. The Workiz Zap filters on this
-        // field so migrated customers don't create a duplicate lead in Workiz.
-        workiz_lead: b.migrate ? "no" : "yes",
         source: "cleanbins360-signup",
       },
     };
@@ -167,7 +163,9 @@ export default async function handler(req, res) {
         automatic_payment_methods: { enabled: true, allow_redirects: "never" },
         receipt_email: b.email,
         description: `First bin cleaning service (${plan}, ${bins} bins)`,
-        metadata: { plan, bins: String(bins), kind: "first_service" },
+        // The Workiz Zap creates a lead ONLY when kind === "first_service". Migrations of existing
+        // customers must NOT create a lead, so their first charge is tagged differently.
+        metadata: { plan, bins: String(bins), kind: b.migrate ? "migration_first" : "first_service" },
       });
 
       if (pi.status === "requires_action") {
