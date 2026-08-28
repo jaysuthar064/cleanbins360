@@ -59,15 +59,30 @@
   // ---- Summary + billing explanation ----
   function monthName(d) { return ['January','February','March','April','May','June','July','August','September','October','November','December'][d.getMonth()]; }
 
+  // Staff migration (phone mode): when a Start date is set, nothing is charged today.
+  function scheduledStart() {
+    if (!phoneMode) return '';
+    var el = form.querySelector('input[name="start_date"]');
+    return el && el.value ? el.value : '';
+  }
+  function prettyDate(ymd) {
+    var p = String(ymd).split('-'); if (p.length !== 3) return ymd;
+    return monthName(new Date(+p[0], +p[1] - 1, +p[2])) + ' ' + (+p[2]) + ', ' + p[0];
+  }
+
   function refreshSummary() {
     var pk = plan(), n = bins(), charge = chargeToday(pk, n);
+    var sched = scheduledStart();
     root.querySelector('[data-sum-plan]').textContent = PRICES[pk].name;
     root.querySelector('[data-sum-bins]').textContent = n;
-    root.querySelector('[data-sum-price]').textContent = '$' + charge;
+    root.querySelector('[data-sum-price]').textContent = sched ? '$0 today' : ('$' + charge);
 
     var note = '', explain = '';
     var today = new Date();
-    if (pk === 'ondemand') {
+    if (sched) {
+      note = 'Scheduled — first charge on ' + prettyDate(sched) + '.';
+      explain = 'No charge today. The saved card will first be charged $' + priceFor(pk, n) + ' on ' + prettyDate(sched) + ', then ' + PRICES[pk].cadence + ' on that date.';
+    } else if (pk === 'ondemand') {
       note = 'One-time service — no recurring billing.';
       explain = 'You’ll be charged $' + charge + ' today for a one-time On Demand cleaning of ' + n + ' bin' + (n > 1 ? 's' : '') + '. There is no recurring charge.';
     } else {
@@ -96,7 +111,8 @@
     ];
     if (off > 0) rows.push(['Coupon' + (coupon && coupon.code ? ' (' + coupon.code + ')' : ''), '−$' + (Math.round(off * 100) / 100)]);
     if (roff > 0) rows.push(['Referral' + (referral && referral.code ? ' (' + referral.code + ')' : ''), '−$' + (Math.round(roff * 100) / 100)]);
-    rows.push(['Today’s charge', '$' + chargeToday(pk, n)]);
+    var _sched = scheduledStart();
+    rows.push(_sched ? ['Charged today', '$0 — first charge ' + prettyDate(_sched)] : ['Today’s charge', '$' + chargeToday(pk, n)]);
     var el = root.querySelector('[data-review]');
     if (el) el.innerHTML = rows.map(function (r) {
       return '<div class="summary-row"><span>' + r[0] + '</span><strong>' + (r[1] || '—') + '</strong></div>';
@@ -193,6 +209,10 @@
     var pwLabel = pwField && pwField.querySelector('label');
     if (pwLabel) pwLabel.innerHTML = 'Create a password <small>(optional — leave blank for phone sign-ups)</small>';
     if (pwNote) pwNote.hidden = false;
+    // Reveal staff-only fields (e.g. the migration "Start date").
+    root.querySelectorAll('[data-phone-only]').forEach(function (el) { el.style.display = ''; });
+    var startInput = form.querySelector('input[name="start_date"]');
+    if (startInput) startInput.addEventListener('change', function () { refreshSummary(); refreshReview(); });
   }
 
   // ---- Custom-plan sign-up link (?plans=custom): show ONLY Bi-Monthly / Bi-Annual ----
@@ -485,7 +505,8 @@
       trash_day: fd.get('trash_day'), emptied_by: fd.get('emptied_by'), how_heard: fd.get('how_heard'),
       gate_code: fd.get('gate_code'), instructions: fd.get('instructions'),
       coupon_code: fd.get('coupon_code') || '', referral_code: fd.get('referral_code') || '',
-      phone_signup: phoneMode
+      phone_signup: phoneMode,
+      start_date: phoneMode ? (fd.get('start_date') || '') : ''
     };
   }
 
@@ -493,8 +514,11 @@
     done = true;
     document.body.classList.remove('signup-modal-open');
     var box = root.querySelector('.signup__form');
+    var msg = (data && data.scheduled && data.nextBillingLabel)
+      ? 'The card is saved and <strong>nothing was charged today</strong>. The first charge is scheduled for <strong>' + data.nextBillingLabel + '</strong>, then billing continues on that date.'
+      : 'Thanks for signing up with Clean Bins 360. A confirmation is on its way to your email, and we’ll schedule your first service shortly.';
     box.innerHTML = '<div class="signup__done"><h2>You’re all set! 🎉</h2>' +
-      '<p>Thanks for signing up with Clean Bins 360. A confirmation is on its way to your email, and we’ll schedule your first service shortly.</p>' +
+      '<p>' + msg + '</p>' +
       '<a class="btn btn--primary" href="/">Back to Home</a></div>';
     window.scrollTo({ top: root.offsetTop - 80, behavior: 'smooth' });
   }

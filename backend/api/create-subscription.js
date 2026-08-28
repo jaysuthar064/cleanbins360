@@ -39,6 +39,21 @@ export default async function handler(req, res) {
     const pricing = await getPricing();
     const amount = priceCents(plan, bins, pricing); // server-side price (don't trust client)
 
+    // ---- Migration / scheduled start (phone sign-up only) ----
+    // When staff sign up an EXISTING customer over the phone, they can set a start date:
+    // the card is saved now, nothing is charged today, and the first charge lands on that
+    // date (then bills on that anchor). Mirrors the Schedule-a-plan tool's trial_end logic.
+    // Gated to phone_signup so the public form can never skip payment.
+    let scheduledTs = 0;
+    if (b.phone_signup && b.start_date) {
+      const sm = String(b.start_date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!sm) return res.status(400).json({ error: "Start date must be a real date (YYYY-MM-DD)." });
+      scheduledTs = Math.floor(Date.UTC(+sm[1], +sm[2] - 1, +sm[3], 12, 0, 0) / 1000);
+      if (scheduledTs <= Math.floor(Date.now() / 1000) + 3600) return res.status(400).json({ error: "The start date must be in the future." });
+      if (plan === "ondemand") return res.status(400).json({ error: "On Demand is a one-time service and can't be scheduled — pick a recurring plan." });
+    }
+    const scheduled = scheduledTs > 0;
+
     // Reuse the abandoned-cart lead (same email) to avoid duplicates — but ONLY if it's one
     // of OUR customers. Never modify the client's pre-existing (non-our) customers; if the
     // email matches one of theirs, create a fresh customer instead.
@@ -67,7 +82,7 @@ export default async function handler(req, res) {
 
     // Referral: explicit field, or a legacy promo_code that turned out not to be a coupon.
     const referralInput = String(b.referral_code || (couponCode ? "" : (b.coupon_code ? "" : b.promo_code)) || "").trim();
-    if (referralInput) {
+    if (referralInput && !scheduled) { // referrals don't apply to migrated customers (no first charge)
       referrer = await findReferrer(referralInput);
       if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
       referredByCode = referralInput.toUpperCase();
@@ -138,21 +153,25 @@ export default async function handler(req, res) {
       customer = await stripe("customers", "POST", { ...fields, payment_method: pm, invoice_settings: { default_payment_method: pm } });
     }
 
-    // 2) Charge the FIRST service today (discount applied if referred)
-    const pi = await stripe("payment_intents", "POST", {
-      amount: firstAmount, currency: "usd", customer: customer.id,
-      payment_method: pm, confirm: true, off_session: false,
-      automatic_payment_methods: { enabled: true, allow_redirects: "never" },
-      receipt_email: b.email,
-      description: `First bin cleaning service (${plan}, ${bins} bins)`,
-      metadata: { plan, bins: String(bins), kind: "first_service" },
-    });
+    // 2) Charge the FIRST service today (discount applied if referred).
+    //    Scheduled/migration sign-ups SKIP this: the card is saved, first charge lands on start_date.
+    let pi = null;
+    if (!scheduled) {
+      pi = await stripe("payment_intents", "POST", {
+        amount: firstAmount, currency: "usd", customer: customer.id,
+        payment_method: pm, confirm: true, off_session: false,
+        automatic_payment_methods: { enabled: true, allow_redirects: "never" },
+        receipt_email: b.email,
+        description: `First bin cleaning service (${plan}, ${bins} bins)`,
+        metadata: { plan, bins: String(bins), kind: "first_service" },
+      });
 
-    if (pi.status === "requires_action") {
-      return res.status(200).json({ requiresAction: true, clientSecret: pi.client_secret, customerId: customer.id });
-    }
-    if (pi.status !== "succeeded") {
-      return res.status(402).json({ error: "First payment could not be completed.", status: pi.status });
+      if (pi.status === "requires_action") {
+        return res.status(200).json({ requiresAction: true, clientSecret: pi.client_secret, customerId: customer.id });
+      }
+      if (pi.status !== "succeeded") {
+        return res.status(402).json({ error: "First payment could not be completed.", status: pi.status });
+      }
     }
 
     // ---- Referral reward: credit the referrer once the payment has actually succeeded ----
@@ -211,10 +230,11 @@ export default async function handler(req, res) {
         to: b.email, subject: "Welcome to Clean Bins 360 🎉",
         html: welcomeEmail({ name: b.first_name, planName: PLAN_NAMES.ondemand, bins, price: firstAmount / 100, isSubscription: false, manageUrl, ...emailExtras }),
       });
-      return res.status(200).json({ ok: true, customerId: customer.id, paymentIntentId: pi.id, subscription: null, referralCode: myReferralCode });
+      return res.status(200).json({ ok: true, customerId: customer.id, paymentIntentId: pi ? pi.id : null, subscription: null, referralCode: myReferralCode });
     }
 
-    // 4) Recurring subscription anchored to the 1st of the service month (full price; discount is first-service only)
+    // 4) Recurring subscription. Normal sign-up anchors to the 1st of the service month.
+    //    Scheduled/migration sign-up uses trial_end: no charge until start_date, then bills on it.
     const subscription = await stripe("subscriptions", "POST", {
       customer: customer.id,
       items: [{
@@ -225,15 +245,16 @@ export default async function handler(req, res) {
           recurring: { interval: "month", interval_count: intervalCount(plan) },
         },
       }],
-      billing_cycle_anchor: anchorTimestamp(plan),
+      ...(scheduled ? { trial_end: scheduledTs } : { billing_cycle_anchor: anchorTimestamp(plan) }),
       proration_behavior: "none",
       default_payment_method: pm,
       metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
     });
 
-    const nextLabel = new Date(subscription.billing_cycle_anchor * 1000)
+    const nextTs = scheduled ? scheduledTs : subscription.billing_cycle_anchor;
+    const nextLabel = new Date(nextTs * 1000)
       .toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-    if (SEND_WELCOME) await sendEmail({
+    if (SEND_WELCOME && !scheduled) await sendEmail({
       to: b.email, subject: "Welcome to Clean Bins 360 🎉",
       html: welcomeEmail({
         name: b.first_name, planName: PLAN_NAMES[plan], bins, price: firstAmount / 100,
@@ -245,9 +266,11 @@ export default async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       customerId: customer.id,
-      paymentIntentId: pi.id,
+      paymentIntentId: pi ? pi.id : null,
       subscriptionId: subscription.id,
-      nextBilling: subscription.billing_cycle_anchor,
+      nextBilling: nextTs,
+      nextBillingLabel: nextLabel,
+      scheduled,
       referralCode: myReferralCode,
     });
   } catch (err) {
