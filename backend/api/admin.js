@@ -3,6 +3,7 @@ import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anc
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie } from "../lib/auth.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
+import { siteUrl } from "../lib/site.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -737,8 +738,20 @@ ${navBar("pricing")}
     </form>
     <p class="muted" style="font-size:.84rem;margin:16px 0 0">Prices update on the website right away. The amount charged at checkout follows within about 5 minutes.</p>
   </div>
+
+  <div class="daycard" style="padding:22px;margin-top:20px">
+    <h2 style="margin:0 0 6px;font-size:1.05rem">Custom-plan sign-up link</h2>
+    <p class="muted" style="font-size:.86rem;margin:0 0 14px">The <b>Bi-Monthly</b> and <b>Bi-Annual</b> plans are hidden from the public website. Send this private link to a customer who's agreed to one of them — the page shows only those two plans and they sign up as normal (their card, their password).</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <input id="customlink" readonly value="${esc(CUSTOM_SIGNUP_URL)}" onclick="this.select()" style="flex:1;min-width:280px;padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;background:#f7f9fc;color:#42506a">
+      <button type="button" class="btn" style="cursor:pointer" onclick="navigator.clipboard.writeText(document.getElementById('customlink').value);this.textContent='Copied!';setTimeout(()=>this.textContent='Copy link',1500)">Copy link</button>
+      <a class="btn--ghost" style="padding:11px 16px;border-radius:9px;text-decoration:none" href="${esc(CUSTOM_SIGNUP_URL)}" target="_blank" rel="noopener">Open</a>
+    </div>
+  </div>
 </div></body></html>`;
 }
+
+const CUSTOM_SIGNUP_URL = siteUrl("/pages/signup?plans=custom");
 
 function promosPage(promos, msg, err) {
   const rows = promos.map((p) => `<tr>

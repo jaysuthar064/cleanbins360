@@ -56,17 +56,18 @@
                 <span class="plan-select__meta">First 2 bins · +${{ settings.ondemand_additional | default: 50 }} each additional bin · no commitment</span>
               </span>
             </label>
-            <!-- Hidden plans — not shown to the public; revealed only on the phone/admin signup link (?phone=1). -->
-            <label class="plan-select plan-select--hidden" data-hidden-plan hidden>
-              <input type="radio" name="plan" value="bimonthly">
+            <!-- Custom plans — never shown on the public site. Revealed ONLY on the custom-plan
+                 signup link (?plans=custom), which the owner shares from the admin dashboard. -->
+            <label class="plan-select plan-select--hidden" data-hidden-plan style="display:none">
+              <input type="radio" name="plan" value="bimonthly" disabled>
               <span class="plan-select__card">
                 <span class="plan-select__name">Bi-Monthly Cleaning</span>
                 <span class="plan-select__price" data-plan-price="bimonthly">${{ settings.bimonthly_base | default: 55 }}</span>
                 <span class="plan-select__meta">First 2 bins · +${{ settings.bimonthly_additional | default: 20 }} each additional bin · billed every 2 months (6/year)</span>
               </span>
             </label>
-            <label class="plan-select plan-select--hidden" data-hidden-plan hidden>
-              <input type="radio" name="plan" value="biannual">
+            <label class="plan-select plan-select--hidden" data-hidden-plan style="display:none">
+              <input type="radio" name="plan" value="biannual" disabled>
               <span class="plan-select__card">
                 <span class="plan-select__name">Bi-Annual Cleaning</span>
                 <span class="plan-select__price" data-plan-price="biannual">${{ settings.biannual_base | default: 95 }}</span>

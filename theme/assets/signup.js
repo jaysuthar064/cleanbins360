@@ -193,8 +193,28 @@
     var pwLabel = pwField && pwField.querySelector('label');
     if (pwLabel) pwLabel.innerHTML = 'Create a password <small>(optional — leave blank for phone sign-ups)</small>';
     if (pwNote) pwNote.hidden = false;
-    // Reveal the hidden Bi-Monthly / Bi-Annual plans (staff-only, not shown to the public).
-    root.querySelectorAll('[data-hidden-plan]').forEach(function (el) { el.hidden = false; });
+  }
+
+  // ---- Custom-plan sign-up link (?plans=custom): show ONLY Bi-Monthly / Bi-Annual ----
+  // These plans are never shown on the public site. The owner shares this link (from the
+  // admin dashboard) with a customer who's agreed to one of them; they then sign up as normal.
+  var customMode = /[?&]plans=custom/.test(location.search);
+  var hiddenCards = [].slice.call(root.querySelectorAll('[data-hidden-plan]'));
+  var publicCards = [].slice.call(root.querySelectorAll('.plan-select:not([data-hidden-plan])'));
+  function setPlanShown(card, shown) {
+    card.style.display = shown ? '' : 'none';
+    var input = card.querySelector('input[name="plan"]');
+    if (input) { input.disabled = !shown; if (!shown) input.checked = false; }
+  }
+  if (customMode) {
+    publicCards.forEach(function (c) { setPlanShown(c, false); });
+    hiddenCards.forEach(function (c) { setPlanShown(c, true); });
+    var firstCustom = hiddenCards[0] && hiddenCards[0].querySelector('input[name="plan"]');
+    if (firstCustom) firstCustom.checked = true;
+    refreshPlanPrices(); refreshSummary();
+  } else {
+    // Public form: keep the custom plans hidden and un-submittable.
+    hiddenCards.forEach(function (c) { setPlanShown(c, false); });
   }
 
   // ---- Abandoned-cart: capture the lead as soon as we have an email ----
