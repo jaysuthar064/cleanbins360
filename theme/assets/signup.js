@@ -460,7 +460,7 @@
     stripe = Stripe(PK);
     var elements = stripe.elements({ fonts: [{ cssSrc: 'https://fonts.googleapis.com/css2?family=Poppins:wght@400;500&display=swap' }] });
     var style = { base: { fontFamily: 'Poppins, sans-serif', fontSize: '16px', color: '#1a1a1a', '::placeholder': { color: '#9aa3b2' } } };
-    cardElement = elements.create('card', { style: style });
+    cardElement = elements.create('card', { style: style, disableLink: phoneMode }); // no Link wallet prompt on staff phone sign-ups
     var mount = document.getElementById('card-element');
     if (mount) { mount.innerHTML = ''; cardElement.mount('#card-element'); }
     cardElement.on('change', function (e) {
@@ -472,24 +472,33 @@
       }
     });
 
-    // Apple Pay / Google Pay
-    paymentRequest = stripe.paymentRequest({
-      country: 'US', currency: 'usd',
-      total: { label: 'Clean Bins 360 — first service', amount: Math.round(chargeToday(plan(), bins()) * 100) },
-      requestPayerName: true, requestPayerEmail: true
-    });
-    var prEl = elements.create('paymentRequestButton', { paymentRequest: paymentRequest });
-    paymentRequest.canMakePayment().then(function (result) {
-      if (result) {
-        prEl.mount('#payment-request-button');
-        var wn = document.getElementById('wallet-note'); if (wn) wn.hidden = false;
-      } else {
-        var c = document.getElementById('payment-request-button'); if (c) c.style.display = 'none';
-      }
-    });
-    paymentRequest.on('paymentmethod', function (ev) {
-      submitToBackend(ev.paymentMethod.id, ev);
-    });
+    // Apple Pay / Google Pay / Link wallet — PUBLIC form only. On staff phone sign-ups the
+    // staff type the customer's card, so the wallet (and its Link "Pay $X" popup) is skipped.
+    if (!phoneMode) {
+      paymentRequest = stripe.paymentRequest({
+        country: 'US', currency: 'usd',
+        total: { label: 'Clean Bins 360 — first service', amount: Math.round(chargeToday(plan(), bins()) * 100) },
+        requestPayerName: true, requestPayerEmail: true
+      });
+      var prEl = elements.create('paymentRequestButton', { paymentRequest: paymentRequest });
+      paymentRequest.canMakePayment().then(function (result) {
+        if (result) {
+          prEl.mount('#payment-request-button');
+          var wn = document.getElementById('wallet-note'); if (wn) wn.hidden = false;
+        } else {
+          var c = document.getElementById('payment-request-button'); if (c) c.style.display = 'none';
+        }
+      });
+      paymentRequest.on('paymentmethod', function (ev) {
+        submitToBackend(ev.paymentMethod.id, ev);
+      });
+    } else {
+      var prc = document.getElementById('payment-request-button'); if (prc) prc.style.display = 'none';
+      var wnote = document.getElementById('wallet-note'); if (wnote) wnote.hidden = true;
+      form.querySelectorAll('.signup__hint').forEach(function (h) { // retitle the "Apple Pay supported" hint
+        if (/Apple Pay/.test(h.textContent)) h.textContent = 'Type the customer’s card below — it’s securely saved for their subscription.';
+      });
+    }
   }
 
   function gatherData(pmId) {
