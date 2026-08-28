@@ -56,7 +56,10 @@ export default async function handler(req, res) {
       // SAFETY: only ever email customers created by THIS site. The client's live account
       // has pre-existing customers (from their old payment links) — we must never email them.
       const ours = c && c.metadata && c.metadata.source === "cleanbins360-signup";
-      if (ours && c.email) {
+      // Owner tools (switch / schedule / reschedule) cancel + recreate a sub as part of a change;
+      // those are tagged internal_change so we DON'T email the customer a false "cancelled" notice.
+      const internalChange = isCancel && obj.metadata && obj.metadata.internal_change === "1";
+      if (ours && c.email && !internalChange) {
         if (isFail) {
           await sendEmail({
             to: c.email, subject: "Payment issue — please update your card",

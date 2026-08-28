@@ -217,6 +217,18 @@ ${navBar("route")}
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Changes what a monthly/quarterly customer is billed, starting their next cycle (nothing is charged now).</p>
   </div>
   <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Update a customer's renewal date</h2></div>
+    <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <input type="hidden" name="action" value="set_date">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+        <input name="email" type="email" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:240px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">New renewal date
+        <input name="date" type="date" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Update date</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Moves the customer's next charge to this date — done <b>in place</b>, so <b>nothing is charged now and the customer isn't notified</b> (no cancellation email). Keeps their current plan &amp; price. Use it to push a renewal, e.g. Nov 1 &rarr; Dec 1.</p>
+  </div>
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
     <div class="daycard__h"><h2>Switch a customer's plan</h2></div>
     <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
       <input type="hidden" name="action" value="switch_preview">
@@ -407,6 +419,27 @@ async function setSubscriptionBins(email, nBins) {
   return { name: cust.name || email, plan, bins, amount: unit / 100 };
 }
 
+// Move a current customer's next charge to a new date IN PLACE — no cancel, no customer email.
+// Unlike Schedule-a-plan (which cancels + recreates, triggering a cancellation email), this
+// just sets trial_end on the existing subscription: billing pauses until the date, then charges
+// and re-anchors to it. proration_behavior:none = nothing is charged now. Keeps plan + price.
+async function setSubscriptionDate(email, newDate) {
+  const m = String(newDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) throw new Error("Pick a valid date.");
+  const ts = Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3], 12, 0, 0) / 1000);
+  if (ts <= Math.floor(Date.now() / 1000) + 3600) throw new Error("The new date must be in the future.");
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
+  const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
+  if (!sub) throw new Error("That customer has no active subscription (On Demand is one-time, nothing to update).");
+  const plan = (sub.metadata && sub.metadata.plan) || (cust.metadata && cust.metadata.plan);
+  if (!plan || plan === "ondemand") throw new Error("This tool only works for recurring subscriptions.");
+  await stripe("subscriptions/" + sub.id, "POST", { trial_end: ts, proration_behavior: "none" });
+  const label = new Date(ts * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  return { name: cust.name || email, plan, dateLabel: label };
+}
+
 // Every active subscription with its next charge date + amount, soonest first.
 async function fetchUpcoming() {
   const rows = [];
@@ -585,8 +618,12 @@ async function switchPlan(email, plan, nBins, doIt) {
     description: "First " + plan + " service (" + bins + " bins)", metadata: { plan, bins: String(bins), kind: "first_service" },
   });
   if (pi.status !== "succeeded") throw new Error("Charge didn't go through (status: " + pi.status + "). Nothing was changed.");
-  // 2) cancel the old subscription so it won't renew
-  if (current) await stripe("subscriptions/" + current.id, "DELETE");
+  // 2) cancel the old subscription so it won't renew. Tag it first so the webhook does NOT
+  //    email the customer a "cancelled" notice — this is an internal switch, not a real cancel.
+  if (current) {
+    await stripe("subscriptions/" + current.id, "POST", { metadata: { internal_change: "1" } });
+    await stripe("subscriptions/" + current.id, "DELETE");
+  }
   // 3) start the new plan, anchored to the 1st of the next service month
   const sub = await stripe("subscriptions", "POST", {
     customer: cust.id,
@@ -653,7 +690,10 @@ async function schedulePlan(email, plan, nBins, startDate, customPrice, doIt) {
   if (!doIt) {
     return { customer: cust.name || email, email, plan, bins, startDate, startLabel, amount: (amount / 100).toFixed(2), custom, customPrice: custom ? String(customPrice).trim() : "", hasCurrent: !!current };
   }
-  if (current) await stripe("subscriptions/" + current.id, "DELETE"); // safety: no old sub left to double-bill
+  if (current) { // tag internal so the webhook doesn't email the customer a cancellation notice
+    await stripe("subscriptions/" + current.id, "POST", { metadata: { internal_change: "1" } });
+    await stripe("subscriptions/" + current.id, "DELETE"); // safety: no old sub left to double-bill
+  }
   const meta = { plan, bins: String(bins), source: "cleanbins360-signup" };
   if (custom) meta.custom_price = (amount / 100).toFixed(2);
   const sub = await stripe("subscriptions", "POST", {
@@ -856,6 +896,10 @@ export default async function handler(req, res) {
           const r = await setSubscriptionBins(body.email, body.bins);
           q = "?ok=" + encodeURIComponent(`${r.name} — now billed for ${r.bins} bins ($${r.amount}/cycle) starting next cycle.`);
         }
+        else if (body.action === "set_date") {
+          const r = await setSubscriptionDate(body.email, body.date);
+          q = "?ok=" + encodeURIComponent(`${r.name} — next charge moved to ${r.dateLabel} (nothing charged now, customer not notified).`);
+        }
         else if (body.action === "switch_confirm") {
           const r = await switchPlan(body.email, body.plan, body.bins, true);
           q = "?ok=" + encodeURIComponent(`${r.customer} switched — charged $${r.charged} today, next renews ${r.renews}.`);
@@ -867,6 +911,7 @@ export default async function handler(req, res) {
       } catch (e) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
         else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
+        else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
         else if (body.action === "switch_confirm") q = "?err=" + encodeURIComponent(e.message || "Switch failed.");
         else if (body.action === "schedule_confirm") q = "?err=" + encodeURIComponent(e.message || "Schedule failed.");
         else q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
