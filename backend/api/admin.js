@@ -459,9 +459,13 @@ async function sendLoginLink(email, base) {
   if (!e) throw new Error("Enter the customer's email.");
   const c = await findCustomerByEmail(e);
   if (!c) throw new Error("No customer found with that email.");
-  if (!(c.metadata && c.metadata.signup_status === "complete")) throw new Error("That customer hasn't completed sign-up yet — they don't have an account to log into.");
   const nonce = crypto.randomBytes(9).toString("hex");
-  await stripe("customers/" + c.id, "POST", { metadata: { auth_nonce: nonce } });
+  // Store the one-time nonce. Also set signup_status=complete: the magic link (auth-verify) only
+  // needs the customer to exist, but pre-existing / early customers (created before our signup
+  // flow, or directly in Stripe — like ones whose first payment reads "Subscription creation")
+  // lack this flag. Healing it here also lets them use the self-serve "email me a login link" on
+  // the account page. The owner initiating this for a known customer confirms they're real.
+  await stripe("customers/" + c.id, "POST", { metadata: { auth_nonce: nonce, signup_status: "complete" } });
   // 24h expiry (not the usual 15 min) so the owner can copy the link and forward it manually
   // when a customer's email provider (verizon/aol/yahoo) blocks our automated mail.
   const link = base + "/api/auth-verify?token=" + encodeURIComponent(makeMagicToken(c.id, nonce, 86400));
