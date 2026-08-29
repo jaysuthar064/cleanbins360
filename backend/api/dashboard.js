@@ -3,7 +3,8 @@ import { verifySession, getCookie } from "../lib/auth.js";
 import { siteUrl } from "../lib/site.js";
 
 const LOGO = "https://irp.cdn-website.com/3c22dabb/dms3rep/multi/360-blue-transparent.png";
-const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
+const PLAN_NAMES = { monthly: "Monthly Cleaning", bimonthly: "Bi-Monthly Cleaning", quarterly: "Quarterly Cleaning", biannual: "Bi-Annual Cleaning", ondemand: "On Demand Cleaning" };
+const oneLineAddr = (a) => a ? [a.line1, [a.city, a.state, a.postal_code].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
 const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";
 const money = (cents) => cents == null ? "—" : "$" + (cents / 100).toFixed(2);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -24,8 +25,11 @@ export default async function handler(req, res) {
     c = await stripe("customers/" + sess.cid);
     subs = await stripe("subscriptions?customer=" + sess.cid + "&status=all&limit=10");
     charges = await stripe("charges?customer=" + sess.cid + "&limit=6");
-    const pmId = c.invoice_settings && c.invoice_settings.default_payment_method;
+    // Resolve a card to display: customer default → the active subscription's card → any attached card.
+    let pmId = c.invoice_settings && c.invoice_settings.default_payment_method;
+    if (!pmId) { const s = (subs.data || []).find((x) => x.default_payment_method); if (s) pmId = s.default_payment_method; }
     if (pmId) { try { pm = await stripe("payment_methods/" + pmId); } catch {} }
+    if (!pm) { try { const l = await stripe("payment_methods?customer=" + sess.cid + "&type=card&limit=1"); if (l.data && l.data[0]) pm = l.data[0]; } catch {} }
   } catch { return toLogin(); }
 
   const m = c.metadata || {};
@@ -36,8 +40,16 @@ export default async function handler(req, res) {
 
   // Primary billing insight (from the first active subscription)
   const s0 = active[0];
-  const planName = s0 ? (PLAN_NAMES[s0.metadata && s0.metadata.plan] || "Subscription") : null;
-  const nextAmt = s0 && s0.items && s0.items.data[0] && s0.items.data[0].price ? s0.items.data[0].price.unit_amount : null;
+  const item0 = s0 && s0.items && s0.items.data[0];
+  // For customers created outside our signup flow (no plan/bins metadata), infer from the
+  // subscription: plan from the billing interval, bins from the item quantity, and the amount
+  // from unit_amount × quantity (falling back to their last charge if the price is tiered).
+  const intervalKey = (n) => ({ 1: "monthly", 2: "bimonthly", 3: "quarterly", 6: "biannual" })[n] || null;
+  const inferredPlan = item0 && item0.price && item0.price.recurring ? intervalKey(item0.price.recurring.interval_count) : null;
+  const planName = s0 ? (PLAN_NAMES[(s0.metadata && s0.metadata.plan) || inferredPlan] || "Subscription") : null;
+  const planBins = (s0 && s0.metadata && s0.metadata.bins) || m.bins || (item0 && item0.quantity) || "—";
+  const unit = item0 && item0.price ? item0.price.unit_amount : null;
+  const nextAmt = s0 ? (unit != null ? unit * (item0.quantity || 1) : (((charges.data || [])[0] && charges.data[0].amount) || null)) : null;
   const nextDate = s0 ? fmtDate(s0.current_period_end || s0.billing_cycle_anchor) : "—";
 
   // Distinguish three states: an active subscription, an On Demand customer (paid a one-time
@@ -49,7 +61,7 @@ export default async function handler(req, res) {
     primary = `
     <div class="panel__head">
       <div><div class="eyebrow">Current plan</div><div class="panel__plan">${esc(planName)}</div>
-        <div class="muted small">${esc((s0.metadata && s0.metadata.bins) || m.bins || "—")} bins${active.length > 1 ? " · +" + (active.length - 1) + " more plan" + (active.length - 1 === 1 ? "" : "s") : ""}</div></div>
+        <div class="muted small">${esc(planBins)} bins${active.length > 1 ? " · +" + (active.length - 1) + " more plan" + (active.length - 1 === 1 ? "" : "s") : ""}</div></div>
       ${badge(s0.status)}
     </div>
     <div class="panel__bill">
@@ -169,7 +181,7 @@ th:last-child,td:last-child{padding-right:0}
       </div>
       <div class="card">
         <h3>Service details</h3>
-        <div class="kv"><span>Service address</span><b>${esc(m.service_address || "—")}</b></div>
+        <div class="kv"><span>Service address</span><b>${esc(m.service_address || oneLineAddr(c.address) || "—")}</b></div>
         ${m.billing_same === "no" && m.billing_address ? `<div class="kv"><span>Billing address</span><b>${esc(m.billing_address)}</b></div>` : ""}
         <div class="kv"><span>Trash day</span><b>${esc(m.trash_day || "—")}</b></div>
         <div class="kv"><span>Bins emptied by</span><b>${esc(m.emptied_by || "—")}</b></div>
