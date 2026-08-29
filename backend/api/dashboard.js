@@ -30,6 +30,13 @@ export default async function handler(req, res) {
     if (!pmId) { const s = (subs.data || []).find((x) => x.default_payment_method); if (s) pmId = s.default_payment_method; }
     if (pmId) { try { pm = await stripe("payment_methods/" + pmId); } catch {} }
     if (!pm) { try { const l = await stripe("payment_methods?customer=" + sess.cid + "&type=card&limit=1"); if (l.data && l.data[0]) pm = l.data[0]; } catch {} }
+    if (!pm && c.default_source) { // legacy card source (older customers created before PaymentMethods)
+      try {
+        const src = await stripe("customers/" + sess.cid + "/sources/" + c.default_source);
+        const card = src && (src.object === "card" ? src : src.card); // legacy card vs source object
+        if (card && card.brand) pm = { card: { brand: card.brand, last4: card.last4 } };
+      } catch {}
+    }
   } catch { return toLogin(); }
 
   const m = c.metadata || {};
