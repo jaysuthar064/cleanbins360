@@ -25,7 +25,7 @@ export function magicLinkEmail(o) {
 '<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
   '<div style="background:' + blue + ';color:#fff;padding:24px;border-radius:14px 14px 0 0"><h1 style="margin:0;font-size:22px">Your account login link</h1></div>' +
   '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
-    '<p>Hi ' + (o.name || 'there') + ', click below to securely access your Clean Bins 360 account. This link expires in 15 minutes and can only be used once.</p>' +
+    '<p>Hi ' + (o.name || 'there') + ', click below to securely access your Clean Bins 360 account. This link expires in ' + (o.expires || '15 minutes') + ' and can only be used once.</p>' +
     '<table style="width:100%"><tbody><tr><td style="padding:10px 0 22px"><a href="' + o.link + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:13px 28px;border-radius:999px;display:inline-block">Log in to my account &rarr;</a></td></tr></tbody></table>' +
     '<p style="color:#555;font-size:14px">If you didn\'t request this, you can safely ignore it.</p>' +
     '<p style="color:#9aa3b2;font-size:12px;margin-top:20px">Clean Bins 360 · Conejo Valley, CA</p>' +

@@ -462,9 +462,28 @@ async function sendLoginLink(email, base) {
   if (!(c.metadata && c.metadata.signup_status === "complete")) throw new Error("That customer hasn't completed sign-up yet — they don't have an account to log into.");
   const nonce = crypto.randomBytes(9).toString("hex");
   await stripe("customers/" + c.id, "POST", { metadata: { auth_nonce: nonce } });
-  const link = base + "/api/auth-verify?token=" + encodeURIComponent(makeMagicToken(c.id, nonce));
-  await sendEmail({ to: e, subject: "Your Clean Bins 360 login link", html: magicLinkEmail({ name: c.name, link }) });
-  return { name: c.name || e, email: e };
+  // 24h expiry (not the usual 15 min) so the owner can copy the link and forward it manually
+  // when a customer's email provider (verizon/aol/yahoo) blocks our automated mail.
+  const link = base + "/api/auth-verify?token=" + encodeURIComponent(makeMagicToken(c.id, nonce, 86400));
+  await sendEmail({ to: e, subject: "Your Clean Bins 360 login link", html: magicLinkEmail({ name: c.name, link, expires: "24 hours" }) });
+  return { name: c.name || e, email: e, link };
+}
+
+function loginLinkResultPage(r) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Login link — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("route")}
+<div class="wrap">
+  <h1>Login link for ${esc(r.name)}</h1>
+  <div class="daycard" style="padding:22px">
+    <div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">Also emailed to <b>${esc(r.email)}</b>.</div>
+    <p class="muted" style="font-size:.9rem;margin:0 0 12px">Some providers (verizon.net, aol.com, yahoo) silently block automated email. If it doesn't arrive, <b>copy this link and send it to the customer yourself</b> — e.g. reply to their message. It logs them straight in, works once, and expires in 24 hours.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <input id="loginlink" readonly value="${esc(r.link)}" onclick="this.select()" style="flex:1;min-width:280px;padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;background:#f7f9fc;color:#42506a">
+      <button type="button" class="btn" style="cursor:pointer" onclick="navigator.clipboard.writeText(document.getElementById('loginlink').value);this.textContent='Copied!';setTimeout(()=>this.textContent='Copy link',1500)">Copy link</button>
+    </div>
+    <div class="toolbar" style="margin-top:20px"><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Back to dashboard</a></div>
+  </div>
+</div></body></html>`;
 }
 
 // Every active subscription with its next charge date + amount, soonest first.
@@ -918,6 +937,13 @@ export default async function handler(req, res) {
       try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, false))); }
       catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
     }
+    if (authed && body.action === "login_link") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      try {
+        const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
+        res.statusCode = 200; return res.end(loginLinkResultPage(await sendLoginLink(body.email, base)));
+      } catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't create the login link.")); return res.end(); }
+    }
 
     // Promo actions — only for an already-authenticated owner, never part of the login path.
     if (authed && body.action) {
@@ -935,11 +961,6 @@ export default async function handler(req, res) {
           const r = await setSubscriptionDate(body.email, body.date);
           q = "?ok=" + encodeURIComponent(`${r.name} — next charge moved to ${r.dateLabel} (nothing charged now, customer not notified).`);
         }
-        else if (body.action === "login_link") {
-          const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
-          const r = await sendLoginLink(body.email, base);
-          q = "?ok=" + encodeURIComponent(`Login link emailed to ${r.name} (${r.email}).`);
-        }
         else if (body.action === "switch_confirm") {
           const r = await switchPlan(body.email, body.plan, body.bins, true);
           q = "?ok=" + encodeURIComponent(`${r.customer} switched — charged $${r.charged} today, next renews ${r.renews}.`);
@@ -952,7 +973,6 @@ export default async function handler(req, res) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
         else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
-        else if (body.action === "login_link") q = "?err=" + encodeURIComponent(e.message || "Couldn't send the login link.");
         else if (body.action === "switch_confirm") q = "?err=" + encodeURIComponent(e.message || "Switch failed.");
         else if (body.action === "schedule_confirm") q = "?err=" + encodeURIComponent(e.message || "Schedule failed.");
         else q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
