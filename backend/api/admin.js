@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
-import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie } from "../lib/auth.js";
+import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken } from "../lib/auth.js";
+import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 import { siteUrl } from "../lib/site.js";
 
@@ -230,6 +231,16 @@ ${navBar("route")}
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Moves the customer's next charge to this date — done <b>in place</b>, so <b>nothing is charged now and the customer isn't notified</b> (no cancellation email). Keeps their current plan &amp; price. Use it to push a renewal, e.g. Nov 1 &rarr; Dec 1.</p>
   </div>
   <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Send a customer their login link</h2></div>
+    <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <input type="hidden" name="action" value="login_link">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+        <input name="email" type="email" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:240px"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Send login link</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Emails the customer a secure one-time link to log into their account (and set a password). Use it when someone can't find or log into their account.</p>
+  </div>
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
     <div class="daycard__h"><h2>Switch a customer's plan</h2></div>
     <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
       <input type="hidden" name="action" value="switch_preview">
@@ -439,6 +450,21 @@ async function setSubscriptionDate(email, newDate) {
   await stripe("subscriptions/" + sub.id, "POST", { trial_end: ts, proration_behavior: "none" });
   const label = new Date(ts * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
   return { name: cust.name || email, plan, dateLabel: label };
+}
+
+// Email a customer a one-time login link (same as the "Email me a login link" button on the
+// account page) so the owner can help a customer who can't find or log into their account.
+async function sendLoginLink(email, base) {
+  const e = String(email || "").trim();
+  if (!e) throw new Error("Enter the customer's email.");
+  const c = await findCustomerByEmail(e);
+  if (!c) throw new Error("No customer found with that email.");
+  if (!(c.metadata && c.metadata.signup_status === "complete")) throw new Error("That customer hasn't completed sign-up yet — they don't have an account to log into.");
+  const nonce = crypto.randomBytes(9).toString("hex");
+  await stripe("customers/" + c.id, "POST", { metadata: { auth_nonce: nonce } });
+  const link = base + "/api/auth-verify?token=" + encodeURIComponent(makeMagicToken(c.id, nonce));
+  await sendEmail({ to: e, subject: "Your Clean Bins 360 login link", html: magicLinkEmail({ name: c.name, link }) });
+  return { name: c.name || e, email: e };
 }
 
 // Every active subscription with its next charge date + amount, soonest first.
@@ -909,6 +935,11 @@ export default async function handler(req, res) {
           const r = await setSubscriptionDate(body.email, body.date);
           q = "?ok=" + encodeURIComponent(`${r.name} — next charge moved to ${r.dateLabel} (nothing charged now, customer not notified).`);
         }
+        else if (body.action === "login_link") {
+          const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
+          const r = await sendLoginLink(body.email, base);
+          q = "?ok=" + encodeURIComponent(`Login link emailed to ${r.name} (${r.email}).`);
+        }
         else if (body.action === "switch_confirm") {
           const r = await switchPlan(body.email, body.plan, body.bins, true);
           q = "?ok=" + encodeURIComponent(`${r.customer} switched — charged $${r.charged} today, next renews ${r.renews}.`);
@@ -921,6 +952,7 @@ export default async function handler(req, res) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
         else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
+        else if (body.action === "login_link") q = "?err=" + encodeURIComponent(e.message || "Couldn't send the login link.");
         else if (body.action === "switch_confirm") q = "?err=" + encodeURIComponent(e.message || "Switch failed.");
         else if (body.action === "schedule_confirm") q = "?err=" + encodeURIComponent(e.message || "Schedule failed.");
         else q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
