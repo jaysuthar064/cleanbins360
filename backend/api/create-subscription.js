@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, resolveProduct, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail, magicLinkEmail } from "../lib/email.js";
 import { genReferralCode, findReferrer, creditReferrer, REFEREE_DISCOUNT_CENTS, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
-import { findOrCreateShopifyCustomer, linkStripeOnShopify, sendAccountInvite } from "../lib/shopify.js";
+import { findOrCreateShopifyCustomer, linkStripeOnShopify } from "../lib/shopify.js";
 import { hashPassword, makeMagicToken } from "../lib/auth.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { siteUrl } from "../lib/site.js";
@@ -207,10 +207,10 @@ export default async function handler(req, res) {
       if (shopCust) {
         await linkStripeOnShopify(shopCust.id, customer.id);
         await stripe("customers/" + customer.id, "POST", { metadata: { shopify_customer_id: String(shopCust.id) } });
-        // Skip Shopify's own "activate your account" email whenever WE send our account link
-        // (phone/migration sign-ups with no password get our magic-link email below). Sending
-        // both means the customer gets two "set up your account" emails for the same account.
-        if (!(b.phone_signup && !b.password)) await sendAccountInvite(shopCust.id);
+        // We intentionally do NOT trigger Shopify's built-in "activate your account" email — our
+        // login uses the Stripe-stored password, not Shopify accounts. No-password sign-ups get our
+        // own magic-link email below; password sign-ups already have a password and can log in. So
+        // every customer gets one on-brand email (or none), never Shopify's confusing activation one.
       }
     } catch (e) { /* don't fail the signup if Shopify linking has an issue */ }
 
