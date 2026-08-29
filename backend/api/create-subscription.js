@@ -201,13 +201,16 @@ export default async function handler(req, res) {
       await subscribeToMailchimp(b.email, ["Customer", planTag].filter(Boolean), mf);
     } catch (e) { /* never block signup on marketing sync */ }
 
-    // ---- Create + link a Shopify customer (enables login + dashboard) ----
+    // ---- Create + link a Shopify customer (for records; our login uses the Stripe-stored password) ----
     try {
       const shopCust = await findOrCreateShopifyCustomer({ email: b.email, first_name: b.first_name, last_name: b.last_name, phone: b.phone });
       if (shopCust) {
         await linkStripeOnShopify(shopCust.id, customer.id);
         await stripe("customers/" + customer.id, "POST", { metadata: { shopify_customer_id: String(shopCust.id) } });
-        await sendAccountInvite(shopCust.id); // lets them set a password + log in
+        // Skip Shopify's own "activate your account" email whenever WE send our account link
+        // (phone/migration sign-ups with no password get our magic-link email below). Sending
+        // both means the customer gets two "set up your account" emails for the same account.
+        if (!(b.phone_signup && !b.password)) await sendAccountInvite(shopCust.id);
       }
     } catch (e) { /* don't fail the signup if Shopify linking has an issue */ }
 
