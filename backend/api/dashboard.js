@@ -37,6 +37,10 @@ export default async function handler(req, res) {
         if (card && card.brand) pm = { card: { brand: card.brand, last4: card.last4 } };
       } catch {}
     }
+    if (!pm) { // last resort: the card that actually billed them — works for anyone ever charged
+      const ch = (charges.data || []).find((x) => x.payment_method_details && x.payment_method_details.card && x.payment_method_details.card.last4);
+      if (ch) pm = { card: { brand: ch.payment_method_details.card.brand || "Card", last4: ch.payment_method_details.card.last4 } };
+    }
   } catch { return toLogin(); }
 
   const m = c.metadata || {};
