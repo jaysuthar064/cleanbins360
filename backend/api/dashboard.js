@@ -29,7 +29,7 @@ export default async function handler(req, res) {
     let pmId = c.invoice_settings && c.invoice_settings.default_payment_method;
     if (!pmId) { const s = (subs.data || []).find((x) => x.default_payment_method); if (s) pmId = s.default_payment_method; }
     if (pmId) { try { pm = await stripe("payment_methods/" + pmId); } catch {} }
-    if (!pm) { try { const l = await stripe("payment_methods?customer=" + sess.cid + "&type=card&limit=1"); if (l.data && l.data[0]) pm = l.data[0]; } catch {} }
+    if (!pm) { try { const l = await stripe("payment_methods?customer=" + sess.cid + "&limit=1"); if (l.data && l.data[0]) pm = l.data[0]; } catch {} }
     if (!pm && c.default_source) { // legacy card source (older customers created before PaymentMethods)
       try {
         const src = await stripe("customers/" + sess.cid + "/sources/" + c.default_source);
@@ -37,18 +37,24 @@ export default async function handler(req, res) {
         if (card && card.brand) pm = { card: { brand: card.brand, last4: card.last4 } };
       } catch {}
     }
-    if (!pm) { // last resort: the card that actually billed them — works for anyone ever charged
+    if (!pm) { // last resort: read from the payment that actually billed them (works for anyone ever charged)
       for (const x of (charges.data || [])) {
-        const card = (x.payment_method_details && x.payment_method_details.card)
-          || (x.source && x.source.object === "card" ? x.source : null); // very old charges expose the card as .source
-        if (card && card.last4) { pm = { card: { brand: card.brand || "Card", last4: card.last4 } }; break; }
+        const d = x.payment_method_details || {};
+        const card = d.card || (x.source && x.source.object === "card" ? x.source : null); // incl. very old charges
+        if (card && card.last4) { pm = { type: "card", card: { brand: card.brand || "Card", last4: card.last4 } }; break; }
+        if (d.type === "link" || d.link) { pm = { type: "link" }; break; } // paid via Stripe Link
       }
     }
   } catch { return toLogin(); }
 
   const m = c.metadata || {};
   const active = (subs.data || []).filter((s) => s.status !== "canceled");
-  const cardStr = pm && pm.card ? (pm.card.brand.replace(/^\w/, (x) => x.toUpperCase()) + " ···· " + pm.card.last4) : "—";
+  const brandUp = (b) => String(b || "Card").replace(/^\w/, (x) => x.toUpperCase());
+  const cardStr = !pm ? "—"
+    : pm.card ? (brandUp(pm.card.brand) + " ···· " + pm.card.last4)
+    : (pm.type === "link" || pm.link) ? "Link"
+    : (pm.type === "us_bank_account" && pm.us_bank_account) ? ("Bank ···· " + pm.us_bank_account.last4)
+    : "Card on file";
   const first = (c.name || "there").split(" ")[0];
   const initials = ((c.name || "?").trim().split(/\s+/).map((w) => w[0] || "").slice(0, 2).join("") || "?").toUpperCase();
 
