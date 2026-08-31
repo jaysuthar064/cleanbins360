@@ -240,6 +240,17 @@ ${navBar("route")}
     </form>
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Emails the customer a secure one-time link to log into their account (and set a password). Use it when someone can't find or log into their account.</p>
   </div>
+  <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#fff8ec,#fff);border:1px solid #f0e2c4">
+    <div class="daycard__h"><h2>Migration tools</h2></div>
+    <p class="muted" style="font-size:.85rem;margin:0 0 14px">Bring older customers (payment-link / manual Stripe) in line with the new billing. <b>Backfill metadata</b> fills plan, bins, address &amp; source for every active subscription from Stripe data — safe, no charges. Then use the list to align anyone not renewing on the 1st.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Backfill plan/bins/address/source for all active customers? No charges are made.')">
+        <input type="hidden" name="action" value="backfill">
+        <button class="btn" type="submit" style="cursor:pointer">Backfill metadata</button>
+      </form>
+      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?upcoming=offcycle">See renewals not on the 1st &rarr;</a>
+    </div>
+  </div>
   <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
     <div class="daycard__h"><h2>Switch a customer's plan</h2></div>
     <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
@@ -491,9 +502,13 @@ ${navBar("route")}
 }
 
 // Every active subscription with its next charge date + amount, soonest first.
+// Also flags whether it renews on the 1st and suggests an align date (the 1st of the
+// due month, but never earlier than the 1st of next month — always a future date).
 async function fetchUpcoming() {
   const rows = [];
   const keep = { active: 1, trialing: 1, past_due: 1 };
+  const now = new Date();
+  const nextFirstMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1); // 1st of next month
   let after = "";
   for (let guard = 0; guard < 25; guard++) {
     const path = "subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : "");
@@ -504,12 +519,18 @@ async function fetchUpcoming() {
       const c = s.customer && typeof s.customer === "object" ? s.customer : null;
       const item = s.items && s.items.data && s.items.data[0];
       const amount = item && item.price ? (item.price.unit_amount || 0) : 0;
+      const next = s.current_period_end || s.billing_cycle_anchor || 0;
+      const d = next ? new Date(next * 1000) : null;
+      const day = d ? d.getUTCDate() : 0;
+      const dueFirstMs = d ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) : 0;
+      const at = new Date(Math.max(dueFirstMs, nextFirstMs));
       rows.push({
         name: (c && c.name) || "—",
         email: (c && c.email) || "",
         plan: (s.metadata && s.metadata.plan) || "",
         bins: (s.metadata && s.metadata.bins) || (c && c.metadata && c.metadata.bins) || "",
-        next: s.current_period_end || s.billing_cycle_anchor || 0,
+        next, day, onFirst: day === 1,
+        alignTo: `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-01`,
         amount: amount / 100,
         status: s.status,
       });
@@ -520,32 +541,92 @@ async function fetchUpcoming() {
   return rows;
 }
 
-function upcomingPage(rows) {
+function upcomingPage(rows, filter) {
   const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";
-  const total = rows.reduce((s, r) => s + (r.amount || 0), 0);
-  const body = rows.map((r) => `<tr>
+  const offAll = rows.filter((r) => !r.onFirst && r.next);
+  const offOnly = filter === "offcycle";
+  const shown = offOnly ? offAll : rows;
+  const total = shown.reduce((s, r) => s + (r.amount || 0), 0);
+  const tab = (href, label, on) => `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.88rem;${on ? "background:#133cd1;color:#fff" : "color:#555;border:1px solid #dbe4f0"}">${label}</a>`;
+  const alignFmt = (ymd) => { const p = String(ymd).split("-"); return p.length === 3 ? new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : ymd; };
+  const body = shown.map((r) => `<tr>
     <td data-label="Customer"><b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.82rem">${esc(r.email)}</div>` : ""}</td>
-    <td data-label="Plan">${esc(r.plan) || "—"}</td>
+    <td data-label="Plan">${esc(r.plan) || "<span class='muted'>—</span>"}</td>
     <td data-label="Bins">${esc(r.bins) || "—"}</td>
-    <td data-label="Next charge">${fmt(r.next)}${r.status !== "active" ? ` <span class="muted">(${esc(r.status)})</span>` : ""}</td>
+    <td data-label="Next charge">${fmt(r.next)} ${r.onFirst ? "<span class='pill' style='background:#e7f7ed;color:#12683a'>1st</span>" : "<span class='pill' style='background:#fdeccd;color:#8a5800'>" + r.day + (r.day % 10 === 1 && r.day !== 11 ? "st" : r.day % 10 === 2 && r.day !== 12 ? "nd" : r.day % 10 === 3 && r.day !== 13 ? "rd" : "th") + "</span>"}${r.status !== "active" ? ` <span class="muted">(${esc(r.status)})</span>` : ""}</td>
     <td data-label="Amount" style="text-align:right">$${r.amount.toFixed(2)}</td>
+    <td data-label="Align">${r.onFirst || !r.email ? "" : `<form method="POST" action="/api/admin" style="margin:0;display:flex;gap:6px;align-items:center">
+      <input type="hidden" name="action" value="align_date"><input type="hidden" name="email" value="${esc(r.email)}">
+      <input name="date" type="date" value="${esc(r.alignTo)}" style="padding:7px 9px;border:1px solid #dbe4f0;border-radius:8px;font:inherit;font-size:.85rem">
+      <button class="btn--ghost" style="padding:7px 12px;border-radius:8px;cursor:pointer;white-space:nowrap">Move to ${alignFmt(r.alignTo)}</button></form>`}</td>
   </tr>`).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Upcoming charges — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
 ${navBar("upcoming")}
 <div class="wrap">
   <h1>Upcoming charges</h1>
-  <p class="sub">${rows.length} active subscription${rows.length === 1 ? "" : "s"}, sorted by next charge date. Total per cycle: <b>$${total.toFixed(2)}</b>.</p>
-  <div class="toolbar"><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?upcoming=1">Refresh</a></div>
+  <p class="sub">${offAll.length} of ${rows.length} active subscriptions <b>don't</b> renew on the 1st. Showing ${shown.length}, total per cycle: <b>$${total.toFixed(2)}</b>.</p>
+  <div class="toolbar" style="gap:8px">
+    ${tab("/api/admin?upcoming=1", "All (" + rows.length + ")", !offOnly)}
+    ${tab("/api/admin?upcoming=offcycle", "Not on the 1st (" + offAll.length + ")", offOnly)}
+    <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?upcoming=${offOnly ? "offcycle" : "1"}">Refresh</a>
+  </div>
+  <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Move to…</b> shifts that customer's next charge to the date shown — <b>in place, no charge now, no email</b> (they're then billed on that date). The date defaults to the 1st of their due month; adjust it before clicking if needed.</p>
   <div class="daycard">
-    ${rows.length
-      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Next charge</th><th style="text-align:right">Amount</th></tr></thead><tbody>${body}</tbody></table>`
-      : `<div class="empty">No active subscriptions yet.</div>`}
+    ${shown.length
+      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Next charge</th><th style="text-align:right">Amount</th><th>Align to the 1st</th></tr></thead><tbody>${body}</tbody></table>`
+      : `<div class="empty">${offOnly ? "Everyone renews on the 1st. 🎉" : "No active subscriptions yet."}</div>`}
   </div>
 </div></body></html>`;
 }
 
 // Allow this report to run longer than the default (it scans every customer).
 export const config = { maxDuration: 60 };
+
+// Backfill consistent metadata onto every active subscription + its customer, derived from
+// Stripe data: plan (from the billing interval), bins (item quantity), service address (Stripe
+// address), source + signup_status. Only fills MISSING/derivable fields — never overwrites data
+// that's already there. Fields we can't derive (trash day, gate code, emptied by) are left as-is;
+// those live in Workiz and need a separate import. Safe: metadata only, no billing, no charges.
+async function backfillMeta() {
+  const PLAN_BY_INTERVAL = { 1: "monthly", 2: "bimonthly", 3: "quarterly", 6: "biannual" };
+  const keep = { active: 1, trialing: 1, past_due: 1 };
+  let after = "", scanned = 0, updated = 0;
+  for (let guard = 0; guard < 25; guard++) {
+    const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const s of data) {
+      if (!keep[s.status]) continue;
+      const c = s.customer && typeof s.customer === "object" ? s.customer : null;
+      if (!c || !c.id || !c.email) continue;
+      if ((c.name || "").trim().toLowerCase().startsWith("cus_")) continue; // skip failed-import junk
+      scanned++;
+      const item = s.items && s.items.data && s.items.data[0];
+      const interval = item && item.price && item.price.recurring ? item.price.recurring.interval_count : null;
+      const plan = (s.metadata && s.metadata.plan) || PLAN_BY_INTERVAL[interval] || "";
+      const bins = (s.metadata && s.metadata.bins) || (item && item.quantity ? String(item.quantity) : "");
+      const cm = c.metadata || {}, sm = s.metadata || {};
+      const custMeta = {}, subMeta = {};
+      if (plan && cm.plan !== plan) custMeta.plan = plan;
+      if (bins && cm.bins !== bins) custMeta.bins = bins;
+      if (cm.signup_status !== "complete") custMeta.signup_status = "complete";
+      if (!cm.source) custMeta.source = "cleanbins360-signup";
+      if (!cm.service_address && c.address && c.address.line1) {
+        const a = c.address;
+        custMeta.service_address = [a.line1, [a.city, a.state, a.postal_code].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+        if (a.postal_code && !cm.service_zip) custMeta.service_zip = a.postal_code;
+        if (a.state && !cm.service_state) custMeta.service_state = a.state;
+      }
+      if (plan && sm.plan !== plan) subMeta.plan = plan;
+      if (bins && sm.bins !== bins) subMeta.bins = bins;
+      if (!sm.source) subMeta.source = "cleanbins360-signup";
+      if (Object.keys(custMeta).length) await stripe("customers/" + c.id, "POST", { metadata: custMeta });
+      if (Object.keys(subMeta).length) await stripe("subscriptions/" + s.id, "POST", { metadata: subMeta });
+      if (Object.keys(custMeta).length || Object.keys(subMeta).length) updated++;
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  return { scanned, updated };
+}
 
 // Report of every customer and whether they have a saved card (brand + last4), for the
 // existing-customer card audit. Uses the expanded default card; for anyone without one,
@@ -965,6 +1046,14 @@ export default async function handler(req, res) {
           const r = await setSubscriptionDate(body.email, body.date);
           q = "?ok=" + encodeURIComponent(`${r.name} — next charge moved to ${r.dateLabel} (nothing charged now, customer not notified).`);
         }
+        else if (body.action === "align_date") {
+          const r = await setSubscriptionDate(body.email, body.date);
+          q = "?upcoming=offcycle&ok=" + encodeURIComponent(`${r.name} — next charge moved to ${r.dateLabel}. No charge now, customer not notified.`);
+        }
+        else if (body.action === "backfill") {
+          const r = await backfillMeta();
+          q = "?ok=" + encodeURIComponent(`Metadata backfilled — ${r.updated} of ${r.scanned} customers updated (plan, bins, address, source). Trash day & gate code come from Workiz and weren't touched.`);
+        }
         else if (body.action === "switch_confirm") {
           const r = await switchPlan(body.email, body.plan, body.bins, true);
           q = "?ok=" + encodeURIComponent(`${r.customer} switched — charged $${r.charged} today, next renews ${r.renews}.`);
@@ -977,6 +1066,8 @@ export default async function handler(req, res) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
         else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
+        else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
+        else if (body.action === "backfill") q = "?err=" + encodeURIComponent(e.message || "Backfill failed.");
         else if (body.action === "switch_confirm") q = "?err=" + encodeURIComponent(e.message || "Switch failed.");
         else if (body.action === "schedule_confirm") q = "?err=" + encodeURIComponent(e.message || "Schedule failed.");
         else q += "&err=" + encodeURIComponent(e.message || "Something went wrong.");
@@ -1031,9 +1122,10 @@ export default async function handler(req, res) {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   const qparam = (name) => { const m = (req.url || "").match(new RegExp("[?&]" + name + "=([^&]*)")); return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : ""; };
 
-  // Upcoming charges view
-  if (/[?&]upcoming=1/.test(req.url || "")) {
-    try { res.statusCode = 200; return res.end(upcomingPage(await fetchUpcoming())); }
+  // Upcoming charges view (all, or only those not renewing on the 1st)
+  if (/[?&]upcoming=(1|offcycle)/.test(req.url || "")) {
+    const filter = /[?&]upcoming=offcycle/.test(req.url || "") ? "offcycle" : "all";
+    try { res.statusCode = 200; return res.end(upcomingPage(await fetchUpcoming(), filter)); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load upcoming charges: " + (e.message || "error"))); }
   }
 
