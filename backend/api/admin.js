@@ -483,7 +483,7 @@ async function chargeNowAlign(email) {
   // Charge their real NEXT invoice amount (current plan price) — the upcoming invoice is Stripe's
   // source of truth. Never the old first payment or a stale/scheduled item price.
   let cents = null;
-  try { const up = await stripe("invoices/upcoming?subscription=" + sub.id); if (up) cents = up.total != null ? up.total : up.amount_due; } catch (e) {}
+  try { const up = await stripe("invoices/create_preview", "POST", { subscription: sub.id }); if (up) cents = up.total != null ? up.total : up.amount_due; } catch (e) {}
   if (cents == null) cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
   if (cents == null && sub.latest_invoice && typeof sub.latest_invoice === "object") cents = sub.latest_invoice.total;
   if (!cents || cents < 50) throw new Error("Couldn't determine this customer's charge amount — do it in Stripe.");
@@ -561,7 +561,7 @@ async function fetchUpcoming() {
   //    — reflects current plan price, scheduled changes, and tiers). Fetch in parallel batches so a
   //    large account still loads quickly; fall back to unit_amount × qty if the preview isn't available.
   const amountCents = async (s) => {
-    try { const up = await stripe("invoices/upcoming?subscription=" + s.id); if (up && (up.total != null || up.amount_due != null)) return up.total != null ? up.total : up.amount_due; } catch (e) {}
+    try { const up = await stripe("invoices/create_preview", "POST", { subscription: s.id }); if (up && (up.total != null || up.amount_due != null)) return up.total != null ? up.total : up.amount_due; } catch (e) {}
     const it = s.items && s.items.data && s.items.data[0];
     if (it && it.price && it.price.unit_amount != null) return it.price.unit_amount * ((it.quantity) || 1);
     return 0;
