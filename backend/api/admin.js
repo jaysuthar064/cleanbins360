@@ -480,8 +480,9 @@ async function chargeNowAlign(email) {
   const price = item && item.price;
   const interval = (price && price.recurring && price.recurring.interval_count) || 3;
   const qty = (item && item.quantity) || 1;
+  // Charge their real NEXT invoice amount (current plan price), never the old first payment.
   let cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
-  if (cents == null) { try { const up = await stripe("invoices/upcoming?subscription=" + sub.id); cents = up && (up.amount_due != null ? up.amount_due : up.total); } catch (e) {} }
+  if (cents == null) { try { const up = await stripe("invoices/upcoming?subscription=" + sub.id); cents = up && (up.total != null ? up.total : up.amount_due); } catch (e) {} }
   if (cents == null && sub.latest_invoice && typeof sub.latest_invoice === "object") cents = sub.latest_invoice.total;
   if (!cents || cents < 50) throw new Error("Couldn't determine this customer's charge amount — do it in Stripe.");
   const pm = await resolveCard(cust, subs);
@@ -560,7 +561,10 @@ async function fetchUpcoming() {
       // Amount: unit_amount × quantity when available; else the latest invoice total (older
       // customers' prices are tiered/legacy and expose no unit_amount → would read as $0).
       let cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
-      if (cents == null) { const inv = s.latest_invoice && typeof s.latest_invoice === "object" ? s.latest_invoice : null; if (inv) cents = inv.total != null ? inv.total : inv.amount_due; }
+      if (cents == null) { // tiered/legacy price → ask Stripe for the actual NEXT invoice amount (not the past one)
+        try { const up = await stripe("invoices/upcoming?subscription=" + s.id); if (up) cents = up.total != null ? up.total : up.amount_due; } catch (e) {}
+      }
+      if (cents == null && s.latest_invoice && typeof s.latest_invoice === "object") cents = s.latest_invoice.total;
       const interval = price && price.recurring ? price.recurring.interval_count : null;
       // current_period_end lives on the item in current API versions; the top-level field is
       // empty, so falling back to billing_cycle_anchor showed the original (past) signup anchor.
