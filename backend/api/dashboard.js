@@ -70,7 +70,7 @@ export default async function handler(req, res) {
   const planBins = (s0 && s0.metadata && s0.metadata.bins) || m.bins || (item0 && item0.quantity) || "—";
   const unit = item0 && item0.price ? item0.price.unit_amount : null;
   const nextAmt = s0 ? (unit != null ? unit * (item0.quantity || 1) : (((charges.data || [])[0] && charges.data[0].amount) || null)) : null;
-  const nextDate = s0 ? fmtDate(s0.current_period_end || s0.billing_cycle_anchor) : "—";
+  const nextDate = s0 ? fmtDate((item0 && item0.current_period_end) || s0.current_period_end || s0.billing_cycle_anchor) : "—";
 
   // Distinguish three states: an active subscription, an On Demand customer (paid a one-time
   // service, so no subscription is correct), or someone who hasn't purchased at all.

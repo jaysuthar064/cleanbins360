@@ -528,7 +528,9 @@ async function fetchUpcoming() {
       let cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
       if (cents == null) { const inv = s.latest_invoice && typeof s.latest_invoice === "object" ? s.latest_invoice : null; if (inv) cents = inv.total != null ? inv.total : inv.amount_due; }
       const interval = price && price.recurring ? price.recurring.interval_count : null;
-      const next = s.current_period_end || s.billing_cycle_anchor || 0;
+      // current_period_end lives on the item in current API versions; the top-level field is
+      // empty, so falling back to billing_cycle_anchor showed the original (past) signup anchor.
+      const next = (item && item.current_period_end) || s.current_period_end || s.billing_cycle_anchor || 0;
       const d = next ? new Date(next * 1000) : null;
       const day = d ? d.getUTCDate() : 0;
       const dueFirstMs = d ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) : 0;
