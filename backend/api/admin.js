@@ -466,6 +466,40 @@ async function setSubscriptionDate(email, newDate) {
   return { name: cust.name || email, plan, dateLabel: label };
 }
 
+// Charge a customer their current FULL amount today, then move their next renewal to the 1st.
+// For older customers due this cycle who should be billed now and aligned going forward. Charges
+// the real amount (price × qty, or the upcoming invoice for tiered prices) with NO proration,
+// then sets trial_end to the 1st of the month one interval out (so they bill on the 1st after).
+async function chargeNowAlign(email) {
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10&expand[]=data.latest_invoice");
+  const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
+  if (!sub) throw new Error("That customer has no active subscription to charge.");
+  const item = sub.items && sub.items.data && sub.items.data[0];
+  const price = item && item.price;
+  const interval = (price && price.recurring && price.recurring.interval_count) || 3;
+  const qty = (item && item.quantity) || 1;
+  let cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
+  if (cents == null) { try { const up = await stripe("invoices/upcoming?subscription=" + sub.id); cents = up && (up.amount_due != null ? up.amount_due : up.total); } catch (e) {} }
+  if (cents == null && sub.latest_invoice && typeof sub.latest_invoice === "object") cents = sub.latest_invoice.total;
+  if (!cents || cents < 50) throw new Error("Couldn't determine this customer's charge amount — do it in Stripe.");
+  const pm = await resolveCard(cust, subs);
+  if (!pm) throw new Error("This customer has no saved card we can charge — add one in Stripe first.");
+  const now = new Date();
+  const anchorMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + interval, 1, 12, 0, 0);
+  const renews = new Date(anchorMs).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  // 1) charge the full amount today (kind != first_service, so it never creates a Workiz lead)
+  const pi = await stripe("payment_intents", "POST", {
+    amount: cents, currency: "usd", customer: cust.id, payment_method: pm, confirm: true, off_session: true,
+    description: "Cleaning service — aligned to the 1st", metadata: { source: "cleanbins360-signup", kind: "plan_switch" },
+  });
+  if (pi.status !== "succeeded") throw new Error("The card charge didn't go through (status: " + pi.status + "). Nothing else was changed.");
+  // 2) move the subscription's next charge to the 1st, in place — no charge now, no email
+  await stripe("subscriptions/" + sub.id, "POST", { trial_end: Math.floor(anchorMs / 1000), proration_behavior: "none" });
+  return { customer: cust.name || email, charged: (cents / 100).toFixed(2), renews };
+}
+
 // Email a customer a one-time login link (same as the "Email me a login link" button on the
 // account page) so the owner can help a customer who can't find or log into their account.
 async function sendLoginLink(email, base) {
@@ -576,10 +610,15 @@ function upcomingPage(rows, filter, msg, err) {
     <td data-label="Bins">${esc(r.bins) || "—"}</td>
     <td data-label="Next charge">${fmt(r.next)} ${r.onFirst ? "<span class='pill' style='background:#e7f7ed;color:#12683a'>1st</span>" : "<span class='pill' style='background:#fdeccd;color:#8a5800'>" + r.day + (r.day % 10 === 1 && r.day !== 11 ? "st" : r.day % 10 === 2 && r.day !== 12 ? "nd" : r.day % 10 === 3 && r.day !== 13 ? "rd" : "th") + "</span>"}${r.status !== "active" ? ` <span class="muted">(${esc(r.status)})</span>` : ""}</td>
     <td data-label="Amount" style="text-align:right">$${r.amount.toFixed(2)}</td>
-    <td data-label="Align">${r.onFirst || !r.email ? "" : `<form method="POST" action="/api/admin" style="margin:0;display:flex;gap:6px;align-items:center">
-      <input type="hidden" name="action" value="align_date"><input type="hidden" name="email" value="${esc(r.email)}">
-      <input name="date" type="date" value="${esc(r.alignTo)}" style="padding:7px 9px;border:1px solid #dbe4f0;border-radius:8px;font:inherit;font-size:.85rem">
-      <button class="btn--ghost" style="padding:7px 12px;border-radius:8px;cursor:pointer;white-space:nowrap">Move to ${alignFmt(r.alignTo)}</button></form>`}</td>
+    <td data-label="Reset">${r.onFirst || !r.email ? "" : `<div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start">
+      <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Charge $${r.amount.toFixed(2)} now and move their next renewal to the 1st?')">
+        <input type="hidden" name="action" value="charge_align"><input type="hidden" name="email" value="${esc(r.email)}">
+        <button class="btn" style="padding:7px 12px;border-radius:8px;cursor:pointer;white-space:nowrap;font-size:.83rem">Charge $${r.amount.toFixed(2)} now &amp; align</button></form>
+      <form method="POST" action="/api/admin" style="margin:0;display:flex;gap:6px;align-items:center">
+        <input type="hidden" name="action" value="align_date"><input type="hidden" name="email" value="${esc(r.email)}">
+        <input name="date" type="date" value="${esc(r.alignTo)}" style="padding:6px 8px;border:1px solid #dbe4f0;border-radius:8px;font:inherit;font-size:.8rem">
+        <button class="btn--ghost" style="padding:6px 10px;border-radius:8px;cursor:pointer;white-space:nowrap;font-size:.8rem">Move only to ${alignFmt(r.alignTo)}</button></form>
+    </div>`}</td>
   </tr>`).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Upcoming charges — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
 ${navBar("upcoming")}
@@ -594,10 +633,10 @@ ${navBar("upcoming")}
     <a class="btn" style="padding:8px 14px;text-decoration:none" href="/api/admin?upcoming=csv">Download list (CSV)</a>
     <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?upcoming=${offOnly ? "offcycle" : "1"}">Refresh</a>
   </div>
-  <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Move to…</b> shifts that customer's next charge to the date shown — <b>in place, no charge now, no email</b> (they're then billed on that date). The date defaults to the 1st of their due month; adjust it before clicking if needed.</p>
+  <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Charge now &amp; align</b> bills the customer their current amount today <b>and</b> moves their next renewal to the 1st — use for anyone due this month. <b>Move only</b> just shifts the date (no charge, no email) — use for renewals that aren't due yet.</p>
   <div class="daycard">
     ${shown.length
-      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Next charge</th><th style="text-align:right">Amount</th><th>Align to the 1st</th></tr></thead><tbody>${body}</tbody></table>`
+      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Next charge</th><th style="text-align:right">Amount</th><th>Reset to the 1st</th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">${offOnly ? "Everyone renews on the 1st. 🎉" : "No active subscriptions yet."}</div>`}
   </div>
 </div></body></html>`;
@@ -1073,6 +1112,10 @@ export default async function handler(req, res) {
           const r = await setSubscriptionDate(body.email, body.date);
           q = "?upcoming=offcycle&ok=" + encodeURIComponent(`${r.name} — next charge moved to ${r.dateLabel}. No charge now, customer not notified.`);
         }
+        else if (body.action === "charge_align") {
+          const r = await chargeNowAlign(body.email);
+          q = "?upcoming=offcycle&ok=" + encodeURIComponent(`${r.customer} — charged $${r.charged} today, next renewal ${r.renews} (on the 1st).`);
+        }
         else if (body.action === "backfill") {
           const r = await backfillMeta();
           q = "?ok=" + encodeURIComponent(`Metadata backfilled — ${r.updated} of ${r.scanned} customers updated (plan, bins, address, source). Trash day & gate code come from Workiz and weren't touched.`);
@@ -1090,6 +1133,7 @@ export default async function handler(req, res) {
         else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
+        else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "backfill") q = "?err=" + encodeURIComponent(e.message || "Backfill failed.");
         else if (body.action === "switch_confirm") q = "?err=" + encodeURIComponent(e.message || "Switch failed.");
         else if (body.action === "schedule_confirm") q = "?err=" + encodeURIComponent(e.message || "Schedule failed.");
