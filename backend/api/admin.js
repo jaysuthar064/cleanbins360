@@ -11,6 +11,7 @@ import { siteUrl } from "../lib/site.js";
 const ADMIN_PW = process.env.ADMIN_PASSWORD || "";
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const LOGO = "https://irp.cdn-website.com/3c22dabb/dms3rep/multi/360-blue-transparent.png";
+const PLAN_BY_INTERVAL = { 1: "monthly", 2: "bimonthly", 3: "quarterly", 6: "biannual" };
 
 function ctEq(a, b) {
   const ba = Buffer.from(String(a)), bb = Buffer.from(String(b));
@@ -511,14 +512,20 @@ async function fetchUpcoming() {
   const nextFirstMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1); // 1st of next month
   let after = "";
   for (let guard = 0; guard < 25; guard++) {
-    const path = "subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : "");
+    const path = "subscriptions?status=all&limit=100&expand[]=data.customer&expand[]=data.latest_invoice" + (after ? "&starting_after=" + after : "");
     const res = await stripe(path);
     const data = res.data || [];
     for (const s of data) {
       if (!keep[s.status]) continue;
       const c = s.customer && typeof s.customer === "object" ? s.customer : null;
       const item = s.items && s.items.data && s.items.data[0];
-      const amount = item && item.price ? (item.price.unit_amount || 0) : 0;
+      const price = item && item.price;
+      const qty = (item && item.quantity) || 1;
+      // Amount: unit_amount × quantity when available; else the latest invoice total (older
+      // customers' prices are tiered/legacy and expose no unit_amount → would read as $0).
+      let cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
+      if (cents == null) { const inv = s.latest_invoice && typeof s.latest_invoice === "object" ? s.latest_invoice : null; if (inv) cents = inv.total != null ? inv.total : inv.amount_due; }
+      const interval = price && price.recurring ? price.recurring.interval_count : null;
       const next = s.current_period_end || s.billing_cycle_anchor || 0;
       const d = next ? new Date(next * 1000) : null;
       const day = d ? d.getUTCDate() : 0;
@@ -527,11 +534,11 @@ async function fetchUpcoming() {
       rows.push({
         name: (c && c.name) || "—",
         email: (c && c.email) || "",
-        plan: (s.metadata && s.metadata.plan) || "",
-        bins: (s.metadata && s.metadata.bins) || (c && c.metadata && c.metadata.bins) || "",
+        plan: (s.metadata && s.metadata.plan) || PLAN_BY_INTERVAL[interval] || "",
+        bins: (s.metadata && s.metadata.bins) || (c && c.metadata && c.metadata.bins) || (item && item.quantity ? String(item.quantity) : ""),
         next, day, onFirst: day === 1,
         alignTo: `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-01`,
-        amount: amount / 100,
+        amount: (cents || 0) / 100,
         status: s.status,
       });
     }
@@ -599,7 +606,6 @@ export const config = { maxDuration: 60 };
 // that's already there. Fields we can't derive (trash day, gate code, emptied by) are left as-is;
 // those live in Workiz and need a separate import. Safe: metadata only, no billing, no charges.
 async function backfillMeta() {
-  const PLAN_BY_INTERVAL = { 1: "monthly", 2: "bimonthly", 3: "quarterly", 6: "biannual" };
   const keep = { active: 1, trialing: 1, past_due: 1 };
   let after = "", scanned = 0, updated = 0;
   for (let guard = 0; guard < 25; guard++) {
