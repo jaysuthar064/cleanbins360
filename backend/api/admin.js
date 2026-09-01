@@ -541,6 +541,16 @@ async function fetchUpcoming() {
   return rows;
 }
 
+// CSV of just the customers NOT renewing on the 1st — the list to work through.
+function upcomingCsv(rows) {
+  const cell = (v) => { const s = String(v == null ? "" : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+  const off = rows.filter((r) => !r.onFirst && r.next);
+  const lines = ["Name,Email,Plan,Bins,Next charge,Renews on day,Amount,Suggested 1st"];
+  for (const r of off) lines.push([r.name, r.email, r.plan, r.bins, fmt(r.next), r.day, r.amount.toFixed(2), r.alignTo].map(cell).join(","));
+  return lines.join("\r\n");
+}
+
 function upcomingPage(rows, filter) {
   const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";
   const offAll = rows.filter((r) => !r.onFirst && r.next);
@@ -568,6 +578,7 @@ ${navBar("upcoming")}
   <div class="toolbar" style="gap:8px">
     ${tab("/api/admin?upcoming=1", "All (" + rows.length + ")", !offOnly)}
     ${tab("/api/admin?upcoming=offcycle", "Not on the 1st (" + offAll.length + ")", offOnly)}
+    <a class="btn" style="padding:8px 14px;text-decoration:none" href="/api/admin?upcoming=csv">Download list (CSV)</a>
     <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?upcoming=${offOnly ? "offcycle" : "1"}">Refresh</a>
   </div>
   <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Move to…</b> shifts that customer's next charge to the date shown — <b>in place, no charge now, no email</b> (they're then billed on that date). The date defaults to the 1st of their due month; adjust it before clicking if needed.</p>
@@ -1121,6 +1132,16 @@ export default async function handler(req, res) {
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   const qparam = (name) => { const m = (req.url || "").match(new RegExp("[?&]" + name + "=([^&]*)")); return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : ""; };
+
+  // Download the "not on the 1st" list as CSV
+  if (/[?&]upcoming=csv/.test(req.url || "")) {
+    try {
+      const csv = upcomingCsv(await fetchUpcoming());
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="renewals-not-on-the-1st.csv"');
+      res.statusCode = 200; return res.end(csv);
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the CSV: " + (e.message || "error"))); }
+  }
 
   // Upcoming charges view (all, or only those not renewing on the 1st)
   if (/[?&]upcoming=(1|offcycle)/.test(req.url || "")) {
