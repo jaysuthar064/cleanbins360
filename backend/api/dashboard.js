@@ -2,7 +2,7 @@ import { stripe } from "../lib/stripe.js";
 import { verifySession, getCookie } from "../lib/auth.js";
 import { siteUrl } from "../lib/site.js";
 
-const LOGO = "https://irp.cdn-website.com/3c22dabb/dms3rep/multi/360-blue-transparent.png";
+const LOGO = "https://cleanbins360.com/cdn/shop/files/logo_be226887-4946-4d75-ab23-bac0652da0d2.png?v=1784917664&width=260";
 const PLAN_NAMES = { monthly: "Monthly Cleaning", bimonthly: "Bi-Monthly Cleaning", quarterly: "Quarterly Cleaning", biannual: "Bi-Annual Cleaning", ondemand: "On Demand Cleaning" };
 const oneLineAddr = (a) => a ? [a.line1, [a.city, a.state, a.postal_code].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
 const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";

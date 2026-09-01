@@ -10,7 +10,7 @@ import { siteUrl } from "../lib/site.js";
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
 const ADMIN_PW = process.env.ADMIN_PASSWORD || "";
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const LOGO = "https://irp.cdn-website.com/3c22dabb/dms3rep/multi/360-blue-transparent.png";
+const LOGO = "https://cleanbins360.com/cdn/shop/files/logo_be226887-4946-4d75-ab23-bac0652da0d2.png?v=1784917664&width=260";
 const PLAN_BY_INTERVAL = { 1: "monthly", 2: "bimonthly", 3: "quarterly", 6: "biannual" };
 
 function ctEq(a, b) {
@@ -457,8 +457,10 @@ async function setSubscriptionDate(email, newDate) {
   const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
   const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
   if (!sub) throw new Error("That customer has no active subscription (On Demand is one-time, nothing to update).");
-  const plan = (sub.metadata && sub.metadata.plan) || (cust.metadata && cust.metadata.plan);
-  if (!plan || plan === "ondemand") throw new Error("This tool only works for recurring subscriptions.");
+  // Older customers (payment-link / manual) have no plan metadata — that's fine, an active
+  // subscription is recurring by definition. Only reject an explicit On Demand tag.
+  const plan = (sub.metadata && sub.metadata.plan) || (cust.metadata && cust.metadata.plan) || "";
+  if (plan === "ondemand") throw new Error("On Demand is a one-time service — there's no renewal to move.");
   await stripe("subscriptions/" + sub.id, "POST", { trial_end: ts, proration_behavior: "none" });
   const label = new Date(ts * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
   return { name: cust.name || email, plan, dateLabel: label };
@@ -558,7 +560,7 @@ function upcomingCsv(rows) {
   return lines.join("\r\n");
 }
 
-function upcomingPage(rows, filter) {
+function upcomingPage(rows, filter, msg, err) {
   const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";
   const offAll = rows.filter((r) => !r.onFirst && r.next);
   const offOnly = filter === "offcycle";
@@ -581,6 +583,8 @@ function upcomingPage(rows, filter) {
 ${navBar("upcoming")}
 <div class="wrap">
   <h1>Upcoming charges</h1>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
   <p class="sub">${offAll.length} of ${rows.length} active subscriptions <b>don't</b> renew on the 1st. Showing ${shown.length}, total per cycle: <b>$${total.toFixed(2)}</b>.</p>
   <div class="toolbar" style="gap:8px">
     ${tab("/api/admin?upcoming=1", "All (" + rows.length + ")", !offOnly)}
@@ -1152,7 +1156,7 @@ export default async function handler(req, res) {
   // Upcoming charges view (all, or only those not renewing on the 1st)
   if (/[?&]upcoming=(1|offcycle)/.test(req.url || "")) {
     const filter = /[?&]upcoming=offcycle/.test(req.url || "") ? "offcycle" : "all";
-    try { res.statusCode = 200; return res.end(upcomingPage(await fetchUpcoming(), filter)); }
+    try { res.statusCode = 200; return res.end(upcomingPage(await fetchUpcoming(), filter, qparam("ok"), qparam("err"))); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load upcoming charges: " + (e.message || "error"))); }
   }
 
