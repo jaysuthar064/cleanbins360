@@ -778,16 +778,23 @@ const PLAN_LABEL = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Qu
 // Find a usable card for the customer, even if their subscription was canceled: default
 // PM → any subscription's PM (incl. canceled) → any card attached to the customer → legacy source.
 async function resolveCard(cust, subs) {
-  // Only a PaymentMethod currently ATTACHED to this customer can be charged. A stored default
-  // (on the customer or a subscription) can point to a card that was later replaced/detached —
-  // charging that throws "may not be used again / attach it to a Customer first". So resolve
-  // against the live attached-cards list and never hand back a detached PM.
-  const attached = await stripe("payment_methods?customer=" + cust.id + "&type=card&limit=20");
-  const list = (attached && attached.data) || [];
-  const defaultPm = (cust.invoice_settings && cust.invoice_settings.default_payment_method) || null;
-  if (defaultPm && list.some((p) => p.id === defaultPm)) return defaultPm; // their default card, if still attached
-  if (list[0]) return list[0].id;                                          // else any attached card
-  if (cust.default_source) return cust.default_source;                     // legacy card source (older customers)
+  // Any chargeable saved payment method attached to the customer — card, Stripe Link, bank, etc.,
+  // NOT just cards (many older customers pay via Link). Verify each candidate is still attached so
+  // a stale/detached reference is skipped (charging that throws "may not be used again").
+  const idOf = (v) => (v && typeof v === "object" ? v.id : v) || null;
+  const usable = async (id) => {
+    if (!id) return false;
+    if (/^(card_|src_)/.test(String(id))) return true;                     // legacy card/source id
+    try { const p = await stripe("payment_methods/" + id); return !!(p && p.customer); } catch (e) { return false; }
+  };
+  const defId = idOf(cust.invoice_settings && cust.invoice_settings.default_payment_method);
+  if (await usable(defId)) return defId;                                   // their default (card OR Link)
+  for (const s of (subs && subs.data) || []) {                            // any subscription's PM (incl. canceled)
+    const sid = idOf(s.default_payment_method);
+    if (await usable(sid)) return sid;
+  }
+  try { const l = await stripe("payment_methods?customer=" + cust.id + "&limit=20"); if (l.data && l.data[0]) return l.data[0].id; } catch (e) {}
+  if (cust.default_source) return cust.default_source;                     // legacy source
   return null;
 }
 
