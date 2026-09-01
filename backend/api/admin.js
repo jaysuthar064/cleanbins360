@@ -480,9 +480,11 @@ async function chargeNowAlign(email) {
   const price = item && item.price;
   const interval = (price && price.recurring && price.recurring.interval_count) || 3;
   const qty = (item && item.quantity) || 1;
-  // Charge their real NEXT invoice amount (current plan price), never the old first payment.
-  let cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
-  if (cents == null) { try { const up = await stripe("invoices/upcoming?subscription=" + sub.id); cents = up && (up.total != null ? up.total : up.amount_due); } catch (e) {} }
+  // Charge their real NEXT invoice amount (current plan price) — the upcoming invoice is Stripe's
+  // source of truth. Never the old first payment or a stale/scheduled item price.
+  let cents = null;
+  try { const up = await stripe("invoices/upcoming?subscription=" + sub.id); if (up) cents = up.total != null ? up.total : up.amount_due; } catch (e) {}
+  if (cents == null) cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
   if (cents == null && sub.latest_invoice && typeof sub.latest_invoice === "object") cents = sub.latest_invoice.total;
   if (!cents || cents < 50) throw new Error("Couldn't determine this customer's charge amount — do it in Stripe.");
   const pm = await resolveCard(cust, subs);
@@ -543,49 +545,57 @@ ${navBar("route")}
 // Also flags whether it renews on the 1st and suggests an align date (the 1st of the
 // due month, but never earlier than the 1st of next month — always a future date).
 async function fetchUpcoming() {
-  const rows = [];
   const keep = { active: 1, trialing: 1, past_due: 1 };
   const now = new Date();
   const nextFirstMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1); // 1st of next month
+  // 1) gather every active subscription
+  const subsAll = [];
   let after = "";
   for (let guard = 0; guard < 25; guard++) {
-    const path = "subscriptions?status=all&limit=100&expand[]=data.customer&expand[]=data.latest_invoice" + (after ? "&starting_after=" + after : "");
-    const res = await stripe(path);
+    const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
     const data = res.data || [];
-    for (const s of data) {
-      if (!keep[s.status]) continue;
-      const c = s.customer && typeof s.customer === "object" ? s.customer : null;
-      const item = s.items && s.items.data && s.items.data[0];
-      const price = item && item.price;
-      const qty = (item && item.quantity) || 1;
-      // Amount: unit_amount × quantity when available; else the latest invoice total (older
-      // customers' prices are tiered/legacy and expose no unit_amount → would read as $0).
-      let cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
-      if (cents == null) { // tiered/legacy price → ask Stripe for the actual NEXT invoice amount (not the past one)
-        try { const up = await stripe("invoices/upcoming?subscription=" + s.id); if (up) cents = up.total != null ? up.total : up.amount_due; } catch (e) {}
-      }
-      if (cents == null && s.latest_invoice && typeof s.latest_invoice === "object") cents = s.latest_invoice.total;
-      const interval = price && price.recurring ? price.recurring.interval_count : null;
-      // current_period_end lives on the item in current API versions; the top-level field is
-      // empty, so falling back to billing_cycle_anchor showed the original (past) signup anchor.
-      const next = (item && item.current_period_end) || s.current_period_end || s.billing_cycle_anchor || 0;
-      const d = next ? new Date(next * 1000) : null;
-      const day = d ? d.getUTCDate() : 0;
-      const dueFirstMs = d ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) : 0;
-      const at = new Date(Math.max(dueFirstMs, nextFirstMs));
-      rows.push({
-        name: (c && c.name) || "—",
-        email: (c && c.email) || "",
-        plan: (s.metadata && s.metadata.plan) || PLAN_BY_INTERVAL[interval] || "",
-        bins: (s.metadata && s.metadata.bins) || (c && c.metadata && c.metadata.bins) || (item && item.quantity ? String(item.quantity) : ""),
-        next, day, onFirst: day === 1,
-        alignTo: `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-01`,
-        amount: (cents || 0) / 100,
-        status: s.status,
-      });
-    }
+    for (const s of data) if (keep[s.status]) subsAll.push(s);
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
   }
+  // 2) the real NEXT charge amount is the subscription's UPCOMING invoice (Stripe's source of truth
+  //    — reflects current plan price, scheduled changes, and tiers). Fetch in parallel batches so a
+  //    large account still loads quickly; fall back to unit_amount × qty if the preview isn't available.
+  const amountCents = async (s) => {
+    try { const up = await stripe("invoices/upcoming?subscription=" + s.id); if (up && (up.total != null || up.amount_due != null)) return up.total != null ? up.total : up.amount_due; } catch (e) {}
+    const it = s.items && s.items.data && s.items.data[0];
+    if (it && it.price && it.price.unit_amount != null) return it.price.unit_amount * ((it.quantity) || 1);
+    return 0;
+  };
+  const amounts = {};
+  for (let i = 0; i < subsAll.length; i += 12) {
+    const batch = subsAll.slice(i, i + 12);
+    const got = await Promise.all(batch.map((s) => amountCents(s)));
+    batch.forEach((s, j) => { amounts[s.id] = got[j]; });
+  }
+  // 3) build the rows
+  const rows = subsAll.map((s) => {
+    const c = s.customer && typeof s.customer === "object" ? s.customer : null;
+    const item = s.items && s.items.data && s.items.data[0];
+    const price = item && item.price;
+    const interval = price && price.recurring ? price.recurring.interval_count : null;
+    // current_period_end lives on the item in current API versions; the top-level field is empty,
+    // so falling back to billing_cycle_anchor would show the original (past) signup anchor.
+    const next = (item && item.current_period_end) || s.current_period_end || s.billing_cycle_anchor || 0;
+    const d = next ? new Date(next * 1000) : null;
+    const day = d ? d.getUTCDate() : 0;
+    const dueFirstMs = d ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) : 0;
+    const at = new Date(Math.max(dueFirstMs, nextFirstMs));
+    return {
+      name: (c && c.name) || "—",
+      email: (c && c.email) || "",
+      plan: (s.metadata && s.metadata.plan) || PLAN_BY_INTERVAL[interval] || "",
+      bins: (s.metadata && s.metadata.bins) || (c && c.metadata && c.metadata.bins) || (item && item.quantity ? String(item.quantity) : ""),
+      next, day, onFirst: day === 1,
+      alignTo: `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-01`,
+      amount: (amounts[s.id] || 0) / 100,
+      status: s.status,
+    };
+  });
   rows.sort((a, b) => (a.next || 0) - (b.next || 0));
   return rows;
 }
