@@ -241,6 +241,16 @@ ${navBar("route")}
     </form>
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Emails the customer a secure one-time link to log into their account (and set a password). Use it when someone can't find or log into their account.</p>
   </div>
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Pause or resume a subscription</h2></div>
+    <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+        <input name="email" type="email" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:240px"></label>
+      <button name="action" value="pause_sub" type="submit" class="btn" style="cursor:pointer" onclick="return confirm('Pause billing for this customer? No charges go out until you resume — their card stays on file.')">Pause</button>
+      <button name="action" value="resume_sub" type="submit" class="btn--ghost" style="padding:11px 18px;border-radius:10px;cursor:pointer">Resume</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Pauses billing — <b>no charges</b> while paused, and their card &amp; spot stay on file. The customer <b>isn't</b> notified (the subscription isn't cancelled). Resume anytime to start billing again — great for seasonal or construction breaks.</p>
+  </div>
   <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#fff8ec,#fff);border:1px solid #f0e2c4">
     <div class="daycard__h"><h2>Migration tools</h2></div>
     <p class="muted" style="font-size:.85rem;margin:0 0 14px">Bring older customers (payment-link / manual Stripe) in line with the new billing. <b>Backfill metadata</b> fills plan, bins, address &amp; source for every active subscription from Stripe data — safe, no charges. Then use the list to align anyone not renewing on the 1st.</p>
@@ -525,6 +535,31 @@ async function chargeNowAlign(email) {
   // 2) re-anchor to the 1st with no proration (cancel + recreate); first full charge lands then
   await recreateAligned(cust, sub, cents, Math.floor(anchorMs / 1000), pm);
   return { customer: cust.name || email, charged: (cents / 100).toFixed(2), renews };
+}
+
+// Pause a customer's subscription — no charges while paused, card + subscription kept on file,
+// customer NOT notified (the sub isn't cancelled). Use for seasonal / construction breaks.
+async function pauseSubscription(email) {
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
+  const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
+  if (!sub) throw new Error("That customer has no active subscription to pause.");
+  if (sub.pause_collection) throw new Error("That customer's subscription is already paused.");
+  await stripe("subscriptions/" + sub.id, "POST", { pause_collection: { behavior: "void" } });
+  return { name: cust.name || email };
+}
+
+// Resume a paused subscription — billing continues on the normal cycle.
+async function resumeSubscription(email) {
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
+  const sub = (subs.data || []).find((s) => s.pause_collection) || (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
+  if (!sub) throw new Error("That customer has no subscription to resume.");
+  if (!sub.pause_collection) throw new Error("That customer's subscription isn't paused.");
+  await stripe("subscriptions/" + sub.id, "POST", { pause_collection: "" });
+  return { name: cust.name || email };
 }
 
 // Email a customer a one-time login link (same as the "Email me a login link" button on the
@@ -1163,6 +1198,14 @@ export default async function handler(req, res) {
           const r = await chargeNowAlign(body.email);
           q = "?upcoming=offcycle&ok=" + encodeURIComponent(`${r.customer} — charged $${r.charged} today, next renewal ${r.renews} (on the 1st).`);
         }
+        else if (body.action === "pause_sub") {
+          const r = await pauseSubscription(body.email);
+          q = "?ok=" + encodeURIComponent(`${r.name} — subscription paused. No charges until you resume; card kept on file, customer not notified.`);
+        }
+        else if (body.action === "resume_sub") {
+          const r = await resumeSubscription(body.email);
+          q = "?ok=" + encodeURIComponent(`${r.name} — subscription resumed. Billing continues on their normal cycle.`);
+        }
         else if (body.action === "backfill") {
           const r = await backfillMeta();
           q = "?ok=" + encodeURIComponent(`Metadata backfilled — ${r.updated} of ${r.scanned} customers updated (plan, bins, address, source). Trash day & gate code come from Workiz and weren't touched.`);
@@ -1181,6 +1224,8 @@ export default async function handler(req, res) {
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
+        else if (body.action === "pause_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't pause the subscription.");
+        else if (body.action === "resume_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't resume the subscription.");
         else if (body.action === "backfill") q = "?err=" + encodeURIComponent(e.message || "Backfill failed.");
         else if (body.action === "switch_confirm") q = "?err=" + encodeURIComponent(e.message || "Switch failed.");
         else if (body.action === "schedule_confirm") q = "?err=" + encodeURIComponent(e.message || "Schedule failed.");
