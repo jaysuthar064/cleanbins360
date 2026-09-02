@@ -443,10 +443,41 @@ async function setSubscriptionBins(email, nBins) {
   return { name: cust.name || email, plan, bins, amount: unit / 100 };
 }
 
-// Move a current customer's next charge to a new date IN PLACE — no cancel, no customer email.
-// Unlike Schedule-a-plan (which cancels + recreates, triggering a cancellation email), this
-// just sets trial_end on the existing subscription: billing pauses until the date, then charges
-// and re-anchors to it. proration_behavior:none = nothing is charged now. Keeps plan + price.
+// The subscription's clean per-cycle price (unit_amount × qty). Tiered/legacy prices have no
+// unit_amount, so we preview the next invoice for the real amount. Never a prorated one-off.
+async function recurringCents(sub) {
+  const item = sub.items && sub.items.data && sub.items.data[0];
+  const price = item && item.price;
+  if (price && price.unit_amount != null) return price.unit_amount * ((item.quantity) || 1);
+  try { const up = await stripe("invoices/create_preview", "POST", { subscription: sub.id }); if (up) return up.total != null ? up.total : up.amount_due; } catch (e) {}
+  return null;
+}
+
+// Re-anchor a subscription to a chosen date with NO proration: cancel it and recreate an identical
+// one (same product/interval/price/qty) anchored to that date. A future billing_cycle_anchor +
+// proration_behavior:none means nothing is charged now and the first FULL charge lands on the date
+// (verified). The old sub is tagged internal_change so the webhook doesn't email a cancellation.
+async function recreateAligned(cust, sub, cents, anchorTs, pm) {
+  const item = sub.items.data[0];
+  const price = item.price;
+  const interval = (price.recurring && price.recurring.interval_count) || 3;
+  const productId = price.product && (typeof price.product === "object" ? price.product.id : price.product);
+  await stripe("subscriptions/" + sub.id, "POST", { metadata: { internal_change: "1" } });
+  await stripe("subscriptions/" + sub.id, "DELETE");
+  const meta = { source: "cleanbins360-signup" };
+  if (sub.metadata && sub.metadata.plan) meta.plan = sub.metadata.plan;
+  if (sub.metadata && sub.metadata.bins) meta.bins = sub.metadata.bins;
+  return await stripe("subscriptions", "POST", {
+    customer: cust.id,
+    items: [{ price_data: { currency: "usd", product: productId, unit_amount: cents, recurring: { interval: "month", interval_count: interval } } }],
+    billing_cycle_anchor: anchorTs, proration_behavior: "none", default_payment_method: pm,
+    metadata: meta,
+  });
+}
+
+// Move a customer's next charge to a chosen date — NO charge now, NO proration, NO customer email.
+// Re-anchors their billing to that date (cancel + recreate an identical sub); the first full charge
+// then lands on the date. Keeps their exact plan/price.
 async function setSubscriptionDate(email, newDate) {
   const m = String(newDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) throw new Error("Pick a valid date.");
@@ -456,50 +487,43 @@ async function setSubscriptionDate(email, newDate) {
   if (!cust) throw new Error("No customer found with that email.");
   const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
   const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
-  if (!sub) throw new Error("That customer has no active subscription (On Demand is one-time, nothing to update).");
-  // Older customers (payment-link / manual) have no plan metadata — that's fine, an active
-  // subscription is recurring by definition. Only reject an explicit On Demand tag.
-  const plan = (sub.metadata && sub.metadata.plan) || (cust.metadata && cust.metadata.plan) || "";
-  if (plan === "ondemand") throw new Error("On Demand is a one-time service — there's no renewal to move.");
-  await stripe("subscriptions/" + sub.id, "POST", { trial_end: ts, proration_behavior: "none" });
+  if (!sub) throw new Error("That customer has no active subscription to move.");
+  const cents = await recurringCents(sub);
+  if (!cents || cents < 50) throw new Error("Couldn't determine this customer's price — do it in Stripe.");
+  const pm = await resolveCard(cust, subs);
+  if (!pm) throw new Error("This customer has no saved payment method — add one in Stripe first.");
+  await recreateAligned(cust, sub, cents, ts, pm);
   const label = new Date(ts * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-  return { name: cust.name || email, plan, dateLabel: label };
+  return { name: cust.name || email, dateLabel: label };
 }
 
-// Charge a customer their current FULL amount today, then move their next renewal to the 1st.
-// For older customers due this cycle who should be billed now and aligned going forward. Charges
-// the real amount (price × qty, or the upcoming invoice for tiered prices) with NO proration,
-// then sets trial_end to the 1st of the month one interval out (so they bill on the 1st after).
+// Charge a customer their FULL clean price today, then re-anchor their subscription to the 1st.
+// For older customers due this cycle. Charges the full price now (no proration), then cancels +
+// recreates the sub anchored to the 1st one interval out — so the next charge is a full charge on
+// the 1st, never prorated.
 async function chargeNowAlign(email) {
   const cust = await findCustomerByEmail(String(email || "").trim());
   if (!cust) throw new Error("No customer found with that email.");
-  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10&expand[]=data.latest_invoice");
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
   const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
   if (!sub) throw new Error("That customer has no active subscription to charge.");
   const item = sub.items && sub.items.data && sub.items.data[0];
-  const price = item && item.price;
-  const interval = (price && price.recurring && price.recurring.interval_count) || 3;
-  const qty = (item && item.quantity) || 1;
-  // Charge their real NEXT invoice amount (current plan price) — the upcoming invoice is Stripe's
-  // source of truth. Never the old first payment or a stale/scheduled item price.
-  let cents = null;
-  try { const up = await stripe("invoices/create_preview", "POST", { subscription: sub.id }); if (up) cents = up.total != null ? up.total : up.amount_due; } catch (e) {}
-  if (cents == null) cents = price && price.unit_amount != null ? price.unit_amount * qty : null;
-  if (cents == null && sub.latest_invoice && typeof sub.latest_invoice === "object") cents = sub.latest_invoice.total;
+  const interval = (item && item.price && item.price.recurring && item.price.recurring.interval_count) || 3;
+  const cents = await recurringCents(sub);
   if (!cents || cents < 50) throw new Error("Couldn't determine this customer's charge amount — do it in Stripe.");
   const pm = await resolveCard(cust, subs);
-  if (!pm) throw new Error("This customer has no saved card we can charge — add one in Stripe first.");
+  if (!pm) throw new Error("This customer has no saved payment method we can charge — add one in Stripe first.");
   const now = new Date();
   const anchorMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + interval, 1, 12, 0, 0);
   const renews = new Date(anchorMs).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-  // 1) charge the full amount today (kind != first_service, so it never creates a Workiz lead)
+  // 1) charge the full price today (kind != first_service, so it never creates a Workiz lead)
   const pi = await stripe("payment_intents", "POST", {
     amount: cents, currency: "usd", customer: cust.id, payment_method: pm, confirm: true, off_session: true,
     description: "Cleaning service — aligned to the 1st", metadata: { source: "cleanbins360-signup", kind: "plan_switch" },
   });
-  if (pi.status !== "succeeded") throw new Error("The card charge didn't go through (status: " + pi.status + "). Nothing else was changed.");
-  // 2) move the subscription's next charge to the 1st, in place — no charge now, no email
-  await stripe("subscriptions/" + sub.id, "POST", { trial_end: Math.floor(anchorMs / 1000), proration_behavior: "none" });
+  if (pi.status !== "succeeded") throw new Error("The charge didn't go through (status: " + pi.status + "). Nothing else was changed.");
+  // 2) re-anchor to the 1st with no proration (cancel + recreate); first full charge lands then
+  await recreateAligned(cust, sub, cents, Math.floor(anchorMs / 1000), pm);
   return { customer: cust.name || email, charged: (cents / 100).toFixed(2), renews };
 }
 
@@ -561,9 +585,11 @@ async function fetchUpcoming() {
   //    — reflects current plan price, scheduled changes, and tiers). Fetch in parallel batches so a
   //    large account still loads quickly; fall back to unit_amount × qty if the preview isn't available.
   const amountCents = async (s) => {
-    try { const up = await stripe("invoices/create_preview", "POST", { subscription: s.id }); if (up && (up.total != null || up.amount_due != null)) return up.total != null ? up.total : up.amount_due; } catch (e) {}
+    // The clean recurring price (unit_amount × qty) — never a prorated/one-off preview total.
     const it = s.items && s.items.data && s.items.data[0];
     if (it && it.price && it.price.unit_amount != null) return it.price.unit_amount * ((it.quantity) || 1);
+    // Tiered/legacy prices have no unit_amount → preview the next invoice for the real amount.
+    try { const up = await stripe("invoices/create_preview", "POST", { subscription: s.id }); if (up && (up.total != null || up.amount_due != null)) return up.total != null ? up.total : up.amount_due; } catch (e) {}
     return 0;
   };
   const amounts = {};
