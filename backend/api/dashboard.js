@@ -1,5 +1,5 @@
 import { stripe } from "../lib/stripe.js";
-import { verifySession, getCookie } from "../lib/auth.js";
+import { verifySession, getCookie, hashPassword } from "../lib/auth.js";
 import { siteUrl } from "../lib/site.js";
 
 const LOGO = "https://cleanbins360.com/cdn/shop/files/logo_be226887-4946-4d75-ab23-bac0652da0d2.png?v=1784917664&width=260";
@@ -19,6 +19,18 @@ export default async function handler(req, res) {
   const sess = verifySession(getCookie(req, "cb_session"));
   const toLogin = () => { res.statusCode = 302; res.setHeader("Location", siteUrl("/pages/account")); return res.end(); };
   if (!sess) return toLogin();
+
+  // Set/create a password for the logged-in customer (folded in here to stay under the function
+  // limit). Magic-link customers have no password; this lets them create one for email login.
+  if (req.method === "POST") {
+    let body = req.body;
+    if (typeof body === "string") { try { body = Object.fromEntries(new URLSearchParams(body)); } catch { body = {}; } }
+    body = body || {};
+    const pw = String(body.password || "");
+    if (pw.length < 6) { res.statusCode = 302; res.setHeader("Location", "/api/dashboard?pw=short"); return res.end(); }
+    try { await stripe("customers/" + sess.cid, "POST", { metadata: { pw: hashPassword(pw) } }); } catch (e) {}
+    res.statusCode = 302; res.setHeader("Location", "/api/dashboard?pw=set"); return res.end();
+  }
 
   let c, subs = { data: [] }, charges = { data: [] }, pm = null;
   try {
@@ -57,6 +69,9 @@ export default async function handler(req, res) {
     : "Card on file";
   const first = (c.name || "there").split(" ")[0];
   const initials = ((c.name || "?").trim().split(/\s+/).map((w) => w[0] || "").slice(0, 2).join("") || "?").toUpperCase();
+  const pwSet = /[?&]pw=set/.test(req.url || "");
+  const pwShort = /[?&]pw=short/.test(req.url || "");
+  const hasPw = !!(c.metadata && c.metadata.pw);
 
   // Primary billing insight (from the first active subscription)
   const s0 = active[0];
@@ -190,6 +205,8 @@ th:last-child,td:last-child{padding-right:0}
 </div></div>
 <div class="wrap">
   <h1>Welcome back, ${esc(first)}</h1>
+  ${pwSet ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:10px;margin:0 0 18px">Password saved — you can now log in with your email and password.</div>` : ""}
+  ${pwShort ? `<div style="background:#fdecec;color:#b5402f;border:1px solid #f3c4c4;padding:11px 14px;border-radius:10px;margin:0 0 18px">Password must be at least 6 characters — please try again.</div>` : ""}
 
   <div class="panel">${primary}</div>
 
@@ -214,6 +231,14 @@ th:last-child,td:last-child{padding-right:0}
         <h3>Payment method</h3>
         <div class="pm"><span class="pm__card">${esc(cardStr)}</span></div>
         <a class="btn--link" href="/api/portal-session">Update payment method &rarr;</a>
+      </div>
+      <div class="card">
+        <h3>${hasPw ? "Change your password" : "Create a password"}</h3>
+        <form method="POST" action="/api/dashboard" style="display:flex;flex-direction:column;gap:10px">
+          <input type="password" name="password" minlength="6" placeholder="${hasPw ? "New password" : "Create a password"}" required autocomplete="new-password" style="padding:11px 12px;border:1px solid var(--bd);border-radius:10px;font:inherit">
+          <button type="submit" class="btn" style="justify-content:center">Save password</button>
+        </form>
+        <p class="muted small" style="margin:10px 0 0">${hasPw ? "Update the password you use to log in." : "Set a password so you can log in with your email next time — no link needed."}</p>
       </div>
       <div class="card">
         <h3>Refer a friend</h3>
