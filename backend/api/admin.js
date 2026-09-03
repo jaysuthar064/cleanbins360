@@ -1018,6 +1018,82 @@ ${navBar("route")}
 </div></body></html>`;
 }
 
+// Audit: every active subscription that has a coupon/discount applied — i.e. is being billed
+// LESS than full price on renewals (e.g. a first-order coupon that stuck around and reapplies).
+async function discountAudit() {
+  const keep = { active: 1, trialing: 1, past_due: 1 };
+  const couponCache = {};
+  const getCoupon = async (id) => {
+    if (!id) return null;
+    if (couponCache[id] !== undefined) return couponCache[id];
+    try { couponCache[id] = await stripe("coupons/" + id); } catch (e) { couponCache[id] = null; }
+    return couponCache[id];
+  };
+  const rows = [];
+  let after = "";
+  for (let guard = 0; guard < 25; guard++) {
+    const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer&expand[]=data.discounts" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const s of data) {
+      if (!keep[s.status]) continue;
+      const discs = Array.isArray(s.discounts) ? s.discounts : (s.discount ? [s.discount] : []);
+      if (!discs.length) continue;
+      const c = s.customer && typeof s.customer === "object" ? s.customer : null;
+      const item = s.items && s.items.data && s.items.data[0];
+      const price = item && item.price;
+      const interval = price && price.recurring ? price.recurring.interval_count : null;
+      const full = price && price.unit_amount != null ? price.unit_amount * ((item.quantity) || 1) : null;
+      let off = 0; const labels = [];
+      for (const d of discs) {
+        const cid = (d && d.source && d.source.coupon) || (d && d.coupon && (typeof d.coupon === "object" ? d.coupon.id : d.coupon));
+        const cop = (d && d.coupon && typeof d.coupon === "object") ? d.coupon : await getCoupon(cid);
+        const dur = cop && cop.duration ? " · " + cop.duration : "";
+        if (cop && cop.percent_off) { labels.push((cop.name || cid) + " (" + cop.percent_off + "% off" + dur + ")"); if (full != null) off += Math.round(full * cop.percent_off / 100); }
+        else if (cop && cop.amount_off) { labels.push((cop.name || cid) + " ($" + (cop.amount_off / 100).toFixed(2) + " off" + dur + ")"); off += cop.amount_off; }
+        else labels.push((cop && cop.name) || cid || "discount");
+      }
+      rows.push({
+        name: (c && c.name) || "—", email: (c && c.email) || "",
+        plan: (s.metadata && s.metadata.plan) || PLAN_BY_INTERVAL[interval] || "",
+        coupon: labels.join(", "),
+        full: full != null ? (full / 100).toFixed(2) : "?",
+        paying: full != null ? Math.max(0, (full - off) / 100).toFixed(2) : "?",
+      });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  return rows;
+}
+
+function discountCsv(rows) {
+  const cell = (v) => { const s = String(v == null ? "" : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const lines = ["Name,Email,Plan,Discount,Full price,Actually paying"];
+  for (const r of rows) lines.push([r.name, r.email, r.plan, r.coupon, r.full, r.paying].map(cell).join(","));
+  return lines.join("\r\n");
+}
+
+function discountPage(rows) {
+  const body = rows.map((r) => `<tr>
+    <td data-label="Customer"><b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.82rem">${esc(r.email)}</div>` : ""}</td>
+    <td data-label="Plan">${esc(r.plan) || "—"}</td>
+    <td data-label="Discount">${esc(r.coupon)}</td>
+    <td data-label="Full price" style="text-align:right">$${esc(r.full)}</td>
+    <td data-label="Actually paying" style="text-align:right"><b style="color:#b5402f">$${esc(r.paying)}</b></td>
+  </tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Discount audit — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("discounts")}
+<div class="wrap">
+  <h1>Discount audit</h1>
+  <p class="sub"><b>${rows.length}</b> active subscription${rows.length === 1 ? "" : "s"} have a coupon/discount applied — billed <b>less than full price</b> on renewals. Remove the coupon on a customer in Stripe (Subscription → •••) to restore full price.</p>
+  <div class="toolbar"><a class="btn" href="/api/admin?discounts=csv">Download CSV</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?discounts=1">Refresh</a></div>
+  <div class="daycard">
+    ${rows.length
+      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Discount</th><th style="text-align:right">Full price</th><th style="text-align:right">Actually paying</th></tr></thead><tbody>${body}</tbody></table>`
+      : `<div class="empty">No active subscriptions have a discount applied. 🎉</div>`}
+  </div>
+</div></body></html>`;
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
@@ -1026,6 +1102,7 @@ function navBar(active) {
       ${tab("/api/admin", "Route", active === "route")}
       ${tab("/api/admin?upcoming=1", "Upcoming charges", active === "upcoming")}
       ${tab("/api/admin?cards=1", "Card audit", active === "cards")}
+      ${tab("/api/admin?discounts=1", "Discount audit", active === "discounts")}
       ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
       ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
       <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a>
@@ -1318,6 +1395,20 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // Discount audit — CSV download or the summary view
+  if (/[?&]discounts=csv/.test(req.url || "")) {
+    try {
+      const csv = discountCsv(await discountAudit());
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="discount-audit.csv"');
+      res.statusCode = 200; return res.end(csv);
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the discount CSV: " + (e.message || "error"))); }
+  }
+  if (/[?&]discounts=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(discountPage(await discountAudit())); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load discount audit: " + (e.message || "error"))); }
   }
 
   // Pricing view
