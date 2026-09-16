@@ -36,13 +36,13 @@
     if (coupon.amount_off) return Math.min(price, coupon.amount_off / 100);
     return 0;
   }
-  // ---- Referral code (a person's code; separate from coupons — the two stack) ----
-  var referral = null; // { amount_off(cents), code } from /api/config?referral=
-  function referralOff() { return referral ? referral.amount_off / 100 : 0; }
+  // ---- Referral code — disabled for now (Partner Referral Program coming soon) ----
+  var referral = null;
+  function referralOff() { return 0; }
 
-  // Coupon + referral both come off the first service. Never below $0.50 (Stripe's
+  // Coupon discount off the first service. Never below $0.50 (Stripe's
   // minimum charge) — the backend applies the same floor, so the two always agree.
-  function totalOff(price) { return couponOff(price) + referralOff(); }
+  function totalOff(price) { return couponOff(price); }
   function chargeToday(pk, n) {
     var p = priceFor(pk, n);
     return Math.max(0.5, Math.round((p - totalOff(p)) * 100) / 100);
@@ -98,7 +98,7 @@
   // ---- Review block (step 4) ----
   function refreshReview() {
     var fd = new FormData(form);
-    var pk = plan(), n = bins(), price = priceFor(pk, n), off = couponOff(price), roff = referralOff();
+    var pk = plan(), n = bins(), price = priceFor(pk, n), off = couponOff(price);
     var rows = [
       ['Plan', PRICES[pk].name],
       ['Bins', n],
@@ -110,7 +110,6 @@
       ['Emptied by', fd.get('emptied_by') || '']
     ];
     if (off > 0) rows.push(['Coupon' + (coupon && coupon.code ? ' (' + coupon.code + ')' : ''), '−$' + (Math.round(off * 100) / 100)]);
-    if (roff > 0) rows.push(['Referral' + (referral && referral.code ? ' (' + referral.code + ')' : ''), '−$' + (Math.round(roff * 100) / 100)]);
     var _sched = scheduledStart();
     rows.push(_sched ? ['Charged today', '$0 — first charge ' + prettyDate(_sched)] : ['Today’s charge', '$' + chargeToday(pk, n)]);
     var el = root.querySelector('[data-review]');
@@ -163,7 +162,7 @@
             if (promoMsg) { promoMsg.className = 'promo-msg promo-msg--ok'; promoMsg.textContent = 'Coupon applied — $' + couponOff(priceFor(plan(), bins())) + ' off your first service.'; }
           } else if (promoMsg) {
             promoMsg.className = 'promo-msg promo-msg--warn';
-            promoMsg.textContent = 'That’s not a valid coupon. Have a referral code? Enter it in the Referral code field below.';
+            promoMsg.textContent = 'That’s not a valid coupon code. Please double-check and try again.';
           }
           refreshSummary();
         })
@@ -171,33 +170,9 @@
     });
   }
 
-  // ---- Referral "Apply" — confirms the code belongs to a real customer, shows the $10 ----
-  var refApply = document.getElementById('referral-apply');
-  var refInput = document.getElementById('referral-code');
-  var refMsg = document.getElementById('referral-msg');
-  if (refApply && refInput) {
-    refApply.addEventListener('click', function () {
-      var code = (refInput.value || '').trim();
-      referral = null;
-      if (!code) { if (refMsg) { refMsg.textContent = ''; refMsg.className = 'promo-msg'; } refreshSummary(); return; }
-      if (!BACKEND) return;
-      refApply.disabled = true; refApply.textContent = '…';
-      fetch(BACKEND + '/api/config?referral=' + encodeURIComponent(code))
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          refApply.disabled = false; refApply.textContent = 'Apply';
-          if (d && d.valid) {
-            referral = { amount_off: d.amount_off, code: d.code };
-            if (refMsg) { refMsg.className = 'promo-msg promo-msg--ok'; refMsg.textContent = 'Referral applied — $' + referralOff() + ' off your first service.'; }
-          } else if (refMsg) {
-            refMsg.className = 'promo-msg promo-msg--warn';
-            refMsg.textContent = 'Not a referral code. If it’s a coupon or promo code, enter it in the Coupon code box above.';
-          }
-          refreshSummary();
-        })
-        .catch(function () { refApply.disabled = false; refApply.textContent = 'Apply'; });
-    });
-  }
+  // ---- Referral "Apply" — disabled (Partner Referral Program coming soon) ----
+  // The referral input field has been removed from the form.
+  // The hidden input still sends referral_code to the backend for future use.
 
   // ---- Staff sign-up modes (hidden from the public website) ----
   //   ?phone=1            → Action 1: sign up a NEW customer (all 5 plans; creates a Workiz lead)
