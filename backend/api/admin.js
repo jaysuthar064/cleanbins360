@@ -300,6 +300,8 @@ ${navBar("route")}
         <input name="start" type="date" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"></label>
       <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Price / service <span style="font-weight:400;color:#8a93a3">(optional)</span>
         <input name="price" type="number" step="0.01" min="0.01" placeholder="standard" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:110px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#12683a;font-weight:600">One-time charge today <span style="font-weight:400;color:#358156">(optional)</span>
+        <input name="charge_today" type="number" step="0.01" min="0.01" placeholder="e.g. 50.00" style="padding:11px 12px;border:1px solid #b6e5c8;border-radius:9px;font:inherit;width:160px"></label>
       <button class="btn" type="submit" style="cursor:pointer">Preview</button>
     </form>
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Starts the plan on the date you pick — the <b>first charge happens on that date</b>, nothing today. Cancels any current subscription. Leave <b>Price / service</b> blank for the standard price, or enter a custom amount to keep a customer on a different rate.</p>
@@ -946,7 +948,7 @@ ${navBar("route")}
 // Start a customer on a recurring plan beginning on a SPECIFIC date, with NO charge now
 // (uses a trial until that date). For plan changes where the first service is later, and
 // for the existing-customer billing migration. Preview by default.
-async function schedulePlan(email, plan, nBins, startDate, customPrice, doIt) {
+async function schedulePlan(email, plan, nBins, startDate, customPrice, chargeToday, doIt) {
   if (!PLAN_LABEL[plan]) throw new Error("Pick Monthly, Bi-Monthly, Quarterly, or Bi-Annual.");
   const bins = Math.max(1, Math.min(20, parseInt(nBins, 10) || 0));
   if (!bins) throw new Error("Enter a valid bin count (1–20).");
@@ -954,6 +956,10 @@ async function schedulePlan(email, plan, nBins, startDate, customPrice, doIt) {
   if (!m) throw new Error("Pick a valid start date.");
   const startTs = Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3], 12, 0, 0) / 1000);
   if (startTs <= Math.floor(Date.now() / 1000) + 3600) throw new Error("The start date must be in the future.");
+  const hasChargeToday = chargeToday !== undefined && chargeToday !== null && String(chargeToday).trim() !== "";
+  const ctCents = hasChargeToday ? Math.round(Number(chargeToday) * 100) : 0;
+  if (hasChargeToday && (!Number.isFinite(ctCents) || ctCents < 50)) throw new Error("If charging today, amount must be at least $0.50");
+
   const cust = await findCustomerByEmail(String(email || "").trim());
   if (!cust) throw new Error("No customer found with that email.");
   const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
@@ -971,8 +977,18 @@ async function schedulePlan(email, plan, nBins, startDate, customPrice, doIt) {
   const startLabel = new Date(startTs * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 
   if (!doIt) {
-    return { customer: cust.name || email, email, plan, bins, startDate, startLabel, amount: (amount / 100).toFixed(2), custom, customPrice: custom ? String(customPrice).trim() : "", hasCurrent: !!current };
+    return { customer: cust.name || email, email, plan, bins, startDate, startLabel, amount: (amount / 100).toFixed(2), custom, customPrice: custom ? String(customPrice).trim() : "", hasCurrent: !!current, ctCents, chargeTodayStr: (ctCents / 100).toFixed(2) };
   }
+
+  // 1: Charge the customer TODAY first, if requested. If it fails, we abort before changing subs.
+  if (ctCents > 0) {
+    const pi = await stripe("payment_intents", "POST", {
+      amount: ctCents, currency: "usd", customer: cust.id, payment_method: pm, confirm: true, off_session: true,
+      description: "One-time catch-up charge", metadata: { source: "cleanbins360-signup", kind: "one_time_charge" },
+    });
+    if (pi.status !== "succeeded") throw new Error("The upfront charge failed (status: " + pi.status + "). Nothing else was changed.");
+  }
+
   if (current) { // tag internal so the webhook doesn't email the customer a cancellation notice
     await stripe("subscriptions/" + current.id, "POST", { metadata: { internal_change: "1" } });
     await stripe("subscriptions/" + current.id, "DELETE"); // safety: no old sub left to double-bill
@@ -988,7 +1004,7 @@ async function schedulePlan(email, plan, nBins, startDate, customPrice, doIt) {
     metadata: meta,
   });
   await stripe("customers/" + cust.id, "POST", { metadata: { plan, bins: String(bins) } });
-  return { customer: cust.name || email, amount: (amount / 100).toFixed(2), startLabel, subId: sub.id };
+  return { customer: cust.name || email, amount: (amount / 100).toFixed(2), startLabel, subId: sub.id, ctAmount: (ctCents / 100).toFixed(2) };
 }
 
 function schedulePreviewPage(p) {
@@ -999,10 +1015,11 @@ ${navBar("route")}
   <div class="daycard" style="padding:24px;max-width:600px">
     <p style="font-size:1.05rem;margin:0 0 14px">You're about to set up <b>${esc(p.customer)}</b> — please confirm:</p>
     <ul style="line-height:2;margin:0 0 20px;padding-left:20px">
+      ${p.ctCents > 0 ? `<li style="color:#b3261e;font-weight:600">Charge their saved card $${esc(p.chargeTodayStr)} RIGHT NOW</li>` : ""}
       ${p.hasCurrent ? "<li>Cancel their <b>current subscription</b></li>" : ""}
       <li>Start <b>${esc(PLAN_LABEL[p.plan] || p.plan)} Cleaning</b> — <b>${esc(p.bins)} bins</b></li>
-      <li><b>First charge $${esc(p.amount)} on ${esc(p.startLabel)}</b>, then every cycle after${p.custom ? ' <span class="muted">(custom price)</span>' : ""}</li>
-      <li><b>No charge today</b></li>
+      <li><b>First recurring charge $${esc(p.amount)} on ${esc(p.startLabel)}</b>, then every cycle after${p.custom ? ' <span class="muted">(custom price)</span>' : ""}</li>
+      ${p.ctCents > 0 ? "" : "<li><b>No charge today</b></li>"}
     </ul>
     <form method="POST" action="/api/admin" style="display:flex;gap:12px;align-items:center">
       <input type="hidden" name="action" value="schedule_confirm">
@@ -1011,6 +1028,7 @@ ${navBar("route")}
       <input type="hidden" name="bins" value="${esc(p.bins)}">
       <input type="hidden" name="start" value="${esc(p.startDate)}">
       <input type="hidden" name="price" value="${esc(p.customPrice)}">
+      <input type="hidden" name="charge_today" value="${esc(p.chargeTodayStr)}">
       <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; schedule</button>
       <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Cancel</a>
     </form>
@@ -1240,7 +1258,7 @@ export default async function handler(req, res) {
     }
     if (authed && body.action === "schedule_preview") {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
-      try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, false))); }
+      try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, body.charge_today, false))); }
       catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
     }
     if (authed && body.action === "login_link") {
@@ -1292,8 +1310,9 @@ export default async function handler(req, res) {
           q = "?ok=" + encodeURIComponent(`${r.customer} switched — charged $${r.charged} today, next renews ${r.renews}.`);
         }
         else if (body.action === "schedule_confirm") {
-          const r = await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, true);
-          q = "?ok=" + encodeURIComponent(`${r.customer} scheduled — first charge $${r.amount} on ${r.startLabel} (nothing charged today).`);
+          const r = await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, body.charge_today, true);
+          const ctMsg = r.ctAmount && r.ctAmount !== "0.00" ? ` They were charged $${r.ctAmount} right now.` : " (nothing charged today).";
+          q = "?ok=" + encodeURIComponent(`${r.customer} scheduled — recurring charge $${r.amount} starting ${r.startLabel}.${ctMsg}`);
         }
       } catch (e) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
