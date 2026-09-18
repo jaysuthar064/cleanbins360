@@ -572,6 +572,12 @@
   refreshSummary = function () { _origSummary(); if (paymentRequest) { try { paymentRequest.update({ total: { label: 'Clean Bins 360 — first service', amount: Math.round(chargeToday(plan(), bins()) * 100) } }); } catch (e) {} } };
 
   // init
+  var mRef = window.location.search.match(/[?&]ref=([^&]+)/);
+  if (mRef) {
+    var refInput = document.getElementById('referral-code');
+    if (refInput) refInput.value = decodeURIComponent(mRef[1]).trim().toUpperCase();
+  }
+
   refreshPlanPrices();
   refreshSummary();
 })();

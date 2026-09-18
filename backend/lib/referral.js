@@ -12,11 +12,11 @@ export function genReferralCode(name) {
   return base + rand;
 }
 
-// Find the customer who owns a referral code (the referrer).
-export async function findReferrer(code) {
+// Find a partner by their partner code.
+export async function findPartner(code) {
   if (!code) return null;
   const clean = String(code).trim().toUpperCase();
-  const q = encodeURIComponent("metadata['referral_code']:'" + clean + "'");
+  const q = encodeURIComponent("metadata['partner_code']:'" + clean + "'");
   const r = await stripe("customers/search?query=" + q + "&limit=1");
   return (r.data && r.data[0]) || null;
 }

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, resolveProduct, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail, magicLinkEmail } from "../lib/email.js";
-import { genReferralCode, findReferrer, creditReferrer, REFEREE_DISCOUNT_CENTS, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
+import { genReferralCode, findPartner } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify } from "../lib/shopify.js";
 import { hashPassword, makeMagicToken } from "../lib/auth.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
@@ -80,20 +80,19 @@ export default async function handler(req, res) {
       } catch (e) { /* not a valid coupon — ignore */ }
     }
 
-    // Referral: explicit field, or a legacy promo_code that turned out not to be a coupon.
+    // Partner Referral Program: A partner code does not give the new customer a discount.
+    // We just stamp the code in the new customer's metadata to track signups for partner payouts.
+    let partner = null;
     const referralInput = String(b.referral_code || (couponCode ? "" : (b.coupon_code ? "" : b.promo_code)) || "").trim();
-    if (referralInput && !scheduled) { // referrals don't apply to migrated customers (no first charge)
-      referrer = await findReferrer(referralInput);
-      if (referrer && existing && referrer.id === existing.id) referrer = null; // no self-referral
-      referredByCode = referralInput.toUpperCase();
+    if (referralInput && plan === "quarterly") { // Payouts are only for quarterly plans
+      partner = await findPartner(referralInput);
+      if (partner) referredByCode = referralInput.toUpperCase();
     }
-    // Coupon and referral STACK. A valid referral takes $10 off the new customer's first
-    // service; the referrer gets $10 credit after the payment succeeds (further below).
+    
     // Never discount below Stripe's minimum charge, or the PaymentIntent would fail.
     const MIN_CHARGE_CENTS = 50;
-    const referralDiscount = referrer ? REFEREE_DISCOUNT_CENTS : 0;
     const maxDiscount = Math.max(0, amount - MIN_CHARGE_CENTS);
-    const totalDiscount = Math.min(discountCents + referralDiscount, maxDiscount);
+    const totalDiscount = Math.min(discountCents, maxDiscount);
     const firstAmount = amount - totalDiscount;
     const myReferralCode = (existing && existing.metadata && existing.metadata.referral_code) || genReferralCode(b.first_name);
     // account password (for login) — hash now; keep existing if not re-supplied
@@ -137,10 +136,9 @@ export default async function handler(req, res) {
         billing_address: b.billing_same === false ? oneLineAddr(b.billing_address, b.billing_city, b.billing_zip) : "",
         coupon_code: orNone(couponCode),                                        // Stripe promo code applied (if any)
         coupon_discount: couponCode ? String(discountCents / 100) : "",
-        referral_code: myReferralCode,                                          // their OWN shareable code — NOT who referred them
-        referred_by_code: orNone(referrer ? referredByCode : ""),               // who referred THEM
-        referral_discount: referrer ? String(referralDiscount / 100) : "",
-        referred_by: referrer ? referrer.id : "",
+        referral_code: myReferralCode,                                          // their OWN shareable code
+        referred_by_code: orNone(partner ? referredByCode : ""),                // which partner referred them
+        referred_by_partner: partner ? partner.id : "",
         source: "cleanbins360-signup",
       },
     };
@@ -179,14 +177,12 @@ export default async function handler(req, res) {
     // ---- Referral reward: credit the referrer once the payment has actually succeeded ----
     // The credit is a negative customer balance, so Stripe applies it to their next invoice
     // automatically. Done after the charge so a failed signup never pays out a reward.
-    if (referrer) {
+    if (partner) {
       try {
-        const count = parseInt((referrer.metadata && referrer.metadata.referral_count) || "0", 10) + 1;
-        const earned = parseInt((referrer.metadata && referrer.metadata.referral_credit_cents) || "0", 10) + REFERRER_CREDIT_CENTS;
-        await stripe("customers/" + referrer.id, "POST", {
-          metadata: { referral_count: String(count), referral_credit_cents: String(earned) },
+        const count = parseInt((partner.metadata && partner.metadata.referral_count) || "0", 10) + 1;
+        await stripe("customers/" + partner.id, "POST", {
+          metadata: { referral_count: String(count) },
         });
-        await creditReferrer(referrer.id, REFERRER_CREDIT_CENTS, "Referral credit — " + (b.first_name || "new signup"));
       } catch (e) { /* reward failure shouldn't fail the signup */ }
     }
 
