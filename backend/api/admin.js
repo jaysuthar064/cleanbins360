@@ -481,7 +481,11 @@ async function recreateAligned(cust, sub, cents, anchorTs, pm) {
   if (sub.metadata && sub.metadata.bins) meta.bins = sub.metadata.bins;
   return await stripe("subscriptions", "POST", {
     customer: cust.id,
-    items: [{ price_data: { currency: "usd", product: productId, unit_amount: cents, recurring: { interval: "month", interval_count: interval } } }],
+    // Keep their EXACT price object and bin quantity, so invoices still read "Plan x N bins".
+    // (Flattening this to a single unit_amount lost the bin count on every re-anchored customer.)
+    items: [item.price && item.price.id
+      ? { price: item.price.id, quantity: item.quantity || 1 }
+      : { price_data: { currency: "usd", product: productId, unit_amount: cents, recurring: { interval: "month", interval_count: interval } }, quantity: 1 }],
     billing_cycle_anchor: anchorTs, proration_behavior: "none", default_payment_method: pm,
     metadata: meta,
   });
@@ -675,7 +679,9 @@ function upcomingCsv(rows) {
 
 function upcomingPage(rows, filter, msg, err) {
   const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";
-  const offAll = rows.filter((r) => !r.onFirst && r.next);
+  // Anything not clearly renewing on the 1st needs attention — including rows whose renewal date
+  // couldn't be read. Previously those were silently dropped here and counted as "fine".
+  const offAll = rows.filter((r) => !r.onFirst);
   const offOnly = filter === "offcycle";
   const shown = offOnly ? offAll : rows;
   const total = shown.reduce((s, r) => s + (r.amount || 0), 0);
@@ -1190,6 +1196,82 @@ ${navBar("partners")}
 </div></body></html>`;
 }
 
+// Full data audit: every ACTIVE customer with the details we hold, and what's wrong/missing.
+// Surfaces bin-vs-invoice-quantity mismatches, off-the-1st renewals, and missing route info
+// (trash day / address) — the fields that make a customer show as "Unspecified" on the route.
+async function dataAudit() {
+  const keep = { active: 1, trialing: 1, past_due: 1 };
+  const rows = [];
+  let after = "";
+  for (let guard = 0; guard < 25; guard++) {
+    const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const s of data) {
+      if (!keep[s.status]) continue;
+      const c = s.customer && typeof s.customer === "object" ? s.customer : null;
+      if (!c || !c.id) continue;
+      const cm = c.metadata || {}, sm = s.metadata || {};
+      const item = s.items && s.items.data && s.items.data[0];
+      const qty = (item && item.quantity) || 1;
+      const bins = sm.bins || cm.bins || "";
+      const next = (item && item.current_period_end) || s.current_period_end || s.billing_cycle_anchor || 0;
+      const d = next ? new Date(next * 1000) : null;
+      const day = d ? d.getUTCDate() : 0;
+      const trash = cm.trash_day || "";
+      const addr = cm.service_address || "";
+      const issues = [];
+      if (!bins) issues.push("no bin count on file");
+      else if (String(bins) !== String(qty)) issues.push("has " + bins + " bins but invoice shows qty " + qty);
+      if (!trash) issues.push("no trash day");
+      if (!addr) issues.push("no service address");
+      if (!next) issues.push("renewal date unreadable");
+      else if (day !== 1) issues.push("renews on the " + day + (day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"));
+      rows.push({
+        name: c.name || "—", email: c.email || "",
+        plan: sm.plan || cm.plan || "", bins: String(bins || ""), qty: String(qty),
+        renews: d ? d.toISOString().slice(0, 10) : "",
+        trash, addr, issues: issues.join("; "),
+      });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  rows.sort((a, b) => (b.issues ? 1 : 0) - (a.issues ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+  return rows;
+}
+
+function dataAuditCsv(rows) {
+  const cell = (v) => { const t = String(v == null ? "" : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const lines = ["Name,Email,Plan,Bins on file,Invoice qty,Renews,Trash day,Service address,Issues"];
+  for (const r of rows) lines.push([r.name, r.email, r.plan, r.bins, r.qty, r.renews, r.trash, r.addr, r.issues].map(cell).join(","));
+  return lines.join("\r\n");
+}
+
+function dataAuditPage(rows) {
+  const bad = rows.filter((r) => r.issues);
+  const body = rows.map((r) => `<tr>
+    <td data-label="Customer"><b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.8rem">${esc(r.email)}</div>` : ""}</td>
+    <td data-label="Plan">${esc(r.plan) || "—"}</td>
+    <td data-label="Bins">${esc(r.bins) || "—"}</td>
+    <td data-label="Invoice qty">${esc(r.qty)}</td>
+    <td data-label="Renews">${esc(r.renews) || "—"}</td>
+    <td data-label="Trash day">${esc(r.trash) || "<span class='muted'>—</span>"}</td>
+    <td data-label="Issues">${r.issues ? `<span style="color:#b5402f">${esc(r.issues)}</span>` : "<span style='color:#12683a'>OK</span>"}</td>
+  </tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Data audit — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("audit")}
+<div class="wrap">
+  <h1>Data audit</h1>
+  <p class="sub"><b>${bad.length}</b> of ${rows.length} active customers have something missing or inconsistent. Download the CSV to compare against your Workiz export.</p>
+  <div class="toolbar"><a class="btn" href="/api/admin?audit=csv">Download CSV</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Refresh</a></div>
+  <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route.</p>
+  <div class="daycard">
+    ${rows.length
+      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Invoice qty</th><th>Renews</th><th>Trash day</th><th>Issues</th></tr></thead><tbody>${body}</tbody></table>`
+      : `<div class="empty">No active customers found.</div>`}
+  </div>
+</div></body></html>`;
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
@@ -1199,6 +1281,7 @@ function navBar(active) {
       ${tab("/api/admin?upcoming=1", "Upcoming charges", active === "upcoming")}
       ${tab("/api/admin?cards=1", "Card audit", active === "cards")}
       ${tab("/api/admin?discounts=1", "Discount audit", active === "discounts")}
+      ${tab("/api/admin?audit=1", "Data audit", active === "audit")}
       ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
       ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
       ${tab("/api/admin?partners=1", "Partners", active === "partners")}
@@ -1497,6 +1580,20 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // Data audit — CSV download or the summary view
+  if (/[?&]audit=csv/.test(req.url || "")) {
+    try {
+      const csv = dataAuditCsv(await dataAudit());
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="clean-bins-data-audit.csv"');
+      res.statusCode = 200; return res.end(csv);
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the audit CSV: " + (e.message || "error"))); }
+  }
+  if (/[?&]audit=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(dataAuditPage(await dataAudit())); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the data audit: " + (e.message || "error"))); }
   }
 
   // Discount audit — CSV download or the summary view
