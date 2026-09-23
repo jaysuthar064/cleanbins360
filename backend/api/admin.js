@@ -1239,6 +1239,42 @@ async function dataAudit() {
   return rows;
 }
 
+// Repair invoice bin quantities: for customers whose invoice shows qty 1 (or the wrong count)
+// but we hold a trustworthy bin count, rebuild the line as "N bins x per-bin price". The total is
+// preserved exactly (per-bin decimal price), the billing date is untouched and NOTHING is charged
+// — proration_behavior:none. Tiered prices are left alone (they already show the right quantity).
+async function fixInvoiceQuantities() {
+  const keep = { active: 1, trialing: 1, past_due: 1 };
+  let after = "", fixed = 0, skipped = 0;
+  for (let guard = 0; guard < 25; guard++) {
+    const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const s of data) {
+      if (!keep[s.status]) continue;
+      const c = s.customer && typeof s.customer === "object" ? s.customer : null;
+      if (!c) continue;
+      const cm = c.metadata || {}, sm = s.metadata || {};
+      const item = s.items && s.items.data && s.items.data[0];
+      if (!item || !item.price) continue;
+      const bins = parseInt(sm.bins || cm.bins || "", 10);
+      const qty = item.quantity || 1;
+      if (!bins || bins < 1 || bins === qty) continue;      // nothing to fix, or no bin count on file
+      const unit = item.price.unit_amount;
+      if (unit == null) { skipped++; continue; }            // tiered price — already correct, leave it
+      const total = unit * qty;                             // their exact current charge
+      const productId = item.price.product && (typeof item.price.product === "object" ? item.price.product.id : item.price.product);
+      const interval = (item.price.recurring && item.price.recurring.interval_count) || 3;
+      await stripe("subscriptions/" + s.id, "POST", {
+        items: [{ id: item.id, quantity: bins, price_data: { currency: "usd", product: productId, unit_amount_decimal: (total / bins).toFixed(6), recurring: { interval: "month", interval_count: interval } } }],
+        proration_behavior: "none",
+      });
+      fixed++;
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  return { fixed, skipped };
+}
+
 function dataAuditCsv(rows) {
   const cell = (v) => { const t = String(v == null ? "" : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const lines = ["Name,Email,Plan,Bins on file,Invoice qty,Renews,Trash day,Service address,Issues"];
@@ -1246,7 +1282,7 @@ function dataAuditCsv(rows) {
   return lines.join("\r\n");
 }
 
-function dataAuditPage(rows) {
+function dataAuditPage(rows, msg, err) {
   const bad = rows.filter((r) => r.issues);
   const body = rows.map((r) => `<tr>
     <td data-label="Customer"><b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.8rem">${esc(r.email)}</div>` : ""}</td>
@@ -1261,8 +1297,17 @@ function dataAuditPage(rows) {
 ${navBar("audit")}
 <div class="wrap">
   <h1>Data audit</h1>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
   <p class="sub"><b>${bad.length}</b> of ${rows.length} active customers have something missing or inconsistent. Download the CSV to compare against your Workiz export.</p>
-  <div class="toolbar"><a class="btn" href="/api/admin?audit=csv">Download CSV</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Refresh</a></div>
+  <div class="toolbar" style="gap:8px;flex-wrap:wrap">
+    <a class="btn" href="/api/admin?audit=csv">Download CSV</a>
+    <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Restore bin quantities on invoices for everyone we have a bin count for? Their total stays exactly the same, billing dates are untouched, and nobody is charged.')">
+      <input type="hidden" name="action" value="fix_qty">
+      <button class="btn" type="submit" style="cursor:pointer">Fix invoice bin quantities</button>
+    </form>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Refresh</a>
+  </div>
   <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route.</p>
   <div class="daycard">
     ${rows.length
@@ -1467,6 +1512,10 @@ export default async function handler(req, res) {
           const r = await resumeSubscription(body.email);
           q = "?ok=" + encodeURIComponent(`${r.name} — subscription resumed. Billing continues on their normal cycle.`);
         }
+        else if (body.action === "fix_qty") {
+          const r = await fixInvoiceQuantities();
+          q = "?audit=1&ok=" + encodeURIComponent(`Invoice bin quantities restored for ${r.fixed} customer${r.fixed === 1 ? "" : "s"} — totals and billing dates unchanged, nobody charged.`);
+        }
         else if (body.action === "backfill") {
           const r = await backfillMeta();
           q = "?ok=" + encodeURIComponent(`Metadata backfilled — ${r.updated} of ${r.scanned} customers updated (plan, bins, address, source). Trash day & gate code come from Workiz and weren't touched.`);
@@ -1486,6 +1535,7 @@ export default async function handler(req, res) {
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
+        else if (body.action === "fix_qty") q = "?audit=1&err=" + encodeURIComponent(e.message || "Couldn't fix the invoice quantities.");
         else if (body.action === "pause_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't pause the subscription.");
         else if (body.action === "resume_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't resume the subscription.");
         else if (body.action === "backfill") q = "?err=" + encodeURIComponent(e.message || "Backfill failed.");
@@ -1592,7 +1642,7 @@ export default async function handler(req, res) {
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the audit CSV: " + (e.message || "error"))); }
   }
   if (/[?&]audit=1/.test(req.url || "")) {
-    try { res.statusCode = 200; return res.end(dataAuditPage(await dataAudit())); }
+    try { res.statusCode = 200; return res.end(dataAuditPage(await dataAudit(), qparam("ok"), qparam("err"))); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the data audit: " + (e.message || "error"))); }
   }
 
