@@ -13,6 +13,19 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 const LOGO = "https://cleanbins360.com/cdn/shop/files/logo_be226887-4946-4d75-ab23-bac0652da0d2.png?v=1784917664&width=260";
 const PLAN_BY_INTERVAL = { 1: "monthly", 2: "bimonthly", 3: "quarterly", 6: "biannual" };
 
+// The business runs in Pacific time, and so does the Stripe dashboard the owner compares against.
+// Renewal dates must be judged there, not in UTC: a charge at Oct 31 5:39pm PT is Nov 1 in UTC,
+// which made those customers read as "renews on the 1st" when they actually renew on the 31st.
+const BIZ_TZ = "America/Los_Angeles";
+const _bizParts = new Intl.DateTimeFormat("en-US", { timeZone: BIZ_TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+function bizYMD(ts) {
+  if (!ts) return null;
+  const p = {};
+  for (const x of _bizParts.formatToParts(new Date(ts * 1000))) if (x.type !== "literal") p[x.type] = x.value;
+  return { y: +p.year, m: +p.month, d: +p.day };
+}
+const bizDate = (ts, fallback) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: BIZ_TZ }) : fallback;
+
 function ctEq(a, b) {
   const ba = Buffer.from(String(a)), bb = Buffer.from(String(b));
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
@@ -611,8 +624,8 @@ ${navBar("route")}
 // due month, but never earlier than the 1st of next month — always a future date).
 async function fetchUpcoming() {
   const keep = { active: 1, trialing: 1, past_due: 1 };
-  const now = new Date();
-  const nextFirstMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1); // 1st of next month
+  const nowB = bizYMD(Math.floor(Date.now() / 1000));
+  const nextFirstMs = Date.UTC(nowB.y, nowB.m, 1, 12, 0, 0); // 1st of next month (noon UTC = early AM PT)
   // 1) gather every active subscription
   const subsAll = [];
   let after = "";
@@ -648,9 +661,9 @@ async function fetchUpcoming() {
     // current_period_end lives on the item in current API versions; the top-level field is empty,
     // so falling back to billing_cycle_anchor would show the original (past) signup anchor.
     const next = (item && item.current_period_end) || s.current_period_end || s.billing_cycle_anchor || 0;
-    const d = next ? new Date(next * 1000) : null;
-    const day = d ? d.getUTCDate() : 0;
-    const dueFirstMs = d ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) : 0;
+    const b = bizYMD(next);
+    const day = b ? b.d : 0;
+    const dueFirstMs = b ? Date.UTC(b.y, b.m - 1, 1, 12, 0, 0) : 0;
     const at = new Date(Math.max(dueFirstMs, nextFirstMs));
     return {
       name: (c && c.name) || "—",
@@ -670,7 +683,7 @@ async function fetchUpcoming() {
 // CSV of just the customers NOT renewing on the 1st — the list to work through.
 function upcomingCsv(rows) {
   const cell = (v) => { const s = String(v == null ? "" : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+  const fmt = (ts) => bizDate(ts, "");
   const off = rows.filter((r) => !r.onFirst && r.next);
   const lines = ["Name,Email,Plan,Bins,Next charge,Renews on day,Amount,Suggested 1st"];
   for (const r of off) lines.push([r.name, r.email, r.plan, r.bins, fmt(r.next), r.day, r.amount.toFixed(2), r.alignTo].map(cell).join(","));
@@ -678,7 +691,7 @@ function upcomingCsv(rows) {
 }
 
 function upcomingPage(rows, filter, msg, err) {
-  const fmt = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";
+  const fmt = (ts) => bizDate(ts, "—");
   // Anything not clearly renewing on the 1st needs attention — including rows whose renewal date
   // couldn't be read. Previously those were silently dropped here and counted as "fine".
   const offAll = rows.filter((r) => !r.onFirst);
@@ -1215,8 +1228,8 @@ async function dataAudit() {
       const qty = (item && item.quantity) || 1;
       const bins = sm.bins || cm.bins || "";
       const next = (item && item.current_period_end) || s.current_period_end || s.billing_cycle_anchor || 0;
-      const d = next ? new Date(next * 1000) : null;
-      const day = d ? d.getUTCDate() : 0;
+      const bp = bizYMD(next);
+      const day = bp ? bp.d : 0;
       const trash = cm.trash_day || "";
       const addr = cm.service_address || "";
       const issues = [];
@@ -1229,7 +1242,7 @@ async function dataAudit() {
       rows.push({
         name: c.name || "—", email: c.email || "",
         plan: sm.plan || cm.plan || "", bins: String(bins || ""), qty: String(qty),
-        renews: d ? d.toISOString().slice(0, 10) : "",
+        renews: bp ? `${bp.y}-${String(bp.m).padStart(2, "0")}-${String(bp.d).padStart(2, "0")}` : "",
         trash, addr, issues: issues.join("; "),
       });
     }
