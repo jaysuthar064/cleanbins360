@@ -8,8 +8,14 @@
     "monthly_base": 45,
     "quarterly_base": 65,
     "additional_bin": 20,
-    "ondemand_base": 125,
-    "ondemand_additional": 50
+    "ondemand_base": 135,
+    "ondemand_additional": 15,
+    "monthly_additional": 15,
+    "bimonthly_base": 55,
+    "bimonthly_additional": 15,
+    "quarterly_additional": 15,
+    "biannual_base": 115,
+    "biannual_additional": 15
   },
   "presets": {
     "Clean Bins 360": {

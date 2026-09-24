@@ -196,30 +196,21 @@
     if (startInput) startInput.addEventListener('change', function () { refreshSummary(); refreshReview(); });
   }
 
-  // ---- Custom-plan sign-up link (?plans=custom): show ONLY Bi-Monthly / Bi-Annual ----
-  // These plans are never shown on the public site. The owner shares this link (from the
-  // admin dashboard) with a customer who's agreed to one of them; they then sign up as normal.
-  var customMode = /[?&]plans=custom/.test(location.search);
+  // ---- Plan visibility ----
+  // As of the Oct 2026 pricing all five plans are public, so there is nothing left to hide.
+  // The ?plans=custom link the admin dashboard still hands out keeps working: it now simply
+  // shows the same full list rather than blanking the form.
   var hiddenCards = [].slice.call(root.querySelectorAll('[data-hidden-plan]'));
-  var publicCards = [].slice.call(root.querySelectorAll('.plan-select:not([data-hidden-plan])'));
   function setPlanShown(card, shown) {
     card.style.display = shown ? '' : 'none';
     var input = card.querySelector('input[name="plan"]');
     if (input) { input.disabled = !shown; if (!shown) input.checked = false; }
   }
-  if (customMode) {
-    publicCards.forEach(function (c) { setPlanShown(c, false); });
-    hiddenCards.forEach(function (c) { setPlanShown(c, true); });
-    var firstCustom = hiddenCards[0] && hiddenCards[0].querySelector('input[name="plan"]');
-    if (firstCustom) firstCustom.checked = true;
-    refreshPlanPrices(); refreshSummary();
-  } else if (phoneMode) {
-    // Staff sign-up (Action 1 & 2): show ALL five plans, incl. Bi-Monthly / Bi-Annual.
-    hiddenCards.forEach(function (c) { setPlanShown(c, true); });
-    refreshPlanPrices(); refreshSummary();
-  } else {
-    // Public form: keep the custom plans hidden and un-submittable.
-    hiddenCards.forEach(function (c) { setPlanShown(c, false); });
+  if (hiddenCards.length) {
+    // Defensive: if a plan is ever marked hidden again, staff links still reveal it.
+    var revealAll = phoneMode || /[?&]plans=custom/.test(location.search);
+    hiddenCards.forEach(function (c) { setPlanShown(c, revealAll); });
+    if (revealAll) { refreshPlanPrices(); refreshSummary(); }
   }
 
   // ---- Abandoned-cart: capture the lead as soon as we have an email ----

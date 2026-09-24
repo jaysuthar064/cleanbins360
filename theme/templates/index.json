@@ -124,19 +124,20 @@
         "tint": true,
         "eyebrow": "Plans & pricing",
         "heading": "Trash doesn't have to be dirty!",
-        "text": "Your first service is charged on the day you sign up; future services are billed on the 1st of your service month."
+        "text": "Your first service is charged at sign-up. Future services are billed at the start of each service period.",
+        "included_bins": 2
       },
       "blocks": {
         "p1": {
           "type": "plan",
           "settings": {
             "featured": false,
-            "title": "Monthly Cleaning Plan",
-            "frequency": "Best for staying clean year-round!",
+            "times": "12x",
+            "times_label": "PER YEAR",
+            "title": "Monthly Plan",
+            "frequency": "Keep your bins consistently clean.",
             "plan": "monthly",
-            "price": "$45",
-            "price_note": "First 2 Bins · $20 Each Additional Bin",
-            "features": "Billed monthly | 6 month minimum",
+            "payments": "12 payments/services",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -144,14 +145,13 @@
         "p2": {
           "type": "plan",
           "settings": {
-            "featured": true,
-            "badge": "Most Popular",
-            "title": "Quarterly Cleaning Plan",
-            "frequency": "Great for a seasonal refresh!",
-            "plan": "quarterly",
-            "price": "$65",
-            "price_note": "First 2 Bins · $20 Each Additional Bin",
-            "features": "Billed every 3 months | 4 quarter minimum",
+            "featured": false,
+            "times": "6x",
+            "times_label": "PER YEAR",
+            "title": "Every 2 Months",
+            "frequency": "A convenient in-between option.",
+            "plan": "bimonthly",
+            "payments": "6 payments/services",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -159,22 +159,63 @@
         "p3": {
           "type": "plan",
           "settings": {
-            "featured": false,
-            "title": "On Demand Cleaning",
-            "frequency": "No commitment, just clean!",
-            "plan": "ondemand",
-            "price": "$125",
-            "price_note": "First 2 Bins · $50 Each Additional Bin",
-            "features": "Billed once | No commitment required",
+            "featured": true,
+            "badge": "Most Popular",
+            "times": "4x",
+            "times_label": "PER YEAR",
+            "title": "Quarterly Plan",
+            "frequency": "A fresh, clean start every season.",
+            "plan": "quarterly",
+            "payments": "4 payments/services",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
+          }
+        },
+        "p4": {
+          "type": "plan",
+          "settings": {
+            "featured": false,
+            "times": "2x",
+            "times_label": "PER YEAR",
+            "title": "Twice a Year",
+            "frequency": "Keep it clean, less often.",
+            "plan": "biannual",
+            "payments": "2 payments/services",
+            "cta_label": "Sign Up",
+            "cta_url": "/pages/signup"
+          }
+        },
+        "p5": {
+          "type": "plan",
+          "settings": {
+            "featured": false,
+            "times": "1x",
+            "times_label": "ONE-TIME",
+            "title": "On Demand",
+            "frequency": "When you need it, we're here.",
+            "plan": "ondemand",
+            "payments": "1-payment/service",
+            "cta_label": "Sign Up",
+            "cta_url": "/pages/signup"
+          }
+        },
+        "p6": {
+          "type": "services",
+          "settings": {
+            "title": "More Ways We Can Help",
+            "services": "Dumpster Rental | Pressure Washing | Junk Removal",
+            "cta_label": "Inquire Now",
+            "cta_url": "/pages/contact"
           }
         }
       },
       "block_order": [
         "p1",
         "p2",
-        "p3"
+        "p3",
+        "p4",
+        "p5",
+        "p6"
       ]
     },
     "why_clean": {
