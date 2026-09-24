@@ -5,6 +5,7 @@ import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, ge
 import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 import { siteUrl } from "../lib/site.js";
+import { WORKIZ } from "../lib/workiz-data.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -1319,6 +1320,7 @@ ${navBar("audit")}
       <input type="hidden" name="action" value="fix_qty">
       <button class="btn" type="submit" style="cursor:pointer">Fix invoice bin quantities</button>
     </form>
+    <a class="btn" style="text-decoration:none" href="/api/admin?workiz=1">Workiz import &rarr;</a>
     <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Refresh</a>
   </div>
   <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route.</p>
@@ -1326,6 +1328,85 @@ ${navBar("audit")}
     ${rows.length
       ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Invoice qty</th><th>Renews</th><th>Trash day</th><th>Issues</th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">No active customers found.</div>`}
+  </div>
+</div></body></html>`;
+}
+
+// Reconcile the Workiz export against Stripe, matching on email. Fills in the route details we
+// never had on this side (trash day, bins, service address/zip) - Workiz is the operational source
+// of truth. Preview by default; only writes when apply=true. Metadata only: no billing is touched.
+async function workizSync(apply) {
+  const changes = [], notInStripe = [], noWorkiz = [];
+  const seen = new Set();
+  let after = "";
+  for (let guard = 0; guard < 40; guard++) {
+    const res = await stripe("customers?limit=100" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const c of data) {
+      const email = (c.email || "").trim().toLowerCase();
+      if (!email) continue;
+      const w = WORKIZ[email];
+      const m = c.metadata || {};
+      const isCustomer = m.signup_status === "complete" || !!m.plan;
+      if (!w) { if (isCustomer) noWorkiz.push({ name: c.name || "\u2014", email }); continue; }
+      seen.add(email);
+      const set = {};
+      if (w.d && m.trash_day !== w.d) set.trash_day = w.d;
+      if (w.b && String(m.bins || "") !== String(w.b)) set.bins = String(w.b);
+      if (w.a && m.service_address !== w.a) set.service_address = w.a;
+      if (w.z && m.service_zip !== w.z) set.service_zip = w.z;
+      if (!m.service_state) set.service_state = "CA";
+      if (w.p && !m.plan) set.plan = w.p;
+      if (!Object.keys(set).length) continue;
+      changes.push({ name: c.name || w.n || "\u2014", email, trash: set.trash_day || "", bins: set.bins || "",
+                     fields: Object.keys(set).join(", ") });
+      if (apply) await stripe("customers/" + c.id, "POST", { metadata: set });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  for (const e of Object.keys(WORKIZ)) {
+    if (seen.has(e)) continue;
+    const w = WORKIZ[e];
+    notInStripe.push({ name: w.n || "\u2014", email: e, plan: w.p || "", bins: w.b || "" });
+  }
+  return { changes, notInStripe, noWorkiz };
+}
+
+function workizPage(r, applied, err) {
+  const dash = "\u2014";
+  const rowsC = r.changes.map((x) => `<tr><td data-label="Customer"><b>${esc(x.name)}</b><div class="muted" style="font-size:.8rem">${esc(x.email)}</div></td>
+    <td data-label="Trash day">${esc(x.trash) || dash}</td><td data-label="Bins">${esc(x.bins) || dash}</td>
+    <td data-label="Fields">${esc(x.fields)}</td></tr>`).join("");
+  const rowsM = r.notInStripe.map((x) => `<tr><td data-label="Customer"><b>${esc(x.name)}</b><div class="muted" style="font-size:.8rem">${esc(x.email)}</div></td>
+    <td data-label="Plan">${esc(x.plan) || dash}</td><td data-label="Bins">${esc(x.bins) || dash}</td></tr>`).join("");
+  const rowsS = r.noWorkiz.map((x) => `<tr><td data-label="Customer"><b>${esc(x.name)}</b><div class="muted" style="font-size:.8rem">${esc(x.email)}</div></td></tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Workiz import</title><style>${PAGE_CSS}</style></head><body>
+${navBar("audit")}
+<div class="wrap">
+  <h1>Workiz import</h1>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${applied ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(applied)} Billing was not touched.</div>` : ""}
+  <p class="sub">Matches your Workiz export to Stripe by email and fills in trash day, bins, service address &amp; zip. <b>Metadata only - no billing changes, no charges, no emails.</b></p>
+  ${applied ? "" : `<div class="toolbar">
+    <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Import Workiz details into Stripe? This only fills in trash day, bins and address - no billing changes.')">
+      <input type="hidden" name="action" value="workiz_apply">
+      <button class="btn" type="submit" style="cursor:pointer">Apply import (${r.changes.length})</button>
+    </form>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Back to Data audit</a>
+  </div>`}
+  <div class="daycard">
+    <div class="daycard__h"><h2>${applied ? "Updated" : "Will update"}</h2><span class="pill">${r.changes.length}</span></div>
+    ${r.changes.length ? `<table><thead><tr><th>Customer</th><th>Trash day</th><th>Bins</th><th>Fields</th></tr></thead><tbody>${rowsC}</tbody></table>` : `<div class="empty">Everything already matches Workiz.</div>`}
+  </div>
+  <div class="daycard">
+    <div class="daycard__h"><h2>In Workiz but not in Stripe</h2><span class="pill">${r.notInStripe.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">On your route but with no Stripe customer - worth checking they are being billed.</p>
+    ${r.notInStripe.length ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th></tr></thead><tbody>${rowsM}</tbody></table>` : `<div class="empty">None.</div>`}
+  </div>
+  <div class="daycard">
+    <div class="daycard__h"><h2>In Stripe but not in Workiz</h2><span class="pill">${r.noWorkiz.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">Being billed but not found on the Workiz route (matched by email - a different email in Workiz would show here).</p>
+    ${r.noWorkiz.length ? `<table><thead><tr><th>Customer</th></tr></thead><tbody>${rowsS}</tbody></table>` : `<div class="empty">None.</div>`}
   </div>
 </div></body></html>`;
 }
@@ -1525,6 +1606,10 @@ export default async function handler(req, res) {
           const r = await resumeSubscription(body.email);
           q = "?ok=" + encodeURIComponent(`${r.name} — subscription resumed. Billing continues on their normal cycle.`);
         }
+        else if (body.action === "workiz_apply") {
+          const r = await workizSync(true);
+          q = "?workiz=1&ok=" + encodeURIComponent(`Workiz import applied — ${r.changes.length} customer(s) updated.`);
+        }
         else if (body.action === "fix_qty") {
           const r = await fixInvoiceQuantities();
           q = "?audit=1&ok=" + encodeURIComponent(`Invoice bin quantities restored for ${r.fixed} customer${r.fixed === 1 ? "" : "s"} — totals and billing dates unchanged, nobody charged.`);
@@ -1548,6 +1633,7 @@ export default async function handler(req, res) {
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
+        else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
         else if (body.action === "fix_qty") q = "?audit=1&err=" + encodeURIComponent(e.message || "Couldn't fix the invoice quantities.");
         else if (body.action === "pause_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't pause the subscription.");
         else if (body.action === "resume_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't resume the subscription.");
@@ -1643,6 +1729,12 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // Workiz import — preview of what would be filled in from the Workiz export
+  if (/[?&]workiz=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(workizPage(await workizSync(false), qparam("ok"), qparam("err"))); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the Workiz import: " + (e.message || "error"))); }
   }
 
   // Data audit — CSV download or the summary view

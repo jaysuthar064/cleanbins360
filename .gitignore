@@ -117,3 +117,7 @@ config.local.*
 # assets/**/*.psd
 # assets/**/*.ai
 # assets/**/*.zip
+
+# Raw Workiz exports (superseded by backend/lib/workiz-data.js)
+Custom client report-*.csv
+Custom Jobs Report-*.csv
