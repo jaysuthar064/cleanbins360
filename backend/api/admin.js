@@ -1296,9 +1296,12 @@ function dataAuditCsv(rows) {
   return lines.join("\r\n");
 }
 
-function dataAuditPage(rows, msg, err) {
+function dataAuditPage(rows, msg, err, only) {
   const bad = rows.filter((r) => r.issues);
-  const body = rows.map((r) => `<tr>
+  // "Show only issues" — the full list runs long and the owner works from the problem rows.
+  const shown = only ? bad : rows;
+  const qs = only ? "&amp;only=issues" : "";
+  const body = shown.map((r) => `<tr>
     <td data-label="Customer"><b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.8rem">${esc(r.email)}</div>` : ""}</td>
     <td data-label="Plan">${esc(r.plan) || "—"}</td>
     <td data-label="Bins">${esc(r.bins) || "—"}</td>
@@ -1313,21 +1316,24 @@ ${navBar("audit")}
   <h1>Data audit</h1>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
   ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
-  <p class="sub"><b>${bad.length}</b> of ${rows.length} active customers have something missing or inconsistent. Download the CSV to compare against your Workiz export.</p>
+  <p class="sub"><b>${bad.length}</b> of ${rows.length} active customers have something missing or inconsistent.${only ? " Showing only those." : " Download the CSV to compare against your Workiz export."}</p>
   <div class="toolbar" style="gap:8px;flex-wrap:wrap">
-    <a class="btn" href="/api/admin?audit=csv">Download CSV</a>
+    <a class="btn" href="/api/admin?audit=csv${qs}">Download ${only ? "issues " : ""}CSV</a>
     <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Restore bin quantities on invoices for everyone we have a bin count for? Their total stays exactly the same, billing dates are untouched, and nobody is charged.')">
       <input type="hidden" name="action" value="fix_qty">
       <button class="btn" type="submit" style="cursor:pointer">Fix invoice bin quantities</button>
     </form>
+    ${only
+      ? `<a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Show all ${rows.length}</a>`
+      : `<a class="btn" style="text-decoration:none" href="/api/admin?audit=1&amp;only=issues">Show only issues (${bad.length})</a>`}
     <a class="btn" style="text-decoration:none" href="/api/admin?workiz=1">Workiz import &rarr;</a>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Refresh</a>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1${qs}">Refresh</a>
   </div>
   <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route.</p>
   <div class="daycard">
-    ${rows.length
+    ${shown.length
       ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Invoice qty</th><th>Renews</th><th>Trash day</th><th>Issues</th></tr></thead><tbody>${body}</tbody></table>`
-      : `<div class="empty">No active customers found.</div>`}
+      : `<div class="empty">${only ? "Nothing needs attention \u2014 every active customer has a bin count, a trash day and a service address." : "No active customers found."}</div>`}
   </div>
 </div></body></html>`;
 }
@@ -1740,14 +1746,15 @@ export default async function handler(req, res) {
   // Data audit — CSV download or the summary view
   if (/[?&]audit=csv/.test(req.url || "")) {
     try {
-      const csv = dataAuditCsv(await dataAudit());
+      const all = await dataAudit();
+      const csv = dataAuditCsv(qparam("only") === "issues" ? all.filter((r) => r.issues) : all);
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", 'attachment; filename="clean-bins-data-audit.csv"');
       res.statusCode = 200; return res.end(csv);
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the audit CSV: " + (e.message || "error"))); }
   }
   if (/[?&]audit=1/.test(req.url || "")) {
-    try { res.statusCode = 200; return res.end(dataAuditPage(await dataAudit(), qparam("ok"), qparam("err"))); }
+    try { res.statusCode = 200; return res.end(dataAuditPage(await dataAudit(), qparam("ok"), qparam("err"), qparam("only") === "issues")); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the data audit: " + (e.message || "error"))); }
   }
 
