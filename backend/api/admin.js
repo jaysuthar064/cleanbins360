@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
-import { subscribeToMailchimp } from "../lib/mailchimp.js";
+import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimpReady } from "../lib/mailchimp.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken } from "../lib/auth.js";
 import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
@@ -331,7 +331,7 @@ ${navBar("route")}
 // One-time (re-runnable) backfill: push every website-signup customer's full record
 // into Mailchimp — name, phone, structured address, Customer + plan tag. Idempotent.
 async function backfillMailchimp() {
-  const planTag = { monthly: "Monthly", quarterly: "Quarterly", ondemand: "On Demand" };
+  const planTag = PLAN_TAG;
   let page = "", processed = 0, wrote = 0, skipped = 0, errs = 0;
   for (let guard = 0; guard < 12; guard++) {
     const q = "customers/search?query=" + encodeURIComponent("metadata['source']:'cleanbins360-signup'") +
@@ -1454,6 +1454,223 @@ ${navBar("audit")}
 </div></body></html>`;
 }
 
+// ---- Mailchimp segment sync -------------------------------------------------
+// Workiz tag changes never reach Mailchimp (that Zap only fires on a new signup), so the
+// audience drifts: people who cancelled still sit in the customer segment. Stripe knows the
+// truth about who is actually being billed, so we reconcile Mailchimp against Stripe.
+//
+// The contract, so the two pricing emails can be segmented with confidence:
+//   tag "Customer"  = has a LIVE recurring subscription  -> the recurring-customer email
+//   no "Customer"   = prospect, on-demand or cancelled   -> the everyone-else email
+// On-demand buyers deliberately do NOT carry "Customer": the owner groups them with
+// prospects for the pricing announcement.
+const PLAN_TAG = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Bi-Annual", ondemand: "On Demand" };
+
+// The ONLY tags this tool is ever allowed to remove. Anything the owner created by hand
+// in Mailchimp is untouchable.
+const MANAGED_TAGS = ["Customer", "Former Customer", "Monthly", "Bi-Monthly", "Quarterly", "Bi-Annual", "On Demand"];
+
+// What Stripe says each email address actually is right now.
+async function stripeTruth() {
+  const live = { active: 1, trialing: 1, past_due: 1 };
+  const truth = new Map();
+  const put = (email, val) => {
+    const e = String(email || "").trim().toLowerCase();
+    if (!e) return;
+    const cur = truth.get(e);
+    // "recurring" always wins over a weaker signal for the same address.
+    if (cur && cur.rank >= val.rank) return;
+    truth.set(e, val);
+  };
+
+  let after = "";
+  for (let guard = 0; guard < 25; guard++) {
+    const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const sub of data) {
+      const c = sub.customer && typeof sub.customer === "object" ? sub.customer : null;
+      if (!c || !c.email) continue;
+      const plan = (sub.metadata && sub.metadata.plan) || (c.metadata && c.metadata.plan) || "";
+      if (live[sub.status]) put(c.email, { kind: "recurring", plan, rank: 3, name: c.name || "" });
+      else put(c.email, { kind: "former", plan, rank: 1, name: c.name || "" });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+
+  after = "";
+  for (let guard = 0; guard < 25; guard++) {
+    const res = await stripe("customers?limit=100" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const c of data) {
+      if (!c.email) continue;
+      const m = c.metadata || {};
+      if (m.plan === "ondemand" && m.signup_status === "complete") {
+        put(c.email, { kind: "ondemand", plan: "ondemand", rank: 2, name: c.name || "" });
+      }
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  return truth;
+}
+
+// The tags a given Stripe status should end up with.
+function desiredTags(t) {
+  if (!t) return { add: [], drop: [] };
+  if (t.kind === "recurring") {
+    const tag = PLAN_TAG[t.plan];
+    return { add: ["Customer"].concat(tag ? [tag] : []), drop: ["Former Customer"] };
+  }
+  if (t.kind === "ondemand") return { add: ["On Demand"], drop: ["Customer"] };
+  return { add: ["Former Customer"], drop: ["Customer"] };   // cancelled
+}
+
+async function mailchimpAudit() {
+  if (!mailchimpReady()) throw new Error("Mailchimp isn't configured \u2014 MAILCHIMP_API_KEY and MAILCHIMP_LIST_ID need to be set in Vercel.");
+  const members = await listMailchimpMembers();
+  const truth = await stripeTruth();
+
+  const changes = [], notInMailchimp = [], skippedUnsub = [];
+  const seen = new Set();
+  let already = 0;
+
+  for (const m of members) {
+    if (!m.email) continue;
+    seen.add(m.email);
+    // Never touch anyone who opted out or bounced.
+    if (m.status !== "subscribed") {
+      if (truth.get(m.email)) skippedUnsub.push({ email: m.email, status: m.status });
+      continue;
+    }
+    const t = truth.get(m.email);
+    if (!t) continue;                       // pure prospect / popup lead: leave alone
+    const want = desiredTags(t);
+    const has = new Set(m.tags);
+
+    const add = want.add.filter((x) => !has.has(x));
+    // Only ever strip tags we manage, and only ones that aren't wanted now.
+    const keep = new Set(want.add);
+    const remove = m.tags.filter((x) => MANAGED_TAGS.includes(x) && !keep.has(x));
+
+    if (!add.length && !remove.length) { already++; continue; }
+    changes.push({
+      email: m.email,
+      name: (m.fname + " " + m.lname).trim() || t.name || "\u2014",
+      kind: t.kind,
+      current: m.tags.join(", ") || "\u2014",
+      add, remove,
+    });
+  }
+
+  for (const [email, t] of truth) {
+    if (!seen.has(email)) notInMailchimp.push({ email, name: t.name || "\u2014", kind: t.kind });
+  }
+
+  changes.sort((a, b) => a.kind.localeCompare(b.kind) || a.email.localeCompare(b.email));
+  return { changes, notInMailchimp, skippedUnsub, already, totalMembers: members.length };
+}
+
+// Apply for one address. Tags only \u2014 see setMailchimpTags for why this can't unsubscribe anyone.
+async function applyMailchimpOne(email) {
+  const r = await mailchimpAudit();
+  const row = r.changes.find((x) => x.email === String(email || "").trim().toLowerCase());
+  if (!row) return { msg: "Nothing to change for " + email + " \u2014 their tags already match Stripe." };
+  await setMailchimpTags(row.email, row.add, row.remove);
+  const bits = [];
+  if (row.add.length) bits.push("added " + row.add.join(", "));
+  if (row.remove.length) bits.push("removed " + row.remove.join(", "));
+  return { msg: (row.name || row.email) + " \u2014 " + bits.join("; ") + "." };
+}
+
+// Runs inside a 60s function, so stop with time to spare and report what's left. Tag writes
+// are idempotent, so running it again simply picks up the remainder.
+async function applyMailchimpAll() {
+  const started = Date.now();
+  const r = await mailchimpAudit();
+  let done = 0, errs = 0, remaining = 0;
+  for (const row of r.changes) {
+    if (Date.now() - started > 40000) { remaining = r.changes.length - done - errs; break; }
+    try { await setMailchimpTags(row.email, row.add, row.remove); done++; }
+    catch (e) { errs++; }
+  }
+  return { done, errs, remaining, total: r.changes.length };
+}
+
+function mailchimpPage(r, msg, err) {
+  const dash = "\u2014";
+  const pill = (t, colour) => `<span style="display:inline-block;background:${colour};border-radius:20px;padding:2px 9px;font-size:.74rem;margin:1px 2px 1px 0;white-space:nowrap">${esc(t)}</span>`;
+  const kindLabel = { recurring: "Active recurring", ondemand: "On demand", former: "Cancelled" };
+
+  const rows = r.changes.map((x) => `<tr>
+    <td data-label="Customer"><b>${esc(x.name)}</b><div class="muted" style="font-size:.8rem">${esc(x.email)}</div></td>
+    <td data-label="In Stripe">${esc(kindLabel[x.kind] || x.kind)}</td>
+    <td data-label="Tags now"><span class="muted" style="font-size:.8rem">${esc(x.current)}</span></td>
+    <td data-label="Change">${x.add.map((t) => pill("+ " + t, "#e7f7ed")).join("")}${x.remove.map((t) => pill("\u2212 " + t, "#fdecea")).join("")}</td>
+    <td data-label="Apply"><form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Update this one person\\'s tags in Mailchimp? Tags only \u2014 nobody is unsubscribed or deleted.')">
+      <input type="hidden" name="action" value="mc_one">
+      <input type="hidden" name="email" value="${esc(x.email)}">
+      <button class="btn" type="submit" style="cursor:pointer;padding:6px 13px;font-size:.78rem">Apply</button>
+    </form></td>
+  </tr>`).join("");
+
+  const missing = r.notInMailchimp.map((x) => `<tr>
+    <td data-label="Customer"><b>${esc(x.name)}</b><div class="muted" style="font-size:.8rem">${esc(x.email)}</div></td>
+    <td data-label="In Stripe">${esc(kindLabel[x.kind] || x.kind)}</td></tr>`).join("");
+
+  const unsub = r.skippedUnsub.map((x) => `<tr>
+    <td data-label="Email">${esc(x.email)}</td><td data-label="Status">${esc(x.status)}</td></tr>`).join("");
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Mailchimp sync</title><style>${PAGE_CSS}</style></head><body>
+${navBar("mailchimp")}
+<div class="wrap">
+  <h1>Mailchimp sync</h1>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+
+  <p class="sub">Compares your Mailchimp audience against Stripe and fixes the tags, so each pricing email reaches the right people.</p>
+
+  <div class="daycard" style="background:#f7faff">
+    <div class="daycard__h"><h2>How the segments work</h2></div>
+    <p style="margin:0 0 8px"><b>Tag <code>Customer</code></b> = has a live recurring subscription right now. Segment the <b>current-customer</b> email on this tag.</p>
+    <p style="margin:0 0 8px"><b>Everyone without <code>Customer</code></b> = prospects, on-demand buyers and people who cancelled. Segment the <b>prospective-customer</b> email on "does not have" this tag.</p>
+    <p class="muted" style="margin:0;font-size:.85rem">Someone who cancels loses <code>Customer</code> and gains <code>Former Customer</code>, which is what moves them back into the prospect email automatically.</p>
+  </div>
+
+  <p class="muted" style="font-size:.84rem;margin:0 0 14px">
+    <b>What this can and cannot do.</b> It only adds and removes these tags: ${MANAGED_TAGS.map((t) => "<code>" + t + "</code>").join(", ")}.
+    Tags you created yourself are never touched. It cannot unsubscribe, archive or delete anyone, and it never changes anyone's subscription status.
+    People who already unsubscribed are skipped entirely.
+  </p>
+
+  <div class="toolbar" style="gap:8px;flex-wrap:wrap">
+    <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Update tags for all ${r.changes.length} people shown? Tags only \u2014 nobody is unsubscribed or deleted.')">
+      <input type="hidden" name="action" value="mc_apply">
+      <button class="btn" type="submit" style="cursor:pointer"${r.changes.length ? "" : " disabled"}>Apply all (${r.changes.length})</button>
+    </form>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?mailchimp=1">Refresh</a>
+  </div>
+
+  <div class="daycard">
+    <div class="daycard__h"><h2>Tags to fix</h2><span class="pill">${r.changes.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">${r.already} already correct, out of ${r.totalMembers} people in the audience.</p>
+    ${r.changes.length
+      ? `<table><thead><tr><th>Customer</th><th>In Stripe</th><th>Tags now</th><th>Change</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<div class="empty">Every tag already matches Stripe. Your segments are correct.</div>`}
+  </div>
+
+  <div class="daycard">
+    <div class="daycard__h"><h2>In Stripe but not in Mailchimp</h2><span class="pill">${r.notInMailchimp.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">These people will not receive either email. They are not added automatically \u2014 adding someone who never opted in is your call.</p>
+    ${r.notInMailchimp.length ? `<table><thead><tr><th>Customer</th><th>In Stripe</th></tr></thead><tbody>${missing}</tbody></table>` : `<div class="empty">None.</div>`}
+  </div>
+
+  ${r.skippedUnsub.length ? `<div class="daycard">
+    <div class="daycard__h"><h2>Skipped \u2014 not subscribed</h2><span class="pill">${r.skippedUnsub.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">Customers who unsubscribed or bounced. Left completely alone.</p>
+    <table><thead><tr><th>Email</th><th>Status</th></tr></thead><tbody>${unsub}</tbody></table>
+  </div>` : ""}
+</div></body></html>`;
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
@@ -1465,6 +1682,7 @@ function navBar(active) {
       ${tab("/api/admin?discounts=1", "Discount audit", active === "discounts")}
       ${tab("/api/admin?audit=1", "Data audit", active === "audit")}
       ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
+      ${tab("/api/admin?mailchimp=1", "Mailchimp", active === "mailchimp")}
       ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
       ${tab("/api/admin?partners=1", "Partners", active === "partners")}
       <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a>
@@ -1653,6 +1871,14 @@ export default async function handler(req, res) {
           const r = await workizSync(true);
           q = "?workiz=1&ok=" + encodeURIComponent(`Workiz import applied — ${r.changes.length} customer(s) updated.`);
         }
+        else if (body.action === "mc_one") {
+          const r = await applyMailchimpOne(body.email);
+          q = "?mailchimp=1&ok=" + encodeURIComponent(r.msg);
+        }
+        else if (body.action === "mc_apply") {
+          const r = await applyMailchimpAll();
+          q = "?mailchimp=1&ok=" + encodeURIComponent(`Mailchimp tags updated for ${r.done} of ${r.total} people${r.errs ? ` (${r.errs} failed)` : ""}${r.remaining ? ` — ${r.remaining} left, click Apply all again to finish` : ""}. Nobody was unsubscribed.`);
+        }
         else if (body.action === "workiz_one") {
           const r = await workizOne(body.cust);
           q = "?audit=1" + (body.only === "issues" ? "&only=issues" : "") + "&ok=" + encodeURIComponent(r.msg);
@@ -1681,6 +1907,8 @@ export default async function handler(req, res) {
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
+        else if (body.action === "mc_one") q = "?mailchimp=1&err=" + encodeURIComponent(e.message || "Couldn't update that person in Mailchimp.");
+        else if (body.action === "mc_apply") q = "?mailchimp=1&err=" + encodeURIComponent(e.message || "Couldn't apply the Mailchimp sync.");
         else if (body.action === "workiz_one") q = "?audit=1" + (body.only === "issues" ? "&only=issues" : "") + "&err=" + encodeURIComponent(e.message || "Couldn't import that customer from Workiz.");
         else if (body.action === "fix_qty") q = "?audit=1&err=" + encodeURIComponent(e.message || "Couldn't fix the invoice quantities.");
         else if (body.action === "pause_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't pause the subscription.");
@@ -1777,6 +2005,12 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // Mailchimp sync — read-only preview of the tag changes
+  if (/[?&]mailchimp=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(mailchimpPage(await mailchimpAudit(), qparam("ok"), qparam("err"))); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the Mailchimp sync: " + (e.message || "error"))); }
   }
 
   // Workiz import — preview of what would be filled in from the Workiz export
