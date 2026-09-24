@@ -1233,6 +1233,8 @@ async function dataAudit() {
       const day = bp ? bp.d : 0;
       const trash = cm.trash_day || "";
       const addr = cm.service_address || "";
+      const w = WORKIZ[(c.email || "").trim().toLowerCase()];
+      const wset = workizSetFor(cm, w);
       const issues = [];
       if (!bins) issues.push("no bin count on file");
       else if (String(bins) !== String(qty)) issues.push("has " + bins + " bins but invoice shows qty " + qty);
@@ -1241,6 +1243,7 @@ async function dataAudit() {
       if (!next) issues.push("renewal date unreadable");
       else if (day !== 1) issues.push("renews on the " + day + (day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"));
       rows.push({
+        id: c.id, inWorkiz: !!w, fix: Object.keys(wset).join(", "),
         name: c.name || "—", email: c.email || "",
         plan: sm.plan || cm.plan || "", bins: String(bins || ""), qty: String(qty),
         renews: bp ? `${bp.y}-${String(bp.m).padStart(2, "0")}-${String(bp.d).padStart(2, "0")}` : "",
@@ -1291,8 +1294,8 @@ async function fixInvoiceQuantities() {
 
 function dataAuditCsv(rows) {
   const cell = (v) => { const t = String(v == null ? "" : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const lines = ["Name,Email,Plan,Bins on file,Invoice qty,Renews,Trash day,Service address,Issues"];
-  for (const r of rows) lines.push([r.name, r.email, r.plan, r.bins, r.qty, r.renews, r.trash, r.addr, r.issues].map(cell).join(","));
+  const lines = ["Name,Email,Plan,Bins on file,Invoice qty,Renews,Trash day,Service address,Issues,Workiz can fill"];
+  for (const r of rows) lines.push([r.name, r.email, r.plan, r.bins, r.qty, r.renews, r.trash, r.addr, r.issues, r.fix].map(cell).join(","));
   return lines.join("\r\n");
 }
 
@@ -1309,6 +1312,17 @@ function dataAuditPage(rows, msg, err, only) {
     <td data-label="Renews">${esc(r.renews) || "—"}</td>
     <td data-label="Trash day">${esc(r.trash) || "<span class='muted'>—</span>"}</td>
     <td data-label="Issues">${r.issues ? `<span style="color:#b5402f">${esc(r.issues)}</span>` : "<span style='color:#12683a'>OK</span>"}</td>
+    <td data-label="Workiz">${r.fix
+      ? `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Fill this customer in from Workiz? Route details only \u2014 no billing changes, no charge, no email.')">
+          <input type="hidden" name="action" value="workiz_one">
+          <input type="hidden" name="cust" value="${esc(r.id)}">
+          <input type="hidden" name="only" value="${only ? "issues" : ""}">
+          <button class="btn" type="submit" style="cursor:pointer;padding:6px 13px;font-size:.78rem">Import</button>
+        </form>
+        <div class="muted" style="font-size:.72rem;margin-top:4px">${esc(r.fix)}</div>`
+      : r.inWorkiz
+        ? `<span class="muted" style="font-size:.78rem">matches</span>`
+        : `<span class="muted" style="font-size:.78rem">not in Workiz</span>`}</td>
   </tr>`).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Data audit — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
 ${navBar("audit")}
@@ -1329,13 +1343,42 @@ ${navBar("audit")}
     <a class="btn" style="text-decoration:none" href="/api/admin?workiz=1">Workiz import &rarr;</a>
     <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1${qs}">Refresh</a>
   </div>
-  <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route.</p>
+  <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route. The <b>Workiz</b> column imports that one person only — do a couple, check them in Stripe, then use the bulk import once you trust it.</p>
   <div class="daycard">
     ${shown.length
-      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Invoice qty</th><th>Renews</th><th>Trash day</th><th>Issues</th></tr></thead><tbody>${body}</tbody></table>`
+      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Invoice qty</th><th>Renews</th><th>Trash day</th><th>Issues</th><th>Workiz</th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">${only ? "Nothing needs attention \u2014 every active customer has a bin count, a trash day and a service address." : "No active customers found."}</div>`}
   </div>
 </div></body></html>`;
+}
+
+// What the Workiz export would fill in for one customer, given what Stripe already holds.
+// Shared by the bulk import, the per-customer Import button and the audit preview, so the
+// button always writes exactly what the audit row said it would.
+function workizSetFor(meta, w) {
+  const m = meta || {}, set = {};
+  if (!w) return set;
+  if (w.d && m.trash_day !== w.d) set.trash_day = w.d;
+  if (w.b && String(m.bins || "") !== String(w.b)) set.bins = String(w.b);
+  if (w.a && m.service_address !== w.a) set.service_address = w.a;
+  if (w.z && m.service_zip !== w.z) set.service_zip = w.z;
+  if (!m.service_state) set.service_state = "CA";
+  if (w.p && !m.plan) set.plan = w.p;
+  return set;
+}
+
+// Fill one customer in from Workiz. The safe way to work through the audit: do a person,
+// look at them in Stripe, then do the next. Metadata only, same as the bulk import.
+async function workizOne(customerId) {
+  const c = await stripe("customers/" + customerId);
+  const w = WORKIZ[(c.email || "").trim().toLowerCase()];
+  const who = c.name || c.email || "That customer";
+  if (!w) return { who, fields: "", msg: who + " isn't in the Workiz export \u2014 nothing to import." };
+  const set = workizSetFor(c.metadata, w);
+  const fields = Object.keys(set);
+  if (!fields.length) return { who, fields: "", msg: who + " already matches Workiz \u2014 nothing to change." };
+  await stripe("customers/" + c.id, "POST", { metadata: set });
+  return { who, fields: fields.join(", "), msg: who + " \u2014 filled in " + fields.join(", ") + " from Workiz. No billing changes." };
 }
 
 // Reconcile the Workiz export against Stripe, matching on email. Fills in the route details we
@@ -1356,13 +1399,7 @@ async function workizSync(apply) {
       const isCustomer = m.signup_status === "complete" || !!m.plan;
       if (!w) { if (isCustomer) noWorkiz.push({ name: c.name || "\u2014", email }); continue; }
       seen.add(email);
-      const set = {};
-      if (w.d && m.trash_day !== w.d) set.trash_day = w.d;
-      if (w.b && String(m.bins || "") !== String(w.b)) set.bins = String(w.b);
-      if (w.a && m.service_address !== w.a) set.service_address = w.a;
-      if (w.z && m.service_zip !== w.z) set.service_zip = w.z;
-      if (!m.service_state) set.service_state = "CA";
-      if (w.p && !m.plan) set.plan = w.p;
+      const set = workizSetFor(m, w);
       if (!Object.keys(set).length) continue;
       changes.push({ name: c.name || w.n || "\u2014", email, trash: set.trash_day || "", bins: set.bins || "",
                      fields: Object.keys(set).join(", ") });
@@ -1616,6 +1653,10 @@ export default async function handler(req, res) {
           const r = await workizSync(true);
           q = "?workiz=1&ok=" + encodeURIComponent(`Workiz import applied — ${r.changes.length} customer(s) updated.`);
         }
+        else if (body.action === "workiz_one") {
+          const r = await workizOne(body.cust);
+          q = "?audit=1" + (body.only === "issues" ? "&only=issues" : "") + "&ok=" + encodeURIComponent(r.msg);
+        }
         else if (body.action === "fix_qty") {
           const r = await fixInvoiceQuantities();
           q = "?audit=1&ok=" + encodeURIComponent(`Invoice bin quantities restored for ${r.fixed} customer${r.fixed === 1 ? "" : "s"} — totals and billing dates unchanged, nobody charged.`);
@@ -1640,6 +1681,7 @@ export default async function handler(req, res) {
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
+        else if (body.action === "workiz_one") q = "?audit=1" + (body.only === "issues" ? "&only=issues" : "") + "&err=" + encodeURIComponent(e.message || "Couldn't import that customer from Workiz.");
         else if (body.action === "fix_qty") q = "?audit=1&err=" + encodeURIComponent(e.message || "Couldn't fix the invoice quantities.");
         else if (body.action === "pause_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't pause the subscription.");
         else if (body.action === "resume_sub") q = "?err=" + encodeURIComponent(e.message || "Couldn't resume the subscription.");
