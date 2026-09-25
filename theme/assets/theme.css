@@ -276,8 +276,14 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .hero__media { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
 .hero__media img, .hero__media video { width: 100%; height: 100%; object-fit: cover; }
 .hero__overlay { position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,.3)); }
-.hero__content { position: relative; color: #fff; max-width: 720px; padding: 48px 24px; margin: 0 auto; text-align: center; }
-.hero__content h1 { color: #fff; }
+/* The headline has to sit on ONE line, so the box is wide enough to hold it and the
+   type scales with the viewport instead of wrapping. The paragraph keeps its own
+   narrower measure below. */
+.hero__content { position: relative; color: #fff; max-width: 1120px; padding: 48px 24px; margin: 0 auto; text-align: center; }
+.hero__content h1 { color: #fff; white-space: nowrap; font-size: clamp(1.15rem, 5.2vw, 3.9rem); }
+/* Below this the line would have to shrink past readable, so let it wrap rather than
+   push a horizontal scrollbar onto the page. */
+@media (max-width: 400px) { .hero__content h1 { white-space: normal; font-size: clamp(1.6rem, 8vw, 2.1rem); } }
 .hero__content p { color: rgba(255,255,255,.92); font-size: 1.15rem; max-width: 560px; margin-left: auto; margin-right: auto; }
 .hero__content .eyebrow { display: block; margin-bottom: 8px; }
 
