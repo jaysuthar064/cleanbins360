@@ -332,16 +332,21 @@
   root.querySelectorAll('[data-bins]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var input = document.getElementById('bin-count');
-      var min = plan() === 'ondemand' ? 2 : 1;
+      var min = 2;   // every plan includes 2 bins, so 1 would cost the same as 2
       var v = (parseInt(input.value, 10) || 2) + parseInt(btn.getAttribute('data-bins'), 10);
       input.value = Math.max(min, Math.min(20, v));
       refreshPlanPrices(); refreshSummary();
     });
   });
+  // The browser restores the previous value on a back/reload, so normalise it on load too.
+  (function () {
+    var input = document.getElementById('bin-count');
+    if (input && (parseInt(input.value, 10) || 0) < 2) input.value = 2;
+  }());
   form.querySelectorAll('input[name="plan"]').forEach(function (r) {
     r.addEventListener('change', function () {
       var input = document.getElementById('bin-count');
-      if (plan() === 'ondemand' && (parseInt(input.value, 10) || 2) < 2) input.value = 2;
+      if ((parseInt(input.value, 10) || 2) < 2) input.value = 2;
       refreshPlanPrices(); refreshSummary();
     });
   });

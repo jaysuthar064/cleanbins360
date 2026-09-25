@@ -137,7 +137,7 @@
             "title": "Monthly Plan",
             "frequency": "Keep your bins consistently clean.",
             "plan": "monthly",
-            "payments": "12 payments/services",
+            "payments": "12 service minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -151,7 +151,7 @@
             "title": "Every 2 Months",
             "frequency": "A convenient in-between option.",
             "plan": "bimonthly",
-            "payments": "6 payments/services",
+            "payments": "6 service minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -166,7 +166,7 @@
             "title": "Quarterly Plan",
             "frequency": "A fresh, clean start every season.",
             "plan": "quarterly",
-            "payments": "4 payments/services",
+            "payments": "4 service minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -180,7 +180,7 @@
             "title": "Twice a Year",
             "frequency": "Keep it clean, less often.",
             "plan": "biannual",
-            "payments": "2 payments/services",
+            "payments": "2 service minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -194,7 +194,7 @@
             "title": "On Demand",
             "frequency": "When you need it, we're here.",
             "plan": "ondemand",
-            "payments": "1-payment/service",
+            "payments": "1 service minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -203,9 +203,17 @@
           "type": "services",
           "settings": {
             "title": "More Ways We Can Help",
-            "services": "Dumpster Rental | Pressure Washing | Junk Removal",
             "cta_label": "Inquire Now",
-            "cta_url": "/pages/contact"
+            "cta_url": "/pages/contact-us",
+            "svc1_label": "Dumpster Rental",
+            "svc1_url": "/pages/dumpster-rentals",
+            "svc1_image": "service-dumpster.png",
+            "svc2_label": "Pressure Washing",
+            "svc2_url": "/pages/pressure-washing",
+            "svc2_image": "service-pressure.jpg",
+            "svc3_label": "Junk Removal",
+            "svc3_url": "/pages/junk-removal",
+            "svc3_image": "service-junk.jpg"
           }
         }
       },
@@ -284,7 +292,7 @@
         "eyebrow": "Eco-friendly",
         "heading": "Sanitized, Deodorized, Looking Like New",
         "text": "Eco-friendly, curbside cleaning that leaves your bins sanitized, deodorized, and looking like new — using high-pressure, 200°F water with zero harsh chemicals.",
-        "cta_label": "See Our Process",
+        "cta_label": "Learn More",
         "cta_url": "/pages/residential-trash-bin-cleaning"
       }
     },

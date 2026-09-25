@@ -302,7 +302,7 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .plan-card { padding: 32px 26px; text-align: center; position: relative; overflow: visible; display: flex; flex-direction: column; }
 .plan-card--featured { border-color: var(--color-blue); border-width: 2px; }
 .plan-card__badge { position: absolute; top: -13px; left: 50%; transform: translateX(-50%); background: var(--pop-yellow); color: #1a1a1a; font-weight: 600; font-size: .75rem; padding: 5px 14px; border-radius: var(--radius-pill); white-space: nowrap; }
-.plan-card__price { font-size: 2.6rem; font-weight: 600; color: var(--color-blue); margin: 4px 0 0; }
+.plan-card__price { font-size: 3.05rem; font-weight: 700; color: var(--color-blue); margin: 6px 0 0; white-space: nowrap; letter-spacing: -.01em; }
 .plan-card__meta { font-size: .85rem; margin-bottom: 14px; }
 .plan-card__list { list-style: none; padding: 0; margin: 0 0 22px; text-align: center; }
 .plan-card__list li { padding: 6px 0; border-bottom: 1px dashed var(--color-border); color: var(--color-text-soft); font-size: .95rem; }
@@ -313,23 +313,30 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .plan-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; align-items: stretch; }
 
 /* The "12x PER YEAR" circle from the flyer. */
-.plan-card__freq { width: 104px; height: 104px; border-radius: 50%; background: var(--pop-sky, #e8f1fd); display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 4px auto 16px; }
-.plan-card__freq-num { font-size: 2.05rem; font-weight: 700; color: var(--color-blue); line-height: 1; }
-.plan-card__freq-label { font-size: .6rem; font-weight: 700; letter-spacing: .09em; color: var(--color-blue); margin-top: 4px; }
-.plan-card__tagline { font-size: .95rem; color: var(--color-text-soft); margin: 0 0 6px; min-height: 44px; }
-.plan-card__includes { font-weight: 700; margin: 2px 0 0; font-size: .95rem; }
-.plan-card__addl { font-size: .9rem; color: var(--color-text-soft); margin: 2px 0 0; }
-.plan-card__payments { font-size: .85rem; color: var(--color-text-soft); margin: 10px 0 20px; }
+.plan-card__freq { width: 118px; height: 118px; border-radius: 50%; background: var(--pop-sky, #e8f1fd); display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 4px auto 16px; }
+.plan-card__freq-num { font-size: 2.35rem; font-weight: 700; color: var(--color-blue); line-height: 1; }
+.plan-card__freq-label { font-size: .82rem; font-weight: 700; letter-spacing: .06em; color: var(--color-blue); margin-top: 5px; white-space: nowrap; }
+.plan-card h3 { font-size: 1.52rem; margin-bottom: 6px; white-space: nowrap; }
+.plan-card__tagline { font-size: 1.02rem; color: var(--color-text-soft); margin: 0 0 8px; min-height: 52px; }
+.plan-card__includes { font-weight: 700; margin: 4px 0 0; font-size: 1.12rem; white-space: nowrap; }
+.plan-card__addl { font-size: 1rem; color: var(--color-text-soft); margin: 3px 0 0; white-space: nowrap; }
+.plan-card__payments { font-size: 1rem; color: var(--color-text-soft); margin: 11px 0 20px; white-space: nowrap; }
 
 /* "More ways we can help" sits in the sixth slot. */
 .plan-card--services { background: var(--pop-sky, #e8f1fd); }
-.plan-services { list-style: none; padding: 0; margin: 14px 0 22px; text-align: center; }
-.plan-services li { padding: 9px 0; border-bottom: 1px dashed var(--color-border); font-weight: 600; color: var(--color-blue); }
+.plan-services { list-style: none; padding: 0; margin: 16px 0 22px; text-align: left; }
+.plan-services li { border-bottom: 1px dashed #c9dcf5; }
 .plan-services li:last-child { border-bottom: none; }
+.plan-services a { display: flex; align-items: center; gap: 14px; padding: 12px 4px; text-decoration: none; color: var(--color-blue); font-weight: 700; font-size: 1.08rem; line-height: 1.25; border-radius: 10px; transition: background .15s ease; }
+.plan-services a:hover { background: #dbe9fb; }
+.plan-services__img { width: 64px; height: 48px; object-fit: contain; flex: 0 0 64px; }
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
-@media (max-width: 1040px) { .plan-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 1040px) {
+  .plan-grid { grid-template-columns: repeat(2, 1fr); }
+  .plan-card { padding: 30px 20px; }
+}
 @media (max-width: 720px) {
   .plan-grid { grid-template-columns: 1fr; }
   /* Quarterly is the plan to steer people to, so it leads on mobile. */
@@ -633,8 +640,12 @@ body.signup-modal-open { overflow: hidden; }
   .btn { padding: 12px 20px; font-size: .95rem; }
   .plan-card { padding: 26px 18px; }
   .plan-card__price { font-size: 2.2rem; }
-  .plan-card__freq { width: 92px; height: 92px; }
-  .plan-card__freq-num { font-size: 1.8rem; }
+  .plan-card__freq { width: 104px; height: 104px; }
+  .plan-card__freq-num { font-size: 2.1rem; }
+  .plan-card__freq-label { font-size: .76rem; }
+  .plan-card h3 { font-size: 1.42rem; }
+  .plan-card__includes { font-size: 1.06rem; }
+  .plan-card__addl, .plan-card__payments { font-size: .96rem; }
   .gallery { gap: 14px; }
   .signup__progress { gap: 6px; }
   .signup__progress-step { padding: 7px 11px; font-size: .82rem; }
