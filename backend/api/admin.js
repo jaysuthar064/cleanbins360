@@ -1233,6 +1233,9 @@ async function dataAudit() {
       const day = bp ? bp.d : 0;
       const trash = cm.trash_day || "";
       const addr = cm.service_address || "";
+      // Where they heard about us. Workiz's "Ad source" isn't populated by the Zap, so this
+      // is the only place the owner can read it back without digging through Stripe metadata.
+      const heard = cm.how_heard || sm.how_heard || "";
       const w = WORKIZ[(c.email || "").trim().toLowerCase()];
       const wset = workizSetFor(cm, w);
       const issues = [];
@@ -1247,7 +1250,7 @@ async function dataAudit() {
         name: c.name || "—", email: c.email || "",
         plan: sm.plan || cm.plan || "", bins: String(bins || ""), qty: String(qty),
         renews: bp ? `${bp.y}-${String(bp.m).padStart(2, "0")}-${String(bp.d).padStart(2, "0")}` : "",
-        trash, addr, issues: issues.join("; "),
+        trash, addr, heard, issues: issues.join("; "),
       });
     }
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
@@ -1294,8 +1297,8 @@ async function fixInvoiceQuantities() {
 
 function dataAuditCsv(rows) {
   const cell = (v) => { const t = String(v == null ? "" : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const lines = ["Name,Email,Plan,Bins on file,Invoice qty,Renews,Trash day,Service address,Issues,Workiz can fill"];
-  for (const r of rows) lines.push([r.name, r.email, r.plan, r.bins, r.qty, r.renews, r.trash, r.addr, r.issues, r.fix].map(cell).join(","));
+  const lines = ["Name,Email,Plan,Bins on file,Invoice qty,Renews,Trash day,Service address,Heard about us,Issues,Workiz can fill"];
+  for (const r of rows) lines.push([r.name, r.email, r.plan, r.bins, r.qty, r.renews, r.trash, r.addr, r.heard, r.issues, r.fix].map(cell).join(","));
   return lines.join("\r\n");
 }
 
@@ -1311,6 +1314,7 @@ function dataAuditPage(rows, msg, err, only) {
     <td data-label="Invoice qty">${esc(r.qty)}</td>
     <td data-label="Renews">${esc(r.renews) || "—"}</td>
     <td data-label="Trash day">${esc(r.trash) || "<span class='muted'>—</span>"}</td>
+    <td data-label="Heard about us">${esc(r.heard) || "<span class='muted'>not answered</span>"}</td>
     <td data-label="Issues">${r.issues ? `<span style="color:#b5402f">${esc(r.issues)}</span>` : "<span style='color:#12683a'>OK</span>"}</td>
     <td data-label="Workiz">${r.fix
       ? `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Fill this customer in from Workiz? Route details only \u2014 no billing changes, no charge, no email.')">
@@ -1346,7 +1350,7 @@ ${navBar("audit")}
   <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route. The <b>Workiz</b> column imports that one person only — do a couple, check them in Stripe, then use the bulk import once you trust it.</p>
   <div class="daycard">
     ${shown.length
-      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Invoice qty</th><th>Renews</th><th>Trash day</th><th>Issues</th><th>Workiz</th></tr></thead><tbody>${body}</tbody></table>`
+      ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Bins</th><th>Invoice qty</th><th>Renews</th><th>Trash day</th><th>Heard about us</th><th>Issues</th><th>Workiz</th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">${only ? "Nothing needs attention \u2014 every active customer has a bin count, a trash day and a service address." : "No active customers found."}</div>`}
   </div>
 </div></body></html>`;
