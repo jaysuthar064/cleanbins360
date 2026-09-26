@@ -5,8 +5,8 @@
       "settings": {
         "tint": true,
         "asset_image": "hero-pressure.jpg",
-        "eyebrow": "Pressure Washing",
-        "heading": "Pressure Washing — Sidewalks • Walkways • Driveways • Hardscapes",
+        "eyebrow": "Commercial Pressure Washing",
+        "heading": "Commercial Pressure Washing — Sidewalks • Walkways • Driveways • Hardscapes",
         "text": "Over time, your concrete surfaces take a beating from dirt, grime, mold, mildew, and the elements. But that doesn't mean they have to stay stained or slippery. At Clean Bins 360, we specialize in residential pressure washing for outdoor hard surfaces to give your home the fresh, clean look it deserves.",
         "cta_label": "Request a Free Quote",
         "cta_url": "/pages/contact-us"
@@ -16,7 +16,7 @@
       "type": "benefits",
       "settings": {
         "tint": false,
-        "heading": "Benefits of Pressure Washing",
+        "heading": "Benefits of Commercial Pressure Washing",
         "columns": "4"
       },
       "blocks": {
@@ -64,7 +64,7 @@
       "type": "how-it-works",
       "settings": {
         "eyebrow": "",
-        "heading": "Our Pressure Washing Process"
+        "heading": "Our Commercial Pressure Washing Process"
       },
       "blocks": {
         "h1": {
@@ -132,7 +132,7 @@
       "type": "benefits",
       "settings": {
         "tint": false,
-        "heading": "Why Choose Clean Bins 360 for Pressure Washing?",
+        "heading": "Why Choose Clean Bins 360 for Commercial Pressure Washing?",
         "columns": "4"
       },
       "blocks": {

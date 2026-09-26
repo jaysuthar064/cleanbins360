@@ -35,9 +35,10 @@
                   <li>
                     <a href="{{ s_url }}">
                       {%- if s_img != blank -%}
-                        <img class="plan-services__img" src="{{ s_img | asset_url }}" alt="" width="64" height="48" loading="lazy">
+                        <span class="plan-services__icon"><img src="{{ s_img | asset_url }}" alt="" width="52" height="52" loading="lazy"></span>
                       {%- endif -%}
-                      <span>{{ s_label }}</span>
+                      <span class="plan-services__label">{{ s_label }}</span>
+                      <span class="plan-services__arrow" aria-hidden="true">&rarr;</span>
                     </a>
                   </li>
                 {%- endif -%}
@@ -82,10 +83,6 @@
             {%- endif -%}
 
             <h3>{{ block.settings.title }}</h3>
-            {%- if block.settings.frequency != blank -%}
-              <p class="plan-card__tagline">{{ block.settings.frequency }}</p>
-            {%- endif -%}
-
             <div class="plan-card__price">{{ card_price }}</div>
             <p class="plan-card__includes">Includes {{ inc_bins }} Bins</p>
             {%- if block.settings.plan == 'none' -%}
@@ -133,7 +130,6 @@
         { "type": "text", "id": "times", "label": "Circle — big text", "default": "4x", "info": "Shown in the blue circle, e.g. 12x, 6x, 4x, 2x, 1x" },
         { "type": "text", "id": "times_label", "label": "Circle — small text", "default": "PER YEAR" },
         { "type": "text", "id": "title", "label": "Plan name", "default": "Quarterly Plan" },
-        { "type": "text", "id": "frequency", "label": "Tagline", "default": "A fresh, clean start every season." },
         { "type": "select", "id": "plan", "label": "Auto-price from Pricing settings", "info": "Pulls the price and additional-bin price from Theme settings → Pricing. Choose Manual to type them below.", "options": [ { "value": "none", "label": "Manual" }, { "value": "monthly", "label": "Monthly" }, { "value": "bimonthly", "label": "Every 2 Months" }, { "value": "quarterly", "label": "Quarterly" }, { "value": "biannual", "label": "Twice a Year" }, { "value": "ondemand", "label": "On Demand" } ], "default": "none" },
         { "type": "text", "id": "price", "label": "Price (manual only)", "default": "$65" },
         { "type": "text", "id": "price_note", "label": "Additional-bin line (manual only)", "default": "+$15 Each Additional Bin" },
@@ -148,17 +144,17 @@
       "settings": [
         { "type": "text", "id": "title", "label": "Heading", "default": "More Ways We Can Help" },
         { "type": "header", "content": "Service 1" },
-        { "type": "text", "id": "svc1_label", "label": "Name", "default": "Dumpster Rental" },
+        { "type": "text", "id": "svc1_label", "label": "Name", "default": "Commercial Pressure Washing" },
         { "type": "url", "id": "svc1_url", "label": "Links to" },
-        { "type": "text", "id": "svc1_image", "label": "Image file in assets", "default": "service-dumpster.png", "info": "A file already uploaded to the theme's assets, e.g. service-dumpster.png" },
+        { "type": "text", "id": "svc1_image", "label": "Image file in assets", "default": "icon-pressure-washing.jpg", "info": "A file already uploaded to the theme's assets, e.g. icon-pressure-washing.jpg" },
         { "type": "header", "content": "Service 2" },
-        { "type": "text", "id": "svc2_label", "label": "Name", "default": "Pressure Washing" },
+        { "type": "text", "id": "svc2_label", "label": "Name", "default": "Dumpster Rental" },
         { "type": "url", "id": "svc2_url", "label": "Links to" },
-        { "type": "text", "id": "svc2_image", "label": "Image file in assets", "default": "service-pressure.jpg" },
+        { "type": "text", "id": "svc2_image", "label": "Image file in assets", "default": "icon-dumpster-rental.jpg" },
         { "type": "header", "content": "Service 3" },
         { "type": "text", "id": "svc3_label", "label": "Name", "default": "Junk Removal" },
         { "type": "url", "id": "svc3_url", "label": "Links to" },
-        { "type": "text", "id": "svc3_image", "label": "Image file in assets", "default": "service-junk.jpg" },
+        { "type": "text", "id": "svc3_image", "label": "Image file in assets", "default": "icon-junk-removal.jpg" },
         { "type": "header", "content": "Button" },
         { "type": "text", "id": "cta_label", "label": "Button label", "default": "Inquire Now" },
         { "type": "url", "id": "cta_url", "label": "Button URL" }

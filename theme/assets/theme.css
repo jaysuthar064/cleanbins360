@@ -305,10 +305,10 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .benefit__icon svg { width: 100%; height: 100%; }
 
 /* ---------- Plan / pricing cards ---------- */
-.plan-card { padding: 32px 26px; text-align: center; position: relative; overflow: visible; display: flex; flex-direction: column; }
+.plan-card { padding: 28px 24px; text-align: center; position: relative; overflow: visible; display: flex; flex-direction: column; }
 .plan-card--featured { border-color: var(--color-blue); border-width: 2px; }
 .plan-card__badge { position: absolute; top: -13px; left: 50%; transform: translateX(-50%); background: var(--pop-yellow); color: #1a1a1a; font-weight: 600; font-size: .75rem; padding: 5px 14px; border-radius: var(--radius-pill); white-space: nowrap; }
-.plan-card__price { font-size: 3.05rem; font-weight: 700; color: var(--color-blue); margin: 6px 0 0; white-space: nowrap; letter-spacing: -.01em; }
+.plan-card__price { font-size: 3.05rem; font-weight: 700; color: var(--color-blue); margin: 2px 0 0; line-height: 1.1; white-space: nowrap; letter-spacing: -.01em; }
 .plan-card__meta { font-size: .85rem; margin-bottom: 14px; }
 .plan-card__list { list-style: none; padding: 0; margin: 0 0 22px; text-align: center; }
 .plan-card__list li { padding: 6px 0; border-bottom: 1px dashed var(--color-border); color: var(--color-text-soft); font-size: .95rem; }
@@ -319,23 +319,28 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 .plan-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; align-items: stretch; }
 
 /* The "12x PER YEAR" circle from the flyer. */
-.plan-card__freq { width: 118px; height: 118px; border-radius: 50%; background: var(--pop-sky, #e8f1fd); display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 4px auto 16px; }
+.plan-card__freq { width: 118px; height: 118px; border-radius: 50%; background: var(--pop-sky, #e8f1fd); display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 2px auto 12px; }
 .plan-card__freq-num { font-size: 2.35rem; font-weight: 700; color: var(--color-blue); line-height: 1; }
 .plan-card__freq-label { font-size: .82rem; font-weight: 700; letter-spacing: .06em; color: var(--color-blue); margin-top: 5px; white-space: nowrap; }
-.plan-card h3 { font-size: 1.52rem; margin-bottom: 6px; white-space: nowrap; }
-.plan-card__tagline { font-size: 1.02rem; color: var(--color-text-soft); margin: 0 0 8px; min-height: 52px; }
-.plan-card__includes { font-weight: 700; margin: 4px 0 0; font-size: 1.12rem; white-space: nowrap; }
-.plan-card__addl { font-size: 1rem; color: var(--color-text-soft); margin: 3px 0 0; white-space: nowrap; }
-.plan-card__payments { font-size: 1rem; color: var(--color-text-soft); margin: 11px 0 20px; white-space: nowrap; }
+/* Plan names run up to "Every 2 Months Service", which overflows a 3-up card between
+   about 1040px and 1100px at a fixed size, so the name scales with the viewport. */
+.plan-card h3 { font-size: clamp(1.18rem, 1.9vw, 1.52rem); margin: 0 0 2px; white-space: nowrap; }
+.plan-card__includes { font-weight: 700; margin: 2px 0 0; font-size: 1.12rem; white-space: nowrap; }
+.plan-card__addl { font-size: 1rem; color: var(--color-text-soft); margin: 1px 0 0; white-space: nowrap; }
+.plan-card__payments { font-size: 1rem; color: var(--color-text-soft); margin: 6px 0 16px; white-space: nowrap; }
 
 /* "More ways we can help" sits in the sixth slot. */
 .plan-card--services { background: var(--pop-sky, #e8f1fd); }
-.plan-services { list-style: none; padding: 0; margin: 16px 0 22px; text-align: left; }
-.plan-services li { border-bottom: 1px dashed #c9dcf5; }
-.plan-services li:last-child { border-bottom: none; }
-.plan-services a { display: flex; align-items: center; gap: 14px; padding: 12px 4px; text-decoration: none; color: var(--color-blue); font-weight: 700; font-size: 1.08rem; line-height: 1.25; border-radius: 10px; transition: background .15s ease; }
-.plan-services a:hover { background: #dbe9fb; }
-.plan-services__img { width: 64px; height: 48px; object-fit: contain; flex: 0 0 64px; }
+.plan-services { list-style: none; padding: 0; margin: 18px 0 auto; text-align: left; display: flex; flex-direction: column; gap: 10px; }
+.plan-services a { display: flex; align-items: center; gap: 14px; padding: 10px 12px; text-decoration: none; color: var(--color-blue); font-weight: 600; font-size: 1.04rem; line-height: 1.3; background: #fff; border: 1px solid #dbe9fb; border-radius: 14px; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.plan-services a:hover { border-color: var(--color-blue); box-shadow: 0 6px 16px rgba(19,60,209,.12); transform: translateY(-1px); }
+.plan-services__icon { flex: 0 0 52px; width: 52px; height: 52px; border-radius: 11px; background: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.plan-services__icon img { width: 100%; height: 100%; object-fit: contain; }
+.plan-services__label { flex: 1 1 auto; }
+.plan-services__arrow { flex: 0 0 auto; opacity: .45; transition: opacity .15s ease, transform .15s ease; }
+.plan-services a:hover .plan-services__arrow { opacity: 1; transform: translateX(3px); }
+.plan-card--services h3 { white-space: normal; }
+.plan-card--services .btn { margin-top: 20px; }
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
@@ -347,7 +352,6 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
   .plan-grid { grid-template-columns: 1fr; }
   /* Quarterly is the plan to steer people to, so it leads on mobile. */
   .plan-grid .plan-card--featured { order: -1; }
-  .plan-card__tagline { min-height: 0; }
 }
 
 /* ---------- Image with text ---------- */
@@ -649,7 +653,7 @@ body.signup-modal-open { overflow: hidden; }
   .plan-card__freq { width: 104px; height: 104px; }
   .plan-card__freq-num { font-size: 2.1rem; }
   .plan-card__freq-label { font-size: .76rem; }
-  .plan-card h3 { font-size: 1.42rem; }
+  .plan-card h3 { font-size: clamp(1.1rem, 5.4vw, 1.42rem); }
   .plan-card__includes { font-size: 1.06rem; }
   .plan-card__addl, .plan-card__payments { font-size: .96rem; }
   .gallery { gap: 14px; }

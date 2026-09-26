@@ -40,7 +40,7 @@
           "type": "service",
           "settings": {
             "asset_image": "trash-bin-cleaning.jpg",
-            "title": "Trash Bin Cleaning",
+            "title": "Residential Trash Bin Cleaning",
             "tagline": "Curbside, sanitized, deodorized",
             "url": "/pages/residential-trash-bin-cleaning"
           }
@@ -49,7 +49,7 @@
           "type": "service",
           "settings": {
             "asset_image": "service-pressure.jpg",
-            "title": "Pressure Washing",
+            "title": "Commercial Pressure Washing",
             "tagline": "Sidewalks, walkways, driveways, hardscapes",
             "url": "/pages/pressure-washing"
           }
@@ -67,7 +67,7 @@
           "type": "service",
           "settings": {
             "asset_image": "dumpster-rentals.jpg",
-            "title": "Dumpster Rentals",
+            "title": "Dumpster Rental",
             "tagline": "Dumpsters delivered to your driveway",
             "url": "/pages/dumpster-rentals"
           }
@@ -76,8 +76,8 @@
       "block_order": [
         "s1",
         "s2",
-        "s3",
-        "s4"
+        "s4",
+        "s3"
       ]
     },
     "how_it_works": {
@@ -134,8 +134,7 @@
             "featured": false,
             "times": "12x",
             "times_label": "PER YEAR",
-            "title": "Monthly Plan",
-            "frequency": "Keep your bins consistently clean.",
+            "title": "Monthly Service",
             "plan": "monthly",
             "payments": "12 service minimum",
             "cta_label": "Sign Up",
@@ -148,8 +147,7 @@
             "featured": false,
             "times": "6x",
             "times_label": "PER YEAR",
-            "title": "Every 2 Months",
-            "frequency": "A convenient in-between option.",
+            "title": "Every 2 Months Service",
             "plan": "bimonthly",
             "payments": "6 service minimum",
             "cta_label": "Sign Up",
@@ -163,8 +161,7 @@
             "badge": "Most Popular",
             "times": "4x",
             "times_label": "PER YEAR",
-            "title": "Quarterly Plan",
-            "frequency": "A fresh, clean start every season.",
+            "title": "Quarterly Service",
             "plan": "quarterly",
             "payments": "4 service minimum",
             "cta_label": "Sign Up",
@@ -177,8 +174,7 @@
             "featured": false,
             "times": "2x",
             "times_label": "PER YEAR",
-            "title": "Twice a Year",
-            "frequency": "Keep it clean, less often.",
+            "title": "Twice-a-Year Service",
             "plan": "biannual",
             "payments": "2 service minimum",
             "cta_label": "Sign Up",
@@ -191,8 +187,7 @@
             "featured": false,
             "times": "1x",
             "times_label": "ONE-TIME",
-            "title": "On Demand",
-            "frequency": "When you need it, we're here.",
+            "title": "On-Demand Service",
             "plan": "ondemand",
             "payments": "1 service minimum",
             "cta_label": "Sign Up",
@@ -205,15 +200,15 @@
             "title": "More Ways We Can Help",
             "cta_label": "Inquire Now",
             "cta_url": "/pages/contact-us",
-            "svc1_label": "Dumpster Rental",
-            "svc1_url": "/pages/dumpster-rentals",
-            "svc1_image": "service-dumpster.png",
-            "svc2_label": "Pressure Washing",
-            "svc2_url": "/pages/pressure-washing",
-            "svc2_image": "service-pressure.jpg",
+            "svc1_label": "Commercial Pressure Washing",
+            "svc1_url": "/pages/pressure-washing",
+            "svc1_image": "icon-pressure-washing.jpg",
+            "svc2_label": "Dumpster Rental",
+            "svc2_url": "/pages/dumpster-rentals",
+            "svc2_image": "icon-dumpster-rental.jpg",
             "svc3_label": "Junk Removal",
             "svc3_url": "/pages/junk-removal",
-            "svc3_image": "service-junk.jpg"
+            "svc3_image": "icon-junk-removal.jpg"
           }
         }
       },
