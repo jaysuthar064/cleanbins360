@@ -136,9 +136,10 @@
             "times_label": "PER YEAR",
             "title": "Monthly Service",
             "plan": "monthly",
-            "payments": "12 service minimum",
+            "payments": "12 Service Minimum",
             "cta_label": "Sign Up",
-            "cta_url": "/pages/signup"
+            "cta_url": "/pages/signup",
+            "frequency": "Keep your bins clean."
           }
         },
         "p2": {
@@ -149,7 +150,7 @@
             "times_label": "PER YEAR",
             "title": "Every 2 Months Service",
             "plan": "bimonthly",
-            "payments": "6 service minimum",
+            "payments": "6 Service Minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -163,7 +164,7 @@
             "times_label": "PER YEAR",
             "title": "Quarterly Service",
             "plan": "quarterly",
-            "payments": "4 service minimum",
+            "payments": "4 Service Minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -174,9 +175,9 @@
             "featured": false,
             "times": "2x",
             "times_label": "PER YEAR",
-            "title": "Twice-a-Year Service",
+            "title": "Twice A Year Service",
             "plan": "biannual",
-            "payments": "2 service minimum",
+            "payments": "2 Service Minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup"
           }
@@ -186,12 +187,13 @@
           "settings": {
             "featured": false,
             "times": "1x",
-            "times_label": "ONE-TIME",
-            "title": "On-Demand Service",
+            "times_label": "ONE TIME",
+            "title": "On Demand Service",
             "plan": "ondemand",
-            "payments": "1 service minimum",
+            "payments": "No commitment",
             "cta_label": "Sign Up",
-            "cta_url": "/pages/signup"
+            "cta_url": "/pages/signup",
+            "frequency": "When you need it."
           }
         },
         "p6": {
@@ -200,7 +202,7 @@
             "title": "More Ways We Can Help",
             "cta_label": "Inquire Now",
             "cta_url": "/pages/contact-us",
-            "svc1_label": "Commercial Pressure Washing",
+            "svc1_label": "Pressure Washing",
             "svc1_url": "/pages/pressure-washing",
             "svc1_image": "icon-pressure-washing.jpg",
             "svc2_label": "Dumpster Rental",

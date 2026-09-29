@@ -83,6 +83,9 @@
             {%- endif -%}
 
             <h3>{{ block.settings.title }}</h3>
+            {%- if block.settings.frequency != blank -%}
+              <p class="plan-card__tagline">{{ block.settings.frequency }}</p>
+            {%- endif -%}
             <div class="plan-card__price">{{ card_price }}</div>
             <p class="plan-card__includes">Includes {{ inc_bins }} Bins</p>
             {%- if block.settings.plan == 'none' -%}
@@ -129,7 +132,8 @@
         { "type": "text", "id": "badge", "label": "Badge (e.g. Most Popular)" },
         { "type": "text", "id": "times", "label": "Circle — big text", "default": "4x", "info": "Shown in the blue circle, e.g. 12x, 6x, 4x, 2x, 1x" },
         { "type": "text", "id": "times_label", "label": "Circle — small text", "default": "PER YEAR" },
-        { "type": "text", "id": "title", "label": "Plan name", "default": "Quarterly Plan" },
+        { "type": "text", "id": "title", "label": "Plan name", "default": "Quarterly Service" },
+        { "type": "text", "id": "frequency", "label": "Tagline (optional)" },
         { "type": "select", "id": "plan", "label": "Auto-price from Pricing settings", "info": "Pulls the price and additional-bin price from Theme settings → Pricing. Choose Manual to type them below.", "options": [ { "value": "none", "label": "Manual" }, { "value": "monthly", "label": "Monthly" }, { "value": "bimonthly", "label": "Every 2 Months" }, { "value": "quarterly", "label": "Quarterly" }, { "value": "biannual", "label": "Twice a Year" }, { "value": "ondemand", "label": "On Demand" } ], "default": "none" },
         { "type": "text", "id": "price", "label": "Price (manual only)", "default": "$65" },
         { "type": "text", "id": "price_note", "label": "Additional-bin line (manual only)", "default": "+$15 Each Additional Bin" },
@@ -144,7 +148,7 @@
       "settings": [
         { "type": "text", "id": "title", "label": "Heading", "default": "More Ways We Can Help" },
         { "type": "header", "content": "Service 1" },
-        { "type": "text", "id": "svc1_label", "label": "Name", "default": "Commercial Pressure Washing" },
+        { "type": "text", "id": "svc1_label", "label": "Name", "default": "Pressure Washing" },
         { "type": "url", "id": "svc1_url", "label": "Links to" },
         { "type": "text", "id": "svc1_image", "label": "Image file in assets", "default": "icon-pressure-washing.jpg", "info": "A file already uploaded to the theme's assets, e.g. icon-pressure-washing.jpg" },
         { "type": "header", "content": "Service 2" },

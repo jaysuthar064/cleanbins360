@@ -325,6 +325,7 @@ p { margin: 0 0 1rem; color: var(--color-text-soft); }
 /* Plan names run up to "Every 2 Months Service", which overflows a 3-up card between
    about 1040px and 1100px at a fixed size, so the name scales with the viewport. */
 .plan-card h3 { font-size: clamp(1.18rem, 1.9vw, 1.52rem); margin: 0 0 2px; white-space: nowrap; }
+.plan-card__tagline { font-size: .98rem; color: var(--color-text-soft); margin: 0 0 4px; }
 .plan-card__includes { font-weight: 700; margin: 2px 0 0; font-size: 1.12rem; white-space: nowrap; }
 .plan-card__addl { font-size: 1rem; color: var(--color-text-soft); margin: 1px 0 0; white-space: nowrap; }
 .plan-card__payments { font-size: 1rem; color: var(--color-text-soft); margin: 6px 0 16px; white-space: nowrap; }

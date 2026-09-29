@@ -10,9 +10,9 @@
   data-quarterly-additional="{{ settings.quarterly_additional | default: 20 }}"
   data-bimonthly-base="{{ settings.bimonthly_base | default: 55 }}"
   data-bimonthly-additional="{{ settings.bimonthly_additional | default: 15 }}"
-  data-biannual-base="{{ settings.biannual_base | default: 115 }}"
+  data-biannual-base="{{ settings.biannual_base | default: 119 }}"
   data-biannual-additional="{{ settings.biannual_additional | default: 15 }}"
-  data-ondemand-base="{{ settings.ondemand_base | default: 125 }}"
+  data-ondemand-base="{{ settings.ondemand_base | default: 139 }}"
   data-ondemand-additional="{{ settings.ondemand_additional | default: 50 }}"
   data-pk="{{ section.settings.stripe_pk }}"
   data-backend="{{ section.settings.backend_url }}">
@@ -33,45 +33,47 @@
           <div class="signup__plans">
             <!-- All five plans are public as of the Oct 2026 pricing. Quarterly leads because
                  it is the plan the owner steers customers toward. -->
-            <label class="plan-select">
-              <input type="radio" name="plan" value="quarterly" checked>
-              <span class="plan-select__card">
-                <span class="plan-select__badge">Most Popular</span>
-                <span class="plan-select__name">Quarterly Plan · 4x per year</span>
-                <span class="plan-select__price" data-plan-price="quarterly">${{ settings.quarterly_base | default: 65 }}</span>
-                <span class="plan-select__meta">Includes 2 bins · +${{ settings.quarterly_additional | default: 15 }} each additional bin · 4 payments/services</span>
-              </span>
-            </label>
+            <!-- Order matches the pricing section on the site. Quarterly is preselected
+                 because it is the plan the owner steers customers toward. -->
             <label class="plan-select">
               <input type="radio" name="plan" value="monthly">
               <span class="plan-select__card">
-                <span class="plan-select__name">Monthly Plan · 12x per year</span>
+                <span class="plan-select__name">Monthly Service &middot; 12x per year</span>
                 <span class="plan-select__price" data-plan-price="monthly">${{ settings.monthly_base | default: 45 }}</span>
-                <span class="plan-select__meta">Includes 2 bins · +${{ settings.monthly_additional | default: 15 }} each additional bin · 12 payments/services</span>
+                <span class="plan-select__meta">Includes 2 bins · +${{ settings.monthly_additional | default: 15 }} each additional bin · 12 Service Minimum</span>
               </span>
             </label>
             <label class="plan-select">
               <input type="radio" name="plan" value="bimonthly">
               <span class="plan-select__card">
-                <span class="plan-select__name">Every 2 Months · 6x per year</span>
+                <span class="plan-select__name">Every 2 Months Service &middot; 6x per year</span>
                 <span class="plan-select__price" data-plan-price="bimonthly">${{ settings.bimonthly_base | default: 55 }}</span>
-                <span class="plan-select__meta">Includes 2 bins · +${{ settings.bimonthly_additional | default: 15 }} each additional bin · 6 payments/services</span>
+                <span class="plan-select__meta">Includes 2 bins · +${{ settings.bimonthly_additional | default: 15 }} each additional bin · 6 Service Minimum</span>
+              </span>
+            </label>
+            <label class="plan-select">
+              <input type="radio" name="plan" value="quarterly" checked>
+              <span class="plan-select__card">
+                <span class="plan-select__badge">Most Popular</span>
+                <span class="plan-select__name">Quarterly Service &middot; 4x per year</span>
+                <span class="plan-select__price" data-plan-price="quarterly">${{ settings.quarterly_base | default: 65 }}</span>
+                <span class="plan-select__meta">Includes 2 bins · +${{ settings.quarterly_additional | default: 15 }} each additional bin · 4 Service Minimum</span>
               </span>
             </label>
             <label class="plan-select">
               <input type="radio" name="plan" value="biannual">
               <span class="plan-select__card">
-                <span class="plan-select__name">Twice a Year · 2x per year</span>
-                <span class="plan-select__price" data-plan-price="biannual">${{ settings.biannual_base | default: 115 }}</span>
-                <span class="plan-select__meta">Includes 2 bins · +${{ settings.biannual_additional | default: 15 }} each additional bin · 2 payments/services</span>
+                <span class="plan-select__name">Twice A Year Service &middot; 2x per year</span>
+                <span class="plan-select__price" data-plan-price="biannual">${{ settings.biannual_base | default: 119 }}</span>
+                <span class="plan-select__meta">Includes 2 bins · +${{ settings.biannual_additional | default: 15 }} each additional bin · 2 Service Minimum</span>
               </span>
             </label>
             <label class="plan-select">
               <input type="radio" name="plan" value="ondemand">
               <span class="plan-select__card">
-                <span class="plan-select__name">On Demand · one-time</span>
-                <span class="plan-select__price" data-plan-price="ondemand">${{ settings.ondemand_base | default: 135 }}</span>
-                <span class="plan-select__meta">Includes 2 bins · +${{ settings.ondemand_additional | default: 15 }} each additional bin · no commitment</span>
+                <span class="plan-select__name">On Demand Service &middot; one time</span>
+                <span class="plan-select__price" data-plan-price="ondemand">${{ settings.ondemand_base | default: 139 }}</span>
+                <span class="plan-select__meta">Includes 2 bins · +${{ settings.ondemand_additional | default: 15 }} each additional bin · No commitment</span>
               </span>
             </label>
           </div>
