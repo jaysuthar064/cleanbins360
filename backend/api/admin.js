@@ -6,6 +6,8 @@ import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 import { siteUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
+import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
+  applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool } from "../lib/billing.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -456,17 +458,20 @@ async function setSubscriptionBins(email, nBins) {
   const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
   const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
   if (!sub) throw new Error("That customer has no active subscription (On Demand is one-time, nothing to update).");
-  const plan = (sub.metadata && sub.metadata.plan) || (cust.metadata && cust.metadata.plan);
-  if (!plan || plan === "ondemand") throw new Error("This tool only works for monthly/quarterly subscriptions.");
-  const unit = priceCents(plan, bins, await getPricing());
+  if (sub.items.data.length !== 1 || sub.schedule) throw new Error("This subscription is set up unusually — change the bins in Stripe directly.");
   const item = sub.items.data[0];
-  await stripe("subscriptions/" + sub.id, "POST", {
-    items: [{ id: item.id, price_data: { currency: "usd", product: await resolveProduct(plan), unit_amount: unit, recurring: { interval: "month", interval_count: intervalCount(plan) } } }],
-    proration_behavior: "none",
-    metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
+  const months = item.price.recurring && item.price.recurring.interval_count;
+  const plan = PLAN_BY_MONTHS[months];
+  if (!plan) throw new Error("This tool only works for monthly, every-2-months, quarterly and twice-a-year subscriptions.");
+  // New price list, bins as the invoice quantity. Quantity is written explicitly: the old
+  // version sent a full price with no quantity, and Stripe kept qty 3 — billing triple.
+  const total = newTotalCents(plan, bins);
+  await applyItemVerified(sub, binPricedItem(item.id, productIdOf(item.price), months, bins, total), {
+    expectCents: total, expectQty: bins, who: cust.name || email,
+    metadata: { plan, bins: String(bins), pricing_version: PRICING_VERSION },
   });
   await stripe("customers/" + cust.id, "POST", { metadata: { bins: String(bins) } });
-  return { name: cust.name || email, plan, bins, amount: unit / 100 };
+  return { name: cust.name || email, plan, bins, amount: total / 100 };
 }
 
 // The subscription's clean per-cycle price (unit_amount × qty). Tiered/legacy prices have no
@@ -474,7 +479,8 @@ async function setSubscriptionBins(email, nBins) {
 async function recurringCents(sub) {
   const item = sub.items && sub.items.data && sub.items.data[0];
   const price = item && item.price;
-  if (price && price.unit_amount != null) return price.unit_amount * ((item.quantity) || 1);
+  const direct = itemTotalCents(item);        // unit_amount OR unit_amount_decimal, x quantity
+  if (direct != null) return direct;
   try { const up = await stripe("invoices/create_preview", "POST", { subscription: sub.id }); if (up) return up.total != null ? up.total : up.amount_due; } catch (e) {}
   return null;
 }
@@ -484,25 +490,13 @@ async function recurringCents(sub) {
 // proration_behavior:none means nothing is charged now and the first FULL charge lands on the date
 // (verified). The old sub is tagged internal_change so the webhook doesn't email a cancellation.
 async function recreateAligned(cust, sub, cents, anchorTs, pm) {
-  const item = sub.items.data[0];
-  const price = item.price;
-  const interval = (price.recurring && price.recurring.interval_count) || 3;
-  const productId = price.product && (typeof price.product === "object" ? price.product.id : price.product);
-  await stripe("subscriptions/" + sub.id, "POST", { metadata: { internal_change: "1" } });
-  await stripe("subscriptions/" + sub.id, "DELETE");
-  const meta = { source: "cleanbins360-signup" };
-  if (sub.metadata && sub.metadata.plan) meta.plan = sub.metadata.plan;
-  if (sub.metadata && sub.metadata.bins) meta.bins = sub.metadata.bins;
-  return await stripe("subscriptions", "POST", {
-    customer: cust.id,
-    // Keep their EXACT price object and bin quantity, so invoices still read "Plan x N bins".
-    // (Flattening this to a single unit_amount lost the bin count on every re-anchored customer.)
-    items: [item.price && item.price.id
-      ? { price: item.price.id, quantity: item.quantity || 1 }
-      : { price_data: { currency: "usd", product: productId, unit_amount: cents, recurring: { interval: "month", interval_count: interval } }, quantity: 1 }],
-    billing_cycle_anchor: anchorTs, proration_behavior: "none", default_payment_method: pm,
-    metadata: meta,
-  });
+  // The replacement is created and verified by Stripe BEFORE the original is cancelled. The
+  // previous version cancelled first and then reused the old price id — but website prices
+  // are inline and Stripe refuses inactive prices, so the create failed after the cancel and
+  // left the customer with no subscription at all. Metadata is carried over whole.
+  const meta = Object.assign({}, sub.metadata || {}, { source: "cleanbins360-signup" });
+  delete meta.internal_change;
+  return recreateVerified(sub, { customerId: cust.id, anchorTs, pm, metadata: meta });
 }
 
 // Move a customer's next charge to a chosen date — NO charge now, NO proration, NO customer email.
@@ -543,6 +537,7 @@ async function chargeNowAlign(email) {
   if (!cents || cents < 50) throw new Error("Couldn't determine this customer's charge amount — do it in Stripe.");
   const pm = await resolveCard(cust, subs);
   if (!pm) throw new Error("This customer has no saved payment method we can charge — add one in Stripe first.");
+  planRecreate(sub);   // throws BEFORE any charge if this subscription can't be re-anchored safely
   const now = new Date();
   const anchorMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + interval, 1, 12, 0, 0);
   const renews = new Date(anchorMs).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -552,8 +547,15 @@ async function chargeNowAlign(email) {
     description: "Cleaning service — aligned to the 1st", metadata: { source: "cleanbins360-signup", kind: "plan_switch" },
   });
   if (pi.status !== "succeeded") throw new Error("The charge didn't go through (status: " + pi.status + "). Nothing else was changed.");
-  // 2) re-anchor to the 1st with no proration (cancel + recreate); first full charge lands then
-  await recreateAligned(cust, sub, cents, Math.floor(anchorMs / 1000), pm);
+  // 2) re-anchor to the 1st with no proration; first full charge lands then. If that fails,
+  //    refund today's charge so the customer never pays for a change that didn't happen.
+  try {
+    await recreateAligned(cust, sub, cents, Math.floor(anchorMs / 1000), pm);
+  } catch (e) {
+    try { await stripe("refunds", "POST", { payment_intent: pi.id, metadata: { reason: "align_failed" } }); }
+    catch (re) { throw new Error("Charged $" + (cents / 100).toFixed(2) + " but couldn't re-anchor, and the automatic refund failed — refund payment " + pi.id + " in Stripe now. (" + e.message + ")"); }
+    throw new Error("Nothing changed — the re-anchor failed, so today's $" + (cents / 100).toFixed(2) + " charge was refunded automatically. (" + e.message + ")");
+  }
   return { customer: cust.name || email, charged: (cents / 100).toFixed(2), renews };
 }
 
@@ -1675,6 +1677,143 @@ ${navBar("mailchimp")}
 </div></body></html>`;
 }
 
+// ---- New pricing (October 2026) -------------------------------------------------
+// Moves every recurring customer to the published price list. Each write is checked by
+// Stripe before and after (see lib/billing.js); nothing is charged now and no renewal date
+// moves. Standard cases can go in bulk; anything unusual needs a person to press the button.
+const money = (c) => c == null ? "\u2014" : "$" + (c / 100).toFixed(2);
+
+async function livePricesCurrent() {
+  try {
+    const p = await readPrices();
+    const want = { monthly_base: 45, bimonthly_base: 55, quarterly_base: 65, biannual_base: 119,
+      monthly_additional: 15, bimonthly_additional: 15, quarterly_additional: 15, biannual_additional: 15 };
+    return Object.keys(want).every((k) => Number(p[k]) === want[k]);
+  } catch (e) { return null; }
+}
+
+async function repriceAllReady() {
+  const rows = (await repriceAudit()).filter((r) => r.status === "ready");
+  const out = await pool(rows, 4, 40000, (r) => repriceOne(r.subId));
+  let done = 0, noop = 0;
+  const failed = [];
+  out.results.forEach((x) => { if (!x) return; if (x.ok) (x.value.noop ? noop++ : done++); else failed.push(x.error); });
+  return { total: rows.length, done, noop, failed, remaining: out.remaining };
+}
+
+function repriceCsv(rows) {
+  const cell = (v) => { const t = String(v == null ? "" : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const lines = ["Status,Name,Email,Plan,Bins,Current price,New price,Change,Next charge,Needs attention,Notes"];
+  for (const r of rows) {
+    const ch = r.current != null && r.target != null ? money(r.target - r.current) : "";
+    lines.push([r.status, r.name, r.email, r.plan, r.bins, money(r.current), money(r.target), ch,
+      bizDate(r.next, ""), r.reasons.join("; "), r.notes.join("; ")].map(cell).join(","));
+  }
+  return lines.join("\r\n");
+}
+
+function repricePage(rows, orphans, liveOk, msg, err) {
+  const by = (st) => rows.filter((r) => r.status === st);
+  const ready = by("ready"), review = by("review"), done = by("done"), skip = by("skip");
+  const sum = (list, f) => list.reduce((a, r) => a + (f(r) || 0), 0);
+  const nowTotal = sum(ready, (r) => r.current), newTotal = sum(ready, (r) => r.target);
+  const planLabel = (k) => (NEW_PRICING[k] && NEW_PRICING[k].label) || k || "\u2014";
+  const who = (r) => `<b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.8rem">${esc(r.email)}</div>` : ""}`;
+  const change = (r) => {
+    if (r.current == null || r.target == null) return "\u2014";
+    const d = r.target - r.current;
+    const col = d > 0 ? "#b5402f" : d < 0 ? "#12683a" : "#5a6577";
+    return `<span style="color:${col};font-weight:600">${d > 0 ? "+" : d < 0 ? "\u2212" : ""}${money(Math.abs(d)).replace("$", "$")}</span>`;
+  };
+  const btn = (action, r, label, extra, confirmText, ghost) => `<form method="POST" action="/api/admin" style="margin:0;display:inline-block"${confirmText ? ` onsubmit="return confirm('${confirmText}')"` : ""}>
+      <input type="hidden" name="action" value="${action}"><input type="hidden" name="sub" value="${esc(r.subId)}">${extra || ""}
+      <button class="${ghost ? "btn--ghost" : "btn"}" type="submit" style="cursor:pointer;padding:6px 12px;font-size:.78rem;border-radius:8px">${label}</button></form>`;
+  const notes = (r) => r.notes.length ? `<div class="muted" style="font-size:.76rem;margin-top:3px">${esc(r.notes.join(" \u00b7 "))}</div>` : "";
+
+  const rowsReview = review.map((r) => `<tr>
+    <td data-label="Customer">${who(r)}</td>
+    <td data-label="Plan">${esc(planLabel(r.plan))}<div class="muted" style="font-size:.78rem">${r.bins} bins</div></td>
+    <td data-label="Price">${money(r.current)} &rarr; <b>${money(r.target)}</b></td>
+    <td data-label="Next charge">${esc(bizDate(r.next, "\u2014"))}</td>
+    <td data-label="Why"><span style="color:#b5402f">${esc(r.reasons.join("; "))}</span>${notes(r)}</td>
+    <td data-label="">${btn("rp_check", r, "Check with Stripe", "", "", true)}
+      ${btn("rp_one", r, "Apply anyway", '<input type="hidden" name="allow_review" value="1">', "Apply the new price to this customer despite the warning? Nothing is charged now and the date does not move.")}</td>
+  </tr>`).join("");
+
+  const rowsReady = ready.map((r) => `<tr>
+    <td data-label="Customer">${who(r)}</td>
+    <td data-label="Plan">${esc(planLabel(r.plan))}<div class="muted" style="font-size:.78rem">${r.bins} bins</div></td>
+    <td data-label="Price">${money(r.current)} &rarr; <b>${money(r.target)}</b></td>
+    <td data-label="Change">${change(r)}</td>
+    <td data-label="Next charge">${esc(bizDate(r.next, "\u2014"))}${notes(r)}</td>
+    <td data-label="">${btn("rp_check", r, "Check", "", "", true)} ${btn("rp_one", r, "Apply", "", "")}</td>
+  </tr>`).join("");
+
+  const rowsDone = done.map((r) => `<tr>
+    <td data-label="Customer">${who(r)}</td>
+    <td data-label="Plan">${esc(planLabel(r.plan))}<div class="muted" style="font-size:.78rem">${r.bins} bins</div></td>
+    <td data-label="Price"><b>${money(r.target)}</b></td>
+    <td data-label="Next charge">${esc(bizDate(r.next, "\u2014"))}</td>
+    <td data-label="">${r.repriced ? btn("rp_undo", r, "Undo", "", "Put this customer back on their previous price?", true) : '<span class="muted" style="font-size:.78rem">already on new price</span>'}</td>
+  </tr>`).join("");
+
+  const rowsSkip = skip.map((r) => `<tr><td data-label="Customer">${who(r)}</td>
+    <td data-label="Why"><span class="muted">${esc(r.reasons.join("; "))}</span></td></tr>`).join("");
+
+  const priceTable = Object.entries(NEW_PRICING).map(([k, v]) =>
+    `<tr><td>${esc(v.label)}</td><td><b>${money(v.base)}</b></td><td class="muted">first ${INCLUDED_BINS} bins, then ${money(v.extra)} each</td></tr>`).join("");
+
+  const orphanBox = orphans && orphans.length ? `<div class="err" style="margin-bottom:16px">
+    <b>${orphans.length} customer${orphans.length === 1 ? " has" : "s have"} no subscription after a date change.</b>
+    An earlier version of the date tool cancelled before recreating, and the recreate failed. They will not be charged on the 1st until their subscription is re-created in Stripe:
+    <ul style="margin:8px 0 0 18px">${orphans.map((o) => `<li>${esc(o.name)} ${o.email ? "(" + esc(o.email) + ")" : ""} \u2014 cancelled ${esc(bizDate(o.canceledAt, ""))}</li>`).join("")}</ul></div>` : "";
+
+  const liveBox = liveOk === false ? `<div style="background:#fff7e0;border:1px solid #f2d27a;color:#6b4e00;padding:11px 14px;border-radius:9px;margin-bottom:16px">
+    <b>The live website still shows the old prices.</b> New sign-ups are charged the old price until the new theme is published. After publishing, open this page again \u2014 anyone who signed up in between shows up here as Ready.</div>` : "";
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>New pricing</title><style>${PAGE_CSS}</style></head><body>
+${navBar("reprice")}
+<div class="wrap">
+  <h1>New pricing</h1>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${orphanBox}${liveBox}
+  <p class="sub">Moves each recurring customer to the new price list from their <b>next charge</b>. Nothing is charged now, no renewal date moves, and no customer is emailed. Stripe checks every change before and after it is made, and puts the old price back if the two ever disagree.</p>
+
+  <div class="daycard">
+    <div class="daycard__h"><h2>Price list being applied</h2><span class="pill">${esc(PRICING_VERSION)}</span></div>
+    <table><tbody>${priceTable}</tbody></table>
+  </div>
+
+  <div class="toolbar" style="gap:8px;flex-wrap:wrap">
+    <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Apply the new price to all ${ready.length} customers marked Ready? Nothing is charged now, dates do not move, and each one is verified by Stripe.')">
+      <input type="hidden" name="action" value="rp_all">
+      <button class="btn" type="submit" style="cursor:pointer"${ready.length ? "" : " disabled"}>Apply all ready (${ready.length})</button>
+    </form>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?reprice=csv">Download CSV</a>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?reprice=1">Refresh</a>
+  </div>
+  <p class="muted" style="font-size:.84rem;margin:0 0 14px">
+    <b>${ready.length}</b> ready \u00b7 <b>${review.length}</b> need review \u00b7 <b>${done.length}</b> already on new pricing \u00b7 <b>${skip.length}</b> skipped.
+    ${ready.length ? `Ready customers' next charges total ${money(nowTotal)} today, ${money(newTotal)} after.` : ""}
+    Large lists run in batches of about a minute \u2014 if some are left, press Apply all again; finished customers are never changed twice.</p>
+
+  ${review.length ? `<div class="daycard"><div class="daycard__h"><h2>Needs review</h2><span class="pill">${review.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">Not included in Apply all. Something about these doesn't add up \u2014 usually the bin count or plan. Fix the record, or apply one at a time once you're sure.</p>
+    <table><thead><tr><th>Customer</th><th>Plan</th><th>Price</th><th>Next charge</th><th>Why</th><th></th></tr></thead><tbody>${rowsReview}</tbody></table></div>` : ""}
+
+  <div class="daycard"><div class="daycard__h"><h2>Ready</h2><span class="pill">${ready.length}</span></div>
+    ${ready.length ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Price</th><th>Change</th><th>Next charge</th><th></th></tr></thead><tbody>${rowsReady}</tbody></table>` : `<div class="empty">Nothing waiting.</div>`}</div>
+
+  ${done.length ? `<div class="daycard"><div class="daycard__h"><h2>On the new pricing</h2><span class="pill">${done.length}</span></div>
+    <table><thead><tr><th>Customer</th><th>Plan</th><th>Price</th><th>Next charge</th><th></th></tr></thead><tbody>${rowsDone}</tbody></table></div>` : ""}
+
+  ${skip.length ? `<div class="daycard"><div class="daycard__h"><h2>Skipped</h2><span class="pill">${skip.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">This tool can't price these safely. Most need a bin count first (Data audit \u2192 Workiz import).</p>
+    <table><thead><tr><th>Customer</th><th>Why</th></tr></thead><tbody>${rowsSkip}</tbody></table></div>` : ""}
+</div></body></html>`;
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
@@ -1686,6 +1825,7 @@ function navBar(active) {
       ${tab("/api/admin?discounts=1", "Discount audit", active === "discounts")}
       ${tab("/api/admin?audit=1", "Data audit", active === "audit")}
       ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
+      ${tab("/api/admin?reprice=1", "New pricing", active === "reprice")}
       ${tab("/api/admin?mailchimp=1", "Mailchimp", active === "mailchimp")}
       ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
       ${tab("/api/admin?partners=1", "Partners", active === "partners")}
@@ -1875,6 +2015,31 @@ export default async function handler(req, res) {
           const r = await workizSync(true);
           q = "?workiz=1&ok=" + encodeURIComponent(`Workiz import applied — ${r.changes.length} customer(s) updated.`);
         }
+        else if (body.action === "rp_check") {
+          const r = await checkReprice(body.sub);
+          if (r.problems.length) throw new Error(r.c.name + ": " + r.problems.join("; "));
+          const when = bizDate(r.c.next, "the next renewal");
+          q = "?reprice=1&ok=" + encodeURIComponent(r.trial
+            ? `${r.c.name}: Stripe confirms nothing is charged now and the trial still ends ${when}. The first charge (${money(r.c.target)}) is re-checked by Stripe the moment you apply.`
+            : `${r.c.name}: Stripe confirms the next charge on ${when} would be ${money(r.c.target)} (${r.c.bins} bins), no proration, nothing charged now. Nothing was changed.`);
+        }
+        else if (body.action === "rp_one") {
+          const r = await repriceOne(body.sub, { allowReview: body.allow_review === "1" });
+          q = "?reprice=1&ok=" + encodeURIComponent(r.noop ? `${r.c.name} is already on the new price.`
+            : `${r.c.name}: next charge on ${bizDate(r.c.next, "their renewal")} is now ${money(r.c.target)} (was ${money(r.c.current)}). Verified by Stripe; nothing charged now.`);
+        }
+        else if (body.action === "rp_all") {
+          const r = await repriceAllReady();
+          const parts = [`Repriced ${r.done} of ${r.total}`];
+          if (r.noop) parts.push(`${r.noop} were already done`);
+          if (r.remaining) parts.push(`${r.remaining} left \u2014 press Apply all again to finish`);
+          q = "?reprice=1&ok=" + encodeURIComponent(parts.join(" \u00b7 ") + ". Every change verified by Stripe; nothing charged now.");
+          if (r.failed.length) q += "&err=" + encodeURIComponent(`${r.failed.length} not changed (old price kept): ` + r.failed.slice(0, 5).join(" | ").slice(0, 900));
+        }
+        else if (body.action === "rp_undo") {
+          const r = await undoReprice(body.sub);
+          q = "?reprice=1&ok=" + encodeURIComponent(`${r.name} is back on their previous price (${money(r.total)}). Verified by Stripe.`);
+        }
         else if (body.action === "mc_one") {
           const r = await applyMailchimpOne(body.email);
           q = "?mailchimp=1&ok=" + encodeURIComponent(r.msg);
@@ -1911,6 +2076,7 @@ export default async function handler(req, res) {
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
+        else if (String(body.action || "").startsWith("rp_")) q = "?reprice=1&err=" + encodeURIComponent(e.message || "That pricing change didn't go through — nothing was changed.");
         else if (body.action === "mc_one") q = "?mailchimp=1&err=" + encodeURIComponent(e.message || "Couldn't update that person in Mailchimp.");
         else if (body.action === "mc_apply") q = "?mailchimp=1&err=" + encodeURIComponent(e.message || "Couldn't apply the Mailchimp sync.");
         else if (body.action === "workiz_one") q = "?audit=1" + (body.only === "issues" ? "&only=issues" : "") + "&err=" + encodeURIComponent(e.message || "Couldn't import that customer from Workiz.");
@@ -2009,6 +2175,22 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // New pricing — CSV, or the classified list with orphan + live-site checks
+  if (/[?&]reprice=csv/.test(req.url || "")) {
+    try {
+      const csv = repriceCsv(await repriceAudit());
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="new-pricing-preview.csv"');
+      res.statusCode = 200; return res.end(csv);
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the pricing CSV: " + (e.message || "error"))); }
+  }
+  if (/[?&]reprice=1/.test(req.url || "")) {
+    try {
+      const [rows, orphans, liveOk] = await Promise.all([repriceAudit(), findOrphans().catch(() => null), livePricesCurrent()]);
+      res.statusCode = 200; return res.end(repricePage(rows, orphans, liveOk, qparam("ok"), qparam("err")));
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load new pricing: " + (e.message || "error"))); }
   }
 
   // Mailchimp sync — read-only preview of the tag changes
