@@ -7,7 +7,8 @@ import { rateLimit, clientIp } from "../lib/ratelimit.js";
 import { siteUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
-  applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool } from "../lib/billing.js";
+  applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
+  chargeAudit, clearCredit, removePendingProration, realignToNextCharge } from "../lib/billing.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -1687,7 +1688,8 @@ async function livePricesCurrent() {
   try {
     const p = await readPrices();
     const want = { monthly_base: 45, bimonthly_base: 55, quarterly_base: 65, biannual_base: 119,
-      monthly_additional: 15, bimonthly_additional: 15, quarterly_additional: 15, biannual_additional: 15 };
+      monthly_additional: 15, bimonthly_additional: 15, quarterly_additional: 15, biannual_additional: 15,
+      ondemand_base: 139, ondemand_additional: 30 };
     return Object.keys(want).every((k) => Number(p[k]) === want[k]);
   } catch (e) { return null; }
 }
@@ -1796,7 +1798,7 @@ ${navBar("reprice")}
   <p class="muted" style="font-size:.84rem;margin:0 0 14px">
     <b>${ready.length}</b> ready \u00b7 <b>${review.length}</b> need review \u00b7 <b>${done.length}</b> already on new pricing \u00b7 <b>${skip.length}</b> skipped.
     ${ready.length ? `Ready customers' next charges total ${money(nowTotal)} today, ${money(newTotal)} after.` : ""}
-    Large lists run in batches of about a minute \u2014 if some are left, press Apply all again; finished customers are never changed twice.</p>
+    When you're done, <a href="/api/admin?charges=1">Charges &amp; forecast</a> shows what Stripe will actually charge each customer. Large lists run in batches of about a minute \u2014 if some are left, press Apply all again; finished customers are never changed twice.</p>
 
   ${review.length ? `<div class="daycard"><div class="daycard__h"><h2>Needs review</h2><span class="pill">${review.length}</span></div>
     <p class="muted" style="font-size:.82rem;margin:0 0 10px">Not included in Apply all. Something about these doesn't add up \u2014 usually the bin count or plan. Fix the record, or apply one at a time once you're sure.</p>
@@ -1814,6 +1816,155 @@ ${navBar("reprice")}
 </div></body></html>`;
 }
 
+// ---- Charges & forecast ----------------------------------------------------------
+// Every upcoming recurring charge, by customer, exactly as Stripe will charge it (its own
+// invoice preview, so credits, leftover prorations and short periods all show up), plus a
+// month-by-month revenue forecast from those same scheduled charges.
+const PLAN_NAME = { monthly: "Monthly", bimonthly: "Every 2 Months", quarterly: "Quarterly", biannual: "Twice A Year" };
+
+function ymKey(y, m) { return y + "-" + String(m).padStart(2, "0"); }
+function monthLabel(y, m) { return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }); }
+
+// Project each subscription's charges forward: the next charge at the amount Stripe will
+// actually take, then every interval after at its regular amount (after lasting discounts).
+function forecastMonths(rows, n) {
+  const now = bizYMD(Math.floor(Date.now() / 1000));
+  const buckets = [];
+  for (let k = 0; k < n; k++) {
+    const y = now.y + Math.floor((now.m - 1 + k) / 12), m = ((now.m - 1 + k) % 12) + 1;
+    buckets.push({ key: ymKey(y, m), label: monthLabel(y, m), charges: 0, cents: 0, byPlan: {} });
+  }
+  for (const r of rows) {
+    if (r.state === "paused" || !r.date || !r.months) continue;
+    const d = bizYMD(r.date);
+    let idx = (d.y - now.y) * 12 + (d.m - now.m), first = true;
+    while (idx < n) {
+      if (idx >= 0) {
+        const amt = first ? (r.amountDue || 0) : (r.recurring || 0);
+        const b = buckets[idx];
+        b.charges++; b.cents += amt;
+        const pl = PLAN_NAME[r.plan] || "Other";
+        b.byPlan[pl] = (b.byPlan[pl] || 0) + amt;
+      }
+      first = false; idx += r.months;
+    }
+  }
+  return buckets;
+}
+
+function chargesCsv(rows) {
+  const cell = (v) => { const t = String(v == null ? "" : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const lines = ["Charge date,Name,Email,Plan,Bins,Amount to be charged,Regular amount,Status,Notes"];
+  for (const r of rows) lines.push([bizDate(r.date, ""), r.name, r.email, PLAN_NAME[r.plan] || r.plan, r.bins,
+    money(r.amountDue), money(r.recurring), r.state, r.issues.map((i) => i.text).join("; ")].map(cell).join(","));
+  return lines.join("\r\n");
+}
+function forecastCsv(buckets) {
+  const plans = Object.values(PLAN_NAME).concat("Other");
+  const lines = ["Month,Charges,Revenue," + plans.join(",")];
+  for (const b of buckets) lines.push([b.label, b.charges, (b.cents / 100).toFixed(2)].concat(plans.map((p) => ((b.byPlan[p] || 0) / 100).toFixed(2))).join(","));
+  return lines.join("\r\n");
+}
+
+function chargesPage(audit, msg, err) {
+  const { rows, ending, failed, notLoaded } = audit;
+  const nowTs = Math.floor(Date.now() / 1000);
+  const live = rows.filter((r) => r.state !== "paused");
+  const within = (days) => live.filter((r) => r.date && r.date - nowTs <= days * 86400).reduce((a, r) => a + (r.amountDue || 0), 0);
+  const buckets = forecastMonths(rows, 12);
+  const yearTotal = buckets.reduce((a, b) => a + b.cents, 0);
+  const peak = Math.max(1, ...buckets.map((b) => b.cents));
+  const attention = rows.filter((r) => r.state === "attention");
+  const paused = rows.filter((r) => r.state === "paused");
+  const who = (r) => `<b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.78rem">${esc(r.email)}</div>` : ""}`;
+  const plan = (r) => `${esc(PLAN_NAME[r.plan] || r.plan || "\u2014")}${r.bins ? `<div class="muted" style="font-size:.78rem">${r.bins} bins</div>` : ""}`;
+  const form = (action, fields, label, confirmText, ghost) => `<form method="POST" action="/api/admin" style="margin:4px 0 0;display:inline-block"${confirmText ? ` onsubmit="return confirm('${confirmText}')"` : ""}>
+    <input type="hidden" name="action" value="${action}">${Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(String(v))}">`).join("")}
+    <button class="${ghost ? "btn--ghost" : "btn"}" type="submit" style="cursor:pointer;padding:6px 12px;font-size:.78rem;border-radius:8px">${label}</button></form>`;
+  const fixFor = (r, i) => {
+    if (i.kind === "credit") return form("ch_credit", { customer: r.customerId, balance: i.amount, sub: r.subId }, `Clear $${(-i.amount / 100).toFixed(2)} credit`, "Remove this leftover credit so the next charge is the full service price?");
+    if (i.kind === "pending-proration" || i.kind === "extra-proration") return form("ch_proration", { customer: r.customerId, item: i.invoiceItem, sub: r.subId }, "Remove leftover proration", "Remove this leftover proration from the next charge?");
+    if (i.kind === "short-period") return form("ch_realign", { sub: r.subId }, `Charge full service on ${esc(bizDate(r.date, "that date"))}`, "Replace the short period with a full charge on the same date? Nothing is charged now.");
+    if (i.kind === "price") return `<a href="/api/admin?reprice=1" style="font-size:.8rem">New pricing &rarr;</a>`;
+    return `<span class="muted" style="font-size:.78rem">check in Stripe</span>`;
+  };
+
+  const attentionRows = attention.map((r) => `<tr>
+    <td data-label="Customer">${who(r)}</td>
+    <td data-label="Plan">${plan(r)}</td>
+    <td data-label="Charge">${esc(bizDate(r.date, "\u2014"))}<div><b>${money(r.amountDue)}</b></div></td>
+    <td data-label="What's off">${r.issues.map((i) => `<div style="margin-bottom:6px"><span style="color:#b5402f">${esc(i.text)}</span><br>${fixFor(r, i)}</div>`).join("")}</td>
+  </tr>`).join("");
+
+  // Group upcoming charges by date (Pacific), soonest first.
+  const groups = new Map();
+  for (const r of live) { const k = bizDate(r.date, "No date"); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  let gi = 0;
+  const groupHtml = [...groups.entries()].map(([day, list]) => {
+    const tot = list.reduce((a, r) => a + (r.amountDue || 0), 0);
+    const body = list.map((r) => `<tr${r.state === "attention" ? ' style="background:#fff6f4"' : ""}>
+      <td data-label="Customer">${who(r)}</td><td data-label="Plan">${plan(r)}</td>
+      <td data-label="Amount"><b>${money(r.amountDue)}</b>${r.discount ? `<div class="muted" style="font-size:.76rem">after ${money(r.discount)} discount</div>` : ""}</td>
+      <td data-label="Status">${r.state === "attention" ? '<span style="color:#b5402f">needs a look</span>' : '<span style="color:#12683a">OK</span>'}</td></tr>`).join("");
+    return `<details class="daycard" ${gi++ < 2 ? "open" : ""} style="padding:0">
+      <summary style="cursor:pointer;padding:14px 18px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <b>${esc(day)}</b><span>${list.length} charge${list.length === 1 ? "" : "s"} \u00b7 <b>${money(tot)}</b></span></summary>
+      <div style="padding:0 18px 14px"><table><thead><tr><th>Customer</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>
+    </details>`;
+  }).join("");
+
+  const forecastRows = buckets.map((b) => `<tr>
+    <td data-label="Month"><b>${esc(b.label)}</b></td>
+    <td data-label="Charges">${b.charges}</td>
+    <td data-label="Revenue"><b>${money(b.cents)}</b></td>
+    <td data-label="" style="width:40%"><div style="background:#e8f1fd;border-radius:6px;height:12px"><div style="background:#133cd1;height:12px;border-radius:6px;width:${Math.round(b.cents / peak * 100)}%"></div></div>
+      <div class="muted" style="font-size:.74rem;margin-top:3px">${Object.entries(b.byPlan).filter(([, v]) => v).map(([k, v]) => esc(k) + " " + money(v)).join(" \u00b7 ")}</div></td>
+  </tr>`).join("");
+
+  const tile = (label, value, sub) => `<div class="daycard" style="flex:1 1 180px;margin:0"><div class="muted" style="font-size:.8rem">${label}</div><div style="font-size:1.6rem;font-weight:700;color:#133cd1">${value}</div>${sub ? `<div class="muted" style="font-size:.76rem">${sub}</div>` : ""}</div>`;
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Charges &amp; forecast</title><style>${PAGE_CSS}</style></head><body>
+${navBar("charges")}
+<div class="wrap">
+  <h1>Charges &amp; forecast</h1>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${notLoaded ? `<div class="err">${notLoaded} subscription${notLoaded === 1 ? " wasn't" : "s weren't"} loaded in time \u2014 refresh to see everything.</div>` : ""}
+  ${failed.length ? `<div class="err">Stripe couldn't preview: ${failed.map((f) => esc(f.name)).join(", ")}</div>` : ""}
+  <p class="sub">Every amount below is Stripe's own preview of the charge \u2014 including any credits, leftover prorations or short periods \u2014 so this is exactly what each card will be charged.</p>
+
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px">
+    ${tile("Next 30 days", money(within(30)), live.filter((r) => r.date - nowTs <= 30 * 86400).length + " charges")}
+    ${tile("Next 90 days", money(within(90)), "")}
+    ${tile("Next 12 months", money(yearTotal), "scheduled recurring revenue")}
+    ${tile("Active subscriptions", String(live.length), paused.length ? paused.length + " paused" : "")}
+  </div>
+
+  <div class="toolbar" style="gap:8px;flex-wrap:wrap">
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?charges=csv">Download charges CSV</a>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?charges=forecast-csv">Download forecast CSV</a>
+    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?charges=1">Refresh</a>
+  </div>
+
+  <div class="daycard"><div class="daycard__h"><h2>Needs a look</h2><span class="pill">${attention.length}</span></div>
+    ${attention.length ? `<p class="muted" style="font-size:.82rem;margin:0 0 10px">These customers will be charged something other than a clean full service. Each fix is checked by Stripe and charges nothing now.</p>
+    <table><thead><tr><th>Customer</th><th>Plan</th><th>Next charge</th><th>What's off</th></tr></thead><tbody>${attentionRows}</tbody></table>`
+    : `<div class="empty">Every upcoming charge is a clean, full-price service.</div>`}</div>
+
+  <h2 style="margin:26px 0 10px">Revenue forecast</h2>
+  <p class="muted" style="font-size:.82rem;margin:0 0 10px">Scheduled recurring charges by month. The next charge is what Stripe will actually take; later ones are each plan's regular amount. Paused and cancelling subscriptions, On Demand jobs and new sign-ups aren't included.</p>
+  <div class="daycard"><table><thead><tr><th>Month</th><th>Charges</th><th>Revenue</th><th></th></tr></thead><tbody>${forecastRows}</tbody></table></div>
+
+  <h2 style="margin:26px 0 10px">Upcoming charges</h2>
+  ${groupHtml || '<div class="empty">No upcoming charges.</div>'}
+
+  ${paused.length ? `<div class="daycard"><div class="daycard__h"><h2>Paused</h2><span class="pill">${paused.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">Not charged while paused.</p>${paused.map((r) => `<div>${esc(r.name)}</div>`).join("")}</div>` : ""}
+  ${ending.length ? `<div class="daycard"><div class="daycard__h"><h2>Ending</h2><span class="pill">${ending.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">Set to cancel \u2014 no further charges.</p>${ending.map((r) => `<div>${esc(r.name)}</div>`).join("")}</div>` : ""}
+</div></body></html>`;
+}
+
 function navBar(active) {
   const tab = (href, label, on) =>
     `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
@@ -1826,6 +1977,7 @@ function navBar(active) {
       ${tab("/api/admin?audit=1", "Data audit", active === "audit")}
       ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
       ${tab("/api/admin?reprice=1", "New pricing", active === "reprice")}
+      ${tab("/api/admin?charges=1", "Charges & forecast", active === "charges")}
       ${tab("/api/admin?mailchimp=1", "Mailchimp", active === "mailchimp")}
       ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
       ${tab("/api/admin?partners=1", "Partners", active === "partners")}
@@ -2015,6 +2167,22 @@ export default async function handler(req, res) {
           const r = await workizSync(true);
           q = "?workiz=1&ok=" + encodeURIComponent(`Workiz import applied — ${r.changes.length} customer(s) updated.`);
         }
+        else if (body.action === "ch_credit") {
+          const r = await clearCredit(body.customer, parseInt(body.balance, 10), body.sub);
+          q = "?charges=1&ok=" + encodeURIComponent(`${r.name}: cleared a ${money(r.cleared)} credit. Next charge is now ${money(r.amountDue)} (Stripe preview).`);
+        }
+        else if (body.action === "ch_proration") {
+          const r = await removePendingProration(body.customer, body.item, body.sub);
+          q = "?charges=1&ok=" + encodeURIComponent(`Removed a leftover proration of ${money(r.removed)}. Next charge is now ${money(r.amountDue)} (Stripe preview).`);
+        }
+        else if (body.action === "ch_realign") {
+          const sub = await stripe(`subscriptions/${body.sub}?expand[]=customer`);
+          const subs = await stripe("subscriptions?customer=" + sub.customer.id + "&status=all&limit=10");
+          const pm = await resolveCard(sub.customer, subs);
+          if (!pm) throw new Error("This customer has no saved payment method \u2014 add one in Stripe first. Nothing was changed.");
+          const r = await realignToNextCharge(body.sub, pm);
+          q = "?charges=1&ok=" + encodeURIComponent(`${r.name}: next charge is now a full ${money(r.amountDue)} on ${bizDate(r.anchorTs, "the same date")}. Verified by Stripe; nothing charged now.`);
+        }
         else if (body.action === "rp_check") {
           const r = await checkReprice(body.sub);
           if (r.problems.length) throw new Error(r.c.name + ": " + r.problems.join("; "));
@@ -2076,6 +2244,7 @@ export default async function handler(req, res) {
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
+        else if (String(body.action || "").startsWith("ch_")) q = "?charges=1&err=" + encodeURIComponent(e.message || "That fix didn't go through — nothing was changed.");
         else if (String(body.action || "").startsWith("rp_")) q = "?reprice=1&err=" + encodeURIComponent(e.message || "That pricing change didn't go through — nothing was changed.");
         else if (body.action === "mc_one") q = "?mailchimp=1&err=" + encodeURIComponent(e.message || "Couldn't update that person in Mailchimp.");
         else if (body.action === "mc_apply") q = "?mailchimp=1&err=" + encodeURIComponent(e.message || "Couldn't apply the Mailchimp sync.");
@@ -2175,6 +2344,24 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // Charges & forecast — Stripe's own preview of every upcoming charge
+  if (/[?&]charges=(csv|forecast-csv|1)/.test(req.url || "")) {
+    try {
+      const audit = await chargeAudit();
+      if (/[?&]charges=csv/.test(req.url || "")) {
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", 'attachment; filename="upcoming-charges.csv"');
+        res.statusCode = 200; return res.end(chargesCsv(audit.rows));
+      }
+      if (/[?&]charges=forecast-csv/.test(req.url || "")) {
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", 'attachment; filename="revenue-forecast.csv"');
+        res.statusCode = 200; return res.end(forecastCsv(forecastMonths(audit.rows, 12)));
+      }
+      res.statusCode = 200; return res.end(chargesPage(audit, qparam("ok"), qparam("err")));
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load charges: " + (e.message || "error"))); }
   }
 
   // New pricing — CSV, or the classified list with orphan + live-site checks

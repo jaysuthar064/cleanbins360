@@ -423,6 +423,174 @@ export async function findOrphans() {
   return [...cancelled.values()].filter((o) => !liveCustomers.has(o.customerId));
 }
 
+// ---- Upcoming charges: what Stripe will ACTUALLY charge, per customer ----
+//
+// Judging a subscription by its price is not enough. Tara Selleck's price was right
+// ($32.50 x 2) but her next charge was $62.96, because a $2.04 credit balance sat on her
+// account. A trial ending before the billing anchor does the same thing with a short,
+// prorated first period. So every figure here comes from Stripe's own invoice preview.
+
+const lineDiscount = (l) => (l.discount_amounts || []).reduce((a, d) => a + (d.amount || 0), 0);
+// The invoice-item id on a preview line. In a PREVIEW Stripe gives even its own computed
+// proration lines an id, so an id alone doesn't prove a real pending item exists: callers
+// check it against the customer's actual pending items (see pendingItemIds).
+const invoiceItemId = (l) => (l.parent && l.parent.invoice_item_details && l.parent.invoice_item_details.invoice_item)
+  || (l.parent && l.parent.subscription_item_details && l.parent.subscription_item_details.invoice_item)
+  || l.invoice_item || "";
+
+// Ids of the customer's REAL pending invoice items (the only ones that can be deleted).
+export async function pendingItemIds(customerId) {
+  const ids = new Set();
+  let after = "";
+  for (let guard = 0; guard < 5; guard++) {
+    const res = await stripe(`invoiceitems?customer=${customerId}&pending=true&limit=100` + (after ? "&starting_after=" + after : ""));
+    for (const ii of res.data || []) ids.add(ii.id);
+    if (res.has_more && res.data.length) after = res.data[res.data.length - 1].id; else break;
+  }
+  return ids;
+}
+
+// Preview one subscription and analyse it. Pending items are only looked up when the
+// preview has a proration line, to keep the full audit fast.
+export async function analyzeSub(sub) {
+  const inv = await stripe("invoices/create_preview", "POST", { subscription: sub.id });
+  const lines = (inv.lines && inv.lines.data) || [];
+  const needPending = lines.some(isProration);
+  const cust = typeof sub.customer === "object" ? sub.customer.id : sub.customer;
+  return analyzeCharge(sub, inv, needPending ? await pendingItemIds(cust) : new Set());
+}
+
+// Pure: turn one subscription + its preview into an audit row. pendingIds is the set of the
+// customer's real pending invoice items.
+export function analyzeCharge(sub, inv, pendingIds) {
+  const pending = pendingIds || new Set();
+  const c = classify(sub, sub.customer);
+  const item = sub.items && sub.items.data && sub.items.data[0];
+  const lines = (inv && inv.lines && inv.lines.data) || [];
+  const ours = lines.filter((l) => item && lineItemId(l) === item.id);
+  const regularLines = ours.filter((l) => !isProration(l));
+  const prorated = ours.filter(isProration);
+  const extras = lines.filter((l) => !item || lineItemId(l) !== item.id);
+  const regular = regularLines.reduce((a, l) => a + (l.amount || 0), 0);
+  const discount = regularLines.reduce((a, l) => a + lineDiscount(l), 0);
+  const first = regularLines[0] || prorated[0] || lines[0];
+  const months = c.months || (item && item.price && item.price.recurring && item.price.recurring.interval_count) || null;
+  const row = {
+    subId: sub.id, customerId: c.customerId, name: c.name, email: c.email, plan: c.plan, bins: c.bins,
+    months, target: c.target, repriceStatus: c.status,
+    date: (first && first.period && first.period.start) || c.next,
+    amountDue: inv ? inv.amount_due : null, total: inv ? inv.total : null,
+    regular, discount, recurring: regular - discount,
+    balance: inv ? (inv.starting_balance || 0) : 0,
+    issues: [], state: "ok",
+  };
+  if (sub.pause_collection) { row.state = "paused"; row.issues.push({ kind: "paused", text: "billing is paused — will not be charged" }); }
+  for (const l of prorated) {
+    const ii = invoiceItemId(l);
+    const days = l.period ? Math.round((l.period.end - l.period.start) / 86400) : 0;
+    if (ii && pending.has(ii)) row.issues.push({ kind: "pending-proration", amount: l.amount, invoiceItem: ii,
+      text: `leftover proration of $${((l.amount || 0) / 100).toFixed(2)} waiting on this charge` });
+    else row.issues.push({ kind: "short-period", amount: l.amount,
+      text: `a short ${days}-day period billed at $${((l.amount || 0) / 100).toFixed(2)} instead of a full service` });
+  }
+  if (row.balance < 0) row.issues.push({ kind: "credit", amount: row.balance, text: `a $${(-row.balance / 100).toFixed(2)} account credit is taken off this charge` });
+  if (row.balance > 0) row.issues.push({ kind: "debit", amount: row.balance, text: `a $${(row.balance / 100).toFixed(2)} balance owed is added to this charge` });
+  for (const l of extras) {
+    const ii = invoiceItemId(l);
+    row.issues.push({ kind: isProration(l) && pending.has(ii) ? "extra-proration" : "extra", amount: l.amount, invoiceItem: ii,
+      text: `${isProration(l) ? "leftover proration" : "one-off item"}: ${l.description || "item"} ($${((l.amount || 0) / 100).toFixed(2)})` });
+  }
+  if (regularLines.length && c.target != null && regular !== c.target) {
+    row.issues.push({ kind: "price", text: `billed at $${(regular / 100).toFixed(2)}; the new price for ${c.bins} bins is $${(c.target / 100).toFixed(2)}` });
+  }
+  if (row.state !== "paused" && row.issues.length) row.state = "attention";
+  return row;
+}
+
+// Every live subscription with Stripe's real next charge. Previews run in parallel inside a
+// time budget; anything not reached is reported rather than silently left out.
+export async function chargeAudit() {
+  const subs = [], ending = [];
+  let after = "";
+  for (let guard = 0; guard < 30; guard++) {
+    const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const s of data) {
+      if (!LIVE[s.status]) continue;
+      if (s.cancel_at_period_end || s.cancel_at) ending.push(classify(s, s.customer));
+      else subs.push(s);
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  const out = await pool(subs, 8, 42000, (s) => analyzeSub(s));
+  const rows = [], failed = [];
+  out.results.forEach((r, i) => {
+    if (!r) return;
+    if (r.ok) rows.push(r.value);
+    else failed.push({ name: (subs[i].customer && subs[i].customer.name) || subs[i].id, error: r.error });
+  });
+  rows.sort((a, b) => (a.date || 0) - (b.date || 0) || a.name.localeCompare(b.name));
+  return { rows, ending, failed, notLoaded: out.remaining };
+}
+
+// ---- Fixes for what the audit finds. Each re-checks live state first and verifies after. ----
+
+// Remove a leftover account credit so the next charge is the full service price. Only a
+// credit (negative balance) is cleared, and only if it still matches what the owner saw.
+export async function clearCredit(customerId, expectBalance, subId) {
+  const cust = await stripe("customers/" + customerId);
+  const bal = cust.balance || 0;
+  if (bal >= 0) throw new Error("There's no credit on this account any more — nothing was changed.");
+  if (bal !== expectBalance) throw new Error(`The credit changed since the page loaded (now $${(-bal / 100).toFixed(2)}) — refresh and check again. Nothing was changed.`);
+  await stripe(`customers/${customerId}/balance_transactions`, "POST", {
+    amount: -bal, currency: "usd",
+    description: "Cleared by owner: leftover credit, so the next service bills at its full price",
+  });
+  let amountDue = null;
+  if (subId) {
+    const inv = await stripe("invoices/create_preview", "POST", { subscription: subId });
+    if ((inv.starting_balance || 0) !== 0) throw new Error("Stripe still shows a balance on the next charge — check this customer in Stripe.");
+    amountDue = inv.amount_due;
+  }
+  return { name: cust.name || cust.email || customerId, cleared: -bal, amountDue };
+}
+
+// Delete a pending PRORATION item. Refuses anything already invoiced, anything that isn't a
+// proration (a deliberate one-off charge or credit), or anything on another customer.
+export async function removePendingProration(customerId, invoiceItemId, subId) {
+  const ii = await stripe("invoiceitems/" + invoiceItemId);
+  const owner = typeof ii.customer === "object" ? ii.customer.id : ii.customer;
+  if (owner !== customerId) throw new Error("That item belongs to a different customer — nothing was changed.");
+  if (ii.invoice) throw new Error("That item is already on an invoice — nothing was changed.");
+  const isProrationItem = ii.proration === true ||
+    !!(ii.parent && ii.parent.subscription_details && ii.parent.subscription_details.proration);
+  if (!isProrationItem) throw new Error("That item isn't a proration (it may be a deliberate charge) — remove it in Stripe if you're sure.");
+  await stripe("invoiceitems/" + invoiceItemId, "DELETE");
+  let amountDue = null;
+  if (subId) amountDue = (await stripe("invoices/create_preview", "POST", { subscription: subId })).amount_due;
+  return { removed: ii.amount, amountDue };
+}
+
+// Replace a short first period with a full one ON THE SAME next-charge date: the subscription
+// is recreated anchored to that date (created and verified before the original is cancelled).
+export async function realignToNextCharge(subId, pm) {
+  const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
+  const item = sub.items.data[0];
+  const inv = await stripe("invoices/create_preview", "POST", { subscription: sub.id });
+  const pending = await pendingItemIds(sub.customer.id);
+  // Lines the subscription generates for itself; real pending items are handled separately.
+  const ours = inv.lines.data.filter((l) => lineItemId(l) === item.id && !pending.has(invoiceItemId(l)));
+  const starts = ours.map((l) => l.period && l.period.start).filter(Boolean);
+  if (!starts.length) throw new Error("Couldn't find this subscription's next charge date — nothing was changed.");
+  const anchorTs = Math.min(...starts);
+  if (anchorTs < Math.floor(Date.now() / 1000) + 600) throw new Error("The next charge is less than 10 minutes away — too close to change safely.");
+  const meta = Object.assign({}, sub.metadata || {});
+  delete meta.internal_change;
+  const created = await recreateVerified(sub, { customerId: sub.customer.id, anchorTs, pm, metadata: meta });
+  const after = await stripe("invoices/create_preview", "POST", { subscription: created.id });
+  return { name: sub.customer.name || sub.customer.email || subId, anchorTs, amountDue: after.amount_due };
+}
+
 // Run fn over items with limited concurrency, starting no new work once the budget is spent.
 export async function pool(items, limit, budgetMs, fn) {
   const started = Date.now(), results = [];
