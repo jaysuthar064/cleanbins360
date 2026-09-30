@@ -184,6 +184,22 @@ a{color:var(--brand)}
 .side__link.is-on svg{opacity:1}
 .side__link.is-on::before{content:"";position:absolute;left:-10px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--brand)}
 .side__foot{padding:10px;border-top:1px solid var(--line)}
+.side__collapse{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;margin-bottom:2px;border:0;background:none;border-radius:var(--r-sm);
+  color:var(--muted);font:inherit;font-size:.86rem;font-weight:500;cursor:pointer;text-align:left}
+.side__collapse:hover{background:var(--surface-2);color:var(--ink)}
+.side__collapse svg{width:17px;height:17px;flex:0 0 17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .2s}
+.side,.side + .wrap{transition:width .18s ease,margin-left .18s ease}
+@media(min-width:1025px){
+  .side-min{--side:72px}
+  .side-min .side__link span,.side-min .side__collapse span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .side-min .side__link,.side-min .side__collapse{justify-content:center;padding:10px 0}
+  .side-min .side__link.is-on::before{left:-10px}
+  .side-min .side__group{font-size:0;padding:0;margin:10px 12px;border-top:1px solid var(--line)}
+  .side-min .side__brand{justify-content:center;padding:16px 0 10px}
+  .side-min .side__brand img{width:29px;height:42px;object-fit:cover;object-position:left center}
+  .side-min .side__collapse svg{transform:rotate(180deg)}
+}
+@media(max-width:1400px){th,td{padding-left:10px;padding-right:10px}th{white-space:normal}.wrap{padding-left:28px;padding-right:28px}}
 .side + .wrap{margin-left:var(--side);max-width:none}
 
 /* ---- page ---- */
@@ -209,7 +225,7 @@ h2{font-size:1.05rem;font-weight:650;margin:0}
 .btn:focus-visible,.btn--ghost:focus-visible,.side__link:focus-visible,input:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 
 /* ---- cards ---- */
-.daycard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin-bottom:16px;overflow:hidden;box-shadow:var(--shadow)}
+.daycard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin-bottom:16px;overflow-x:auto;overflow-y:hidden;box-shadow:var(--shadow)}
 .daycard__h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
 .daycard__h h2{margin:0;font-size:1rem}
 .daycard > p{padding:0 18px}.daycard > p:first-of-type{margin-top:12px}
@@ -262,7 +278,7 @@ tr:last-child td{border-bottom:none}
   .side__brand{padding:12px 16px}
   .side__burger{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border:1px solid var(--line);border-radius:var(--r-sm);
     font-size:.875rem;font-weight:600;color:var(--ink-2);cursor:pointer;background:var(--surface)}
-  .side__nav,.side__foot{display:none}
+  .side__nav,.side__foot{display:none}.side__collapse{display:none}
   .side__toggle:checked ~ .side__nav,.side__toggle:checked ~ .side__foot{display:block}
   .side__nav{max-height:70vh;padding-bottom:4px}
   .side + .wrap{margin-left:0}
@@ -2017,7 +2033,7 @@ function forecastChart(buckets) {
 </div>
 <script>(function(){var w=document.getElementById("fc");if(!w)return;var tip=w.querySelector(".fc-tip");
 function show(el){tip.innerHTML=el.getAttribute("data-tip");var r=w.getBoundingClientRect(),h=el.getBoundingClientRect(),bar=el.previousElementSibling;
-var top=bar?bar.getBoundingClientRect().top:h.bottom-8;var x=h.left+h.width/2-r.left+w.scrollLeft;tip.style.left=Math.min(Math.max(x,96+w.scrollLeft),r.width-96+w.scrollLeft)+"px";tip.style.top=(top-r.top)+"px";tip.classList.add("on");}
+var top=bar?bar.getBoundingClientRect().top:h.bottom-8;var x=h.left+h.width/2-r.left+w.scrollLeft;tip.style.left=Math.min(Math.max(x,96+w.scrollLeft),r.width-96+w.scrollLeft)+"px";tip.style.top=Math.max(4,top-r.top-tip.offsetHeight-10)+"px";tip.classList.add("on");}
 function hide(){tip.classList.remove("on");}
 w.querySelectorAll(".fc-hit").forEach(function(el){el.addEventListener("mouseenter",function(){show(el)});el.addEventListener("focus",function(){show(el)});el.addEventListener("mouseleave",hide);el.addEventListener("blur",hide);});})();</script>`;
 }
@@ -2100,12 +2116,12 @@ function chargesPage(audit, msg, err) {
   const d30 = within(30), d90 = within(90);
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Charges &amp; forecast \u2014 Clean Bins 360</title><style>${PAGE_CSS}
   .head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}.head .sub{margin:0}
-  .fc{position:relative;padding:18px 18px 8px;overflow-x:auto}.fc svg{width:100%;height:auto;display:block;overflow:visible}
+  .fc{position:relative;padding:18px 18px 8px}.fc svg{width:100%;height:auto;display:block;overflow:visible}
   .fc-bar{fill:var(--brand);transition:fill .12s}.fc-col:hover .fc-bar,.fc-col:focus-within .fc-bar{fill:var(--brand-600)}
   .fc-hit{fill:transparent;cursor:default;outline:none}
   .fc-axis{font-size:11px;fill:var(--muted);font-variant-numeric:tabular-nums}.fc-year{font-size:10px;fill:var(--faint)}
   .fc-val{font-size:11.5px;font-weight:600;fill:var(--ink-2);font-variant-numeric:tabular-nums}
-  .fc-tip{position:absolute;transform:translate(-50%,calc(-100% - 10px));min-width:170px;background:var(--ink);color:#fff;border-radius:10px;padding:10px 12px;
+  .fc-tip{position:absolute;transform:translateX(-50%);min-width:170px;background:var(--ink);color:#fff;border-radius:10px;padding:10px 12px;
     font-size:.8rem;pointer-events:none;opacity:0;transition:opacity .12s;box-shadow:0 8px 24px rgba(15,23,42,.18);z-index:5}
   .fc-tip.on{opacity:1}.fc-tip__h{color:#cbd5e1;font-size:.74rem}.fc-tip__big{font-size:1.1rem;font-weight:700;font-variant-numeric:tabular-nums}
   .fc-tip__sub{color:#cbd5e1;margin-bottom:6px}.fc-tip__row{display:flex;justify-content:space-between;gap:14px;border-top:1px solid rgba(255,255,255,.12);padding-top:4px;margin-top:4px}
@@ -2116,7 +2132,7 @@ function chargesPage(audit, msg, err) {
   .cg[open] > .cg__h::before{transform:rotate(45deg)}.cg[open] > .cg__h{border-bottom:1px solid var(--line)}
   .cg__day{font-weight:650;flex:1}.cg__meta{display:flex;gap:14px;align-items:baseline;color:var(--muted);font-size:.88rem}.cg__meta b{color:var(--ink);font-size:.98rem}
   .search{min-height:38px;padding:8px 12px 8px 34px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;font-size:.9rem;min-width:260px;background:var(--surface) no-repeat 11px center/15px url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2'><circle cx='11' cy='11' r='7'/><path d='M20 20l-3.5-3.5'/></svg>")}
-  @media(max-width:680px){.search{min-width:0;width:100%}.cg__meta{gap:8px}.fc svg{min-width:640px}.head .toolbar{width:100%}}
+  @media(max-width:680px){.search{min-width:0;width:100%}.cg__meta{gap:8px}.fc{overflow-x:auto}.fc svg{min-width:640px}.head .toolbar{width:100%}}
 </style></head><body>
 ${navBar("charges")}
 <div class="wrap">
@@ -2199,14 +2215,21 @@ const NAV_GROUPS = [
 ];
 function navBar(active) {
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAV_ICON[k] || ""}</svg>`;
-  const link = ([key, href, label]) => `<a class="side__link${key === active ? " is-on" : ""}" href="${href}"${key === active ? ' aria-current="page"' : ""}>${icon(key)}<span>${esc(label)}</span></a>`;
+  const link = ([key, href, label]) => `<a class="side__link${key === active ? " is-on" : ""}" href="${href}" title="${esc(label)}"${key === active ? ' aria-current="page"' : ""}>${icon(key)}<span>${esc(label)}</span></a>`;
   const groups = NAV_GROUPS.map((g) => (g.title ? `<div class="side__group">${g.title}</div>` : "") + g.items.map(link).join("")).join("");
-  return `<aside class="side">
+  return `<script>try{var c=localStorage.getItem("cb-side");if(c==="min"||(!c&&innerWidth>1024&&innerWidth<1360))document.documentElement.classList.add("side-min")}catch(e){}</script>
+<aside class="side">
   <input type="checkbox" id="side-toggle" class="side__toggle">
   <div class="side__brand"><a href="/api/admin" aria-label="Route"><img src="${LOGO}" alt="Clean Bins 360"></a>
     <label for="side-toggle" class="side__burger"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</label></div>
-  <nav class="side__nav" aria-label="Dashboard">${groups}</nav>
-  <div class="side__foot"><a class="side__link" href="/api/admin?logout=1">${icon("logout")}<span>Log out</span></a></div>
+  <nav class="side__nav" id="side-nav" aria-label="Dashboard">${groups}</nav>
+  <div class="side__foot">
+    <button type="button" class="side__collapse" id="side-collapse" aria-expanded="true" aria-controls="side-nav" title="Collapse sidebar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span>Collapse</span></button>
+    <a class="side__link" href="/api/admin?logout=1" title="Log out">${icon("logout")}<span>Log out</span></a></div>
+<script>(function(){var b=document.getElementById("side-collapse"),r=document.documentElement;if(!b)return;
+function sync(){var m=r.classList.contains("side-min");b.setAttribute("aria-expanded",m?"false":"true");b.title=m?"Expand sidebar":"Collapse sidebar";b.querySelector("span").textContent=m?"Expand":"Collapse";}
+sync();b.addEventListener("click",function(){var m=r.classList.toggle("side-min");try{localStorage.setItem("cb-side",m?"min":"full")}catch(e){}sync();});})();</script>
 </aside>`;
 }
 
