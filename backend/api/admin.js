@@ -8,7 +8,7 @@ import { siteUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
-  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk } from "../lib/billing.js";
+  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate } from "../lib/billing.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -1802,7 +1802,8 @@ async function livePricesCurrent() {
 
 async function repriceAllReady() {
   const rows = (await repriceAudit()).filter((r) => r.status === "ready");
-  const out = await pool(rows, 4, 40000, (r) => repriceOne(r.subId));
+  // Trial customers are re-created at the new price on their trial-end date (see billing.js).
+  const out = await pool(rows, 4, 40000, (r) => r.subStatus === "trialing" ? repriceTrialByRecreate(r.subId) : repriceOne(r.subId));
   let done = 0, noop = 0;
   const failed = [];
   out.results.forEach((x) => { if (!x) return; if (x.ok) (x.value.noop ? noop++ : done++); else failed.push(x.error); });
@@ -2456,7 +2457,11 @@ export default async function handler(req, res) {
           q = "?reprice=1&ok=" + encodeURIComponent(`${r.name}: confirmed no subscription. The warning is cleared.`);
         }
         else if (body.action === "rp_one") {
-          const r = await repriceOne(body.sub, { allowReview: body.allow_review === "1" });
+          const cur = await stripe("subscriptions/" + body.sub);
+          const r = cur.status === "trialing"
+            ? await repriceTrialByRecreate(body.sub, { allowReview: body.allow_review === "1" })
+            : await repriceOne(body.sub, { allowReview: body.allow_review === "1" });
+          if (r.recreated) body.sub = r.recreated;   // any note goes on the new subscription
           if (body.note && String(body.note).trim()) await setArrangement(body.sub, { keep: false, note: body.note });
           q = "?reprice=1&ok=" + encodeURIComponent(r.noop ? `${r.c.name} is already on the new price.`
             : `${r.c.name}: next charge on ${bizDate(r.c.next, "their renewal")} is now ${money(r.c.target)} (was ${money(r.c.current)}). Verified by Stripe; nothing charged now.`);

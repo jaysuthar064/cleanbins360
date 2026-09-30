@@ -416,8 +416,10 @@ async function removeSub(subId) {
 
 // Recreate a subscription anchored to a new date. The replacement is created and verified
 // FIRST; only then is the original cancelled. Any failure leaves the original untouched.
-export async function recreateVerified(sub, { customerId, anchorTs, pm, metadata }) {
+export async function recreateVerified(sub, { customerId, anchorTs, pm, metadata, item, expectCents, expectQty }) {
   const plan = planRecreate(sub);
+  // A caller may supply the replacement line (e.g. the new price); otherwise it's an exact copy.
+  if (item) { plan.newItem = item; plan.expectCents = expectCents; plan.qty = expectQty; }
   let expect = plan.expectCents;
   if (expect == null) {
     const cur = await stripe("invoices/create_preview", "POST", { subscription: sub.id });
@@ -445,6 +447,41 @@ export async function recreateVerified(sub, { customerId, anchorTs, pm, metadata
     throw new Error("Couldn't retire the old subscription, so the new one was removed — nothing changed: " + e.message);
   }
   return created;
+}
+
+// ---- Trial customers ----
+// Changing the price of a subscription that is still in its free trial can, depending on how
+// Stripe set that trial up, end the trial and bill straight away. Rather than rely on that,
+// a trial customer is moved by re-creating the subscription at the new price with its first
+// charge on the SAME date the trial would have ended. The replacement is created and verified
+// by Stripe (amount, quantity, date, nothing charged now) before the original is cancelled.
+export async function repriceTrialByRecreate(subId, { allowReview } = {}) {
+  const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
+  if (sub.status !== "trialing" || !sub.trial_end) throw new Error("This path is only for customers still in their trial.");
+  const c = await classifyLive(sub);
+  if (c.status === "done") return { c, noop: true };
+  if (c.status === "kept") throw new Error(`${c.name}: keeps their own price by special arrangement.`);
+  if (c.status === "skip") throw new Error(`${c.name}: skipped — ${c.reasons.join("; ")}`);
+  if (c.status === "review" && !allowReview) throw new Error(`${c.name}: needs review — ${c.reasons.join("; ")}`);
+  if (sub.trial_end < Math.floor(Date.now() / 1000) + 600) throw new Error(`${c.name}: the trial ends in under 10 minutes — too close to change safely.`);
+  const cust = sub.customer;
+  const pm = sub.default_payment_method || (cust.invoice_settings && cust.invoice_settings.default_payment_method);
+  if (!pm) throw new Error(`${c.name}: no saved card on this subscription — nothing was changed.`);
+  const old = sub.items.data[0];
+  const p = old.price;
+  const meta = Object.assign({}, sub.metadata || {}, {
+    plan: c.plan, bins: String(c.bins), pricing_version: PRICING_VERSION,
+    pre_reprice_unit: p.unit_amount != null ? String(p.unit_amount) : (p.unit_amount_decimal || ""),
+    pre_reprice_price: p.active ? p.id : "",
+    pre_reprice_qty: String(old.quantity || 1), pre_reprice_total: c.current == null ? "" : String(c.current),
+    repriced_at: String(Math.floor(Date.now() / 1000)),
+  });
+  delete meta.internal_change;
+  const created = await recreateVerified(sub, {
+    customerId: cust.id, anchorTs: sub.trial_end, pm: typeof pm === "object" ? pm.id : pm, metadata: meta,
+    item: binPricedItem(null, productIdOf(p), c.months, c.bins, c.target), expectCents: c.target, expectQty: c.bins,
+  });
+  return { c, noop: false, recreated: created.id };
 }
 
 // ---- Read-only listings ----
