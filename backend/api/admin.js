@@ -151,27 +151,135 @@ function toCSV(stops) {
 }
 
 const PAGE_CSS = `
-*{box-sizing:border-box}body{margin:0;font-family:'Poppins',-apple-system,Segoe UI,Roboto,sans-serif;color:#1a1a1a;background:#f4f7fc}
-.bar{background:#fff;border-bottom:1px solid #e3ecf7}.bar__in{max-width:1100px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.bar img{height:42px}.bar__r{display:flex;align-items:center;gap:14px;font-size:.9rem}
-.wrap{max-width:1100px;margin:0 auto;padding:26px 20px 60px}
-h1{font-size:1.5rem;margin:0 0 4px}.sub{color:#555;margin:0 0 22px;font-size:.95rem}
-.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:22px}
-.btn{display:inline-block;background:#133cd1;color:#fff;border:none;border-radius:10px;padding:11px 18px;font-weight:600;font-size:.92rem;text-decoration:none;cursor:pointer}
-.btn--ghost{background:#fff;color:#133cd1;border:1px solid #c7d6f5}
-.daycard{background:#fff;border:1px solid #e3ecf7;border-radius:14px;margin-bottom:18px;overflow:hidden}
-.daycard__h{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:#f0f7ff;border-bottom:1px solid #e3ecf7}
-.daycard__h h2{margin:0;font-size:1.05rem}.pill{background:#133cd1;color:#fff;border-radius:999px;font-size:.78rem;padding:3px 11px;font-weight:600}
+:root{
+  --bg:#f5f7fb;--surface:#fff;--surface-2:#f8fafc;--line:#e5e9f0;--line-2:#eef1f6;
+  --ink:#0f172a;--ink-2:#334155;--muted:#64748b;--faint:#94a3b8;
+  --brand:#133cd1;--brand-600:#0f31ad;--brand-50:#eef3ff;--brand-100:#dce6ff;
+  --good:#15803d;--good-bg:#ecfdf3;--good-line:#bbf0cf;
+  --warn:#9a6700;--warn-bg:#fff8e6;--warn-line:#f5dfa3;
+  --bad:#b42318;--bad-bg:#fef3f2;--bad-line:#fcd2cd;
+  --r:12px;--r-sm:8px;--shadow:0 1px 2px rgba(15,23,42,.04),0 1px 3px rgba(15,23,42,.06);
+  --side:244px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:"Segoe UI Variable","Segoe UI",-apple-system,BlinkMacSystemFont,Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-size:15px;line-height:1.5;color:var(--ink);background:var(--bg)}
+a{color:var(--brand)}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---- sidebar ---- */
+.side{position:fixed;inset:0 auto 0 0;width:var(--side);background:var(--surface);border-right:1px solid var(--line);
+  display:flex;flex-direction:column;z-index:20}
+.side__brand{display:flex;align-items:center;justify-content:space-between;padding:18px 18px 14px}
+.side__brand img{height:42px;display:block}
+.side__toggle,.side__burger{display:none}
+.side__nav{flex:1;overflow-y:auto;padding:4px 10px 12px}
+.side__group{font-size:.68rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:16px 10px 6px}
+.side__link{display:flex;align-items:center;gap:10px;padding:8px 10px;margin:1px 0;border-radius:var(--r-sm);
+  color:var(--ink-2);text-decoration:none;font-size:.9rem;font-weight:500;position:relative}
+.side__link svg{width:17px;height:17px;flex:0 0 17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
+.side__link:hover{background:var(--surface-2);color:var(--ink)}
+.side__link.is-on{background:var(--brand-50);color:var(--brand);font-weight:600}
+.side__link.is-on svg{opacity:1}
+.side__link.is-on::before{content:"";position:absolute;left:-10px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--brand)}
+.side__foot{padding:10px;border-top:1px solid var(--line)}
+.side + .wrap{margin-left:var(--side);max-width:none}
+
+/* ---- page ---- */
+.wrap{max-width:1180px;margin:0 auto;padding:32px 40px 72px}
+.side + .wrap > *{max-width:1180px}
+h1{font-size:1.6rem;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:0 0 6px}
+h2{font-size:1.05rem;font-weight:650;margin:0}
+.sub{color:var(--muted);margin:0 0 24px;font-size:.95rem;max-width:760px}
+.muted{color:var(--muted)}.code{font-weight:600;color:var(--brand)}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 20px}
+.section-title{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 12px;margin:32px 0 12px}
+.section-title h2{font-size:1.1rem}
+
+/* ---- buttons ---- */
+.btn,.btn--ghost{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:8px 14px;
+  border-radius:var(--r-sm);font:inherit;font-size:.875rem;font-weight:600;line-height:1.2;text-decoration:none;cursor:pointer;white-space:nowrap;
+  transition:background .15s,border-color .15s,box-shadow .15s}
+.btn{background:var(--brand);color:#fff;border:1px solid var(--brand);box-shadow:0 1px 2px rgba(19,60,209,.18)}
+.btn:hover{background:var(--brand-600);border-color:var(--brand-600)}
+.btn--ghost{background:var(--surface);color:var(--ink-2);border:1px solid var(--line)}
+.btn--ghost:hover{background:var(--surface-2);border-color:#d5dce6;color:var(--ink)}
+.btn[disabled]{opacity:.45;cursor:not-allowed;box-shadow:none}
+.btn:focus-visible,.btn--ghost:focus-visible,.side__link:focus-visible,input:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+
+/* ---- cards ---- */
+.daycard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin-bottom:16px;overflow:hidden;box-shadow:var(--shadow)}
+.daycard__h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.daycard__h h2{margin:0;font-size:1rem}
+.daycard > p{padding:0 18px}.daycard > p:first-of-type{margin-top:12px}
+.pill{display:inline-flex;align-items:center;min-width:24px;justify-content:center;background:var(--brand-50);color:var(--brand);
+  border-radius:999px;font-size:.75rem;padding:2px 9px;font-weight:700;font-variant-numeric:tabular-nums}
+.empty{padding:36px 18px;text-align:center;color:var(--muted);font-size:.92rem}
+.daycard > .empty{border:none}
+.wrap > .empty{background:var(--surface);border:1px dashed var(--line);border-radius:var(--r)}
+
+/* ---- tables ---- */
 table{width:100%;border-collapse:collapse;font-size:.9rem}
-th{text-align:left;color:#555;font-weight:500;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;padding:10px 14px;border-bottom:1px solid #e3ecf7}
-td{padding:11px 14px;border-bottom:1px solid #eef3fa;vertical-align:top}tr:last-child td{border-bottom:none}
-.muted{color:#8a93a3}.code{font-weight:600;color:#133cd1}
-.empty{background:#fff;border:1px dashed #c7d6f5;border-radius:14px;padding:40px;text-align:center;color:#555}
-.login{max-width:380px;margin:9vh auto;background:#fff;border:1px solid #e3ecf7;border-radius:16px;padding:34px;box-shadow:0 8px 30px rgba(19,60,209,.08)}
-.login img{height:46px;margin-bottom:18px}.login h1{font-size:1.2rem}
-.login input{width:100%;padding:12px 14px;border:1px solid #e3ecf7;border-radius:10px;font-size:1rem;margin:8px 0 14px}
-.err{background:#fdecec;color:#b3261e;border-radius:10px;padding:10px 14px;font-size:.9rem;margin-bottom:14px}
-@media(max-width:680px){table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:1px solid #e3ecf7;padding:8px 4px}tr:last-child{border-bottom:none}td{border:none;padding:4px 14px;display:flex;justify-content:space-between;gap:16px;text-align:right}td::before{content:attr(data-label);color:#8a93a3;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;text-align:left}}
+th{text-align:left;color:var(--muted);font-weight:600;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;
+  padding:10px 18px;background:var(--surface-2);border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:12px 18px;border-bottom:1px solid var(--line-2);vertical-align:top}
+tbody tr:hover td{background:#fafbfd}
+.t-fixed{table-layout:fixed}.t-fixed td{overflow-wrap:anywhere}
+tr:last-child td{border-bottom:none}
+
+/* ---- alerts & badges ---- */
+.err,.ok,.warn{border-radius:10px;padding:11px 14px;font-size:.9rem;margin-bottom:16px;border:1px solid}
+.err{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+.ok{background:var(--good-bg);color:var(--good);border-color:var(--good-line)}
+.warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-line)}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:.75rem;font-weight:600;padding:2px 9px;border-radius:999px;
+  background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line);white-space:nowrap}
+.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge--good{background:var(--good-bg);color:var(--good);border-color:var(--good-line)}
+.badge--warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-line)}
+.badge--bad{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+
+/* ---- stat tiles ---- */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:0 0 20px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--shadow)}
+.kpi__label{font-size:.8rem;color:var(--muted);font-weight:500}
+.kpi__value{font-size:1.75rem;font-weight:700;letter-spacing:-.02em;margin-top:4px;line-height:1.15}
+.kpi__sub{font-size:.78rem;color:var(--muted);margin-top:4px}
+.kpi--hero{grid-column:span 2;background:linear-gradient(180deg,#fff, #f7f9ff);border-color:var(--brand-100)}
+.kpi--hero .kpi__value{font-size:3rem;color:var(--ink)}
+.kpi--alert .kpi__value{color:var(--bad)}
+
+/* ---- login ---- */
+.login{max-width:380px;margin:10vh auto;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:34px;box-shadow:0 10px 30px rgba(15,23,42,.08)}
+.login img{height:44px;margin-bottom:18px}.login h1{font-size:1.25rem}
+.login input{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;margin:8px 0 14px}
+
+/* ---- responsive ---- */
+@media(max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1024px){
+  .side{position:sticky;top:0;inset:auto;width:auto;height:auto;flex-direction:column;border-right:none;border-bottom:1px solid var(--line)}
+  .side__brand{padding:12px 16px}
+  .side__burger{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border:1px solid var(--line);border-radius:var(--r-sm);
+    font-size:.875rem;font-weight:600;color:var(--ink-2);cursor:pointer;background:var(--surface)}
+  .side__nav,.side__foot{display:none}
+  .side__toggle:checked ~ .side__nav,.side__toggle:checked ~ .side__foot{display:block}
+  .side__nav{max-height:70vh;padding-bottom:4px}
+  .side + .wrap{margin-left:0}
+  .wrap{padding:22px 16px 60px}
+}
+@media(max-width:680px){
+  .kpis{grid-template-columns:1fr}.kpi--hero{grid-column:auto}.kpi--hero .kpi__value{font-size:2.4rem}
+  table,tbody,tr,td{display:block;width:100%}thead,colgroup{display:none}
+  tr{border-bottom:1px solid var(--line);padding:10px 0}tr:last-child{border-bottom:none}
+  td{border:none;padding:4px 16px 4px 124px;position:relative;text-align:left!important;min-height:26px;overflow-wrap:anywhere}
+  td::before{content:attr(data-label);position:absolute;left:16px;top:6px;width:100px;color:var(--muted);font-size:.68rem;font-weight:600;
+    text-transform:uppercase;letter-spacing:.05em;line-height:1.3}
+  td[data-label=""],td:not([data-label]){padding-left:16px}td[data-label=""]::before,td:not([data-label])::before{content:none}
+  .btn,.btn--ghost{white-space:normal;text-align:center}
+  tbody tr:hover td{background:none}
+  .daycard__h{padding:12px 16px}
+}
 `;
 
 function loginPage(error) {
@@ -214,13 +322,13 @@ ${navBar("route")}
   <h1>Recurring route</h1>
   <p class="sub">${total} active recurring customer${total === 1 ? "" : "s"}, grouped by trash day and sorted by ZIP.</p>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
-  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#eef5ff,#fff);border:1px solid #d5e3f7">
     <div class="daycard__h"><h2>Add a customer</h2></div>
     <p class="muted" style="font-size:.85rem;margin:0 0 14px">For people <b>not in Stripe yet</b>. Both open the private phone sign-up form — all five plans, card collected on the call. Hidden from the public website.</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <a class="btn" style="text-decoration:none" href="${esc(siteUrl("/pages/signup?phone=1"))}" target="_blank" rel="noopener">New customer &rarr;</a>
-      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="${esc(siteUrl("/pages/signup?phone=1&migrate=1"))}" target="_blank" rel="noopener">Migrate an existing customer &rarr;</a>
+      <a class="btn--ghost" href="${esc(siteUrl("/pages/signup?phone=1&migrate=1"))}" target="_blank" rel="noopener">Migrate an existing customer &rarr;</a>
     </div>
     <p class="muted" style="font-size:.8rem;margin:12px 0 0"><b>New customer</b> charges the first service today and creates a Workiz lead. <b>Migrate</b> lets you set a start date (no charge now) and does <b>not</b> create a Workiz lead.</p>
   </div>
@@ -276,7 +384,7 @@ ${navBar("route")}
         <input type="hidden" name="action" value="backfill">
         <button class="btn" type="submit" style="cursor:pointer">Backfill metadata</button>
       </form>
-      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?upcoming=offcycle">See renewals not on the 1st &rarr;</a>
+      <a class="btn--ghost" href="/api/admin?upcoming=offcycle">See renewals not on the 1st &rarr;</a>
     </div>
   </div>
   <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
@@ -325,7 +433,7 @@ ${navBar("route")}
   </div>
   <div class="toolbar">
     <a class="btn" href="/api/admin?csv=1">Download CSV</a>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Refresh</a>
+    <a class="btn--ghost" href="/api/admin">Refresh</a>
   </div>
   ${total ? sections : `<div class="empty">No active recurring customers yet. New monthly/quarterly signups will appear here automatically.</div>`}
 </div></body></html>`;
@@ -612,13 +720,13 @@ ${navBar("route")}
 <div class="wrap">
   <h1>Login link for ${esc(r.name)}</h1>
   <div class="daycard" style="padding:22px">
-    <div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">Also emailed to <b>${esc(r.email)}</b>.</div>
+    <div class="ok">Also emailed to <b>${esc(r.email)}</b>.</div>
     <p class="muted" style="font-size:.9rem;margin:0 0 12px">Some providers (verizon.net, aol.com, yahoo) silently block automated email. If it doesn't arrive, <b>copy this link and send it to the customer yourself</b> — e.g. reply to their message. It logs them straight in, works once, and expires in 24 hours.</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <input id="loginlink" readonly value="${esc(r.link)}" onclick="this.select()" style="flex:1;min-width:280px;padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;background:#f7f9fc;color:#42506a">
       <button type="button" class="btn" style="cursor:pointer" onclick="navigator.clipboard.writeText(document.getElementById('loginlink').value);this.textContent='Copied!';setTimeout(()=>this.textContent='Copy link',1500)">Copy link</button>
     </div>
-    <div class="toolbar" style="margin-top:20px"><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Back to dashboard</a></div>
+    <div class="toolbar" style="margin-top:20px"><a class="btn--ghost" href="/api/admin">Back to dashboard</a></div>
   </div>
 </div></body></html>`;
 }
@@ -725,7 +833,7 @@ ${navBar("upcoming")}
 <div class="wrap">
   <h1>Upcoming charges</h1>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
-  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   <p class="sub">${offAll.length} of ${rows.length} active subscriptions <b>don't</b> renew on the 1st. Showing ${shown.length}, total per cycle: <b>$${total.toFixed(2)}</b>.</p>
   <div class="toolbar" style="gap:8px">
     ${tab("/api/admin?upcoming=1", "All (" + rows.length + ")", !offOnly)}
@@ -861,7 +969,7 @@ ${navBar("cards")}
 <div class="wrap">
   <h1>Card audit</h1>
   <p class="sub">${rows.length} customers · <b style="color:#12683a">${withCard}</b> have a card on file · <b style="color:#b5402f">${noCard.length}</b> have <b>no card</b>.</p>
-  <div class="toolbar"><a class="btn" href="/api/admin?cards=xls">Download Excel</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?cards=csv">Download CSV</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?cards=1">Refresh</a></div>
+  <div class="toolbar"><a class="btn" href="/api/admin?cards=xls">Download Excel</a><a class="btn--ghost" href="/api/admin?cards=csv">Download CSV</a><a class="btn--ghost" href="/api/admin?cards=1">Refresh</a></div>
   <div class="daycard">
     <div class="daycard__h"><h2>Customers with NO card on file</h2><span class="pill">${noCard.length}</span></div>
     ${noCard.length ? `<table><thead><tr><th>Name</th><th>Email</th><th>Address</th></tr></thead><tbody>${list}</tbody></table>` : `<div class="empty">Everyone has a card on file. 🎉</div>`}
@@ -962,7 +1070,7 @@ ${navBar("route")}
       <input type="hidden" name="plan" value="${esc(p.plan)}">
       <input type="hidden" name="bins" value="${esc(p.bins)}">
       <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; switch</button>
-      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Cancel</a>
+      <a class="btn--ghost" href="/api/admin">Cancel</a>
     </form>
   </div>
 </div></body></html>`;
@@ -1053,7 +1161,7 @@ ${navBar("route")}
       <input type="hidden" name="price" value="${esc(p.customPrice)}">
       <input type="hidden" name="charge_today" value="${esc(p.chargeTodayStr)}">
       <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; schedule</button>
-      <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin">Cancel</a>
+      <a class="btn--ghost" href="/api/admin">Cancel</a>
     </form>
   </div>
 </div></body></html>`;
@@ -1126,7 +1234,7 @@ ${navBar("discounts")}
 <div class="wrap">
   <h1>Discount audit</h1>
   <p class="sub"><b>${rows.length}</b> active subscription${rows.length === 1 ? "" : "s"} have a coupon/discount applied — billed <b>less than full price</b> on renewals. Remove the coupon on a customer in Stripe (Subscription → •••) to restore full price.</p>
-  <div class="toolbar"><a class="btn" href="/api/admin?discounts=csv">Download CSV</a><a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?discounts=1">Refresh</a></div>
+  <div class="toolbar"><a class="btn" href="/api/admin?discounts=csv">Download CSV</a><a class="btn--ghost" href="/api/admin?discounts=1">Refresh</a></div>
   <div class="daycard">
     ${rows.length
       ? `<table><thead><tr><th>Customer</th><th>Plan</th><th>Discount</th><th style="text-align:right">Full price</th><th style="text-align:right">Actually paying</th></tr></thead><tbody>${body}</tbody></table>`
@@ -1188,7 +1296,7 @@ ${navBar("partners")}
   <h1>Partner Referral Program</h1>
   <p class="sub">Manage partners, their codes, and track quarterly ($40) signups.</p>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
-  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   
   <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#eef5ff,#fff);border:1px solid #d5e3f7">
     <div class="daycard__h"><h2>Create a new partner</h2></div>
@@ -1315,7 +1423,7 @@ function dataAuditPage(rows, msg, err, only) {
     <td data-label="Plan">${esc(r.plan) || "—"}</td>
     <td data-label="Bins">${esc(r.bins) || "—"}</td>
     <td data-label="Invoice qty">${esc(r.qty)}</td>
-    <td data-label="Renews">${esc(r.renews) || "—"}</td>
+    <td data-label="Renews" style="white-space:nowrap">${esc(r.renews) || "—"}</td>
     <td data-label="Trash day">${esc(r.trash) || "<span class='muted'>—</span>"}</td>
     <td data-label="Heard about us">${esc(r.heard) || "<span class='muted'>not answered</span>"}</td>
     <td data-label="Issues">${r.issues ? `<span style="color:#b5402f">${esc(r.issues)}</span>` : "<span style='color:#12683a'>OK</span>"}</td>
@@ -1336,19 +1444,19 @@ ${navBar("audit")}
 <div class="wrap">
   <h1>Data audit</h1>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
-  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   <p class="sub"><b>${bad.length}</b> of ${rows.length} active customers have something missing or inconsistent.${only ? " Showing only those." : " Download the CSV to compare against your Workiz export."}</p>
   <div class="toolbar" style="gap:8px;flex-wrap:wrap">
-    <a class="btn" href="/api/admin?audit=csv${qs}">Download ${only ? "issues " : ""}CSV</a>
+    <a class="btn--ghost" href="/api/admin?audit=csv${qs}">Download ${only ? "issues " : ""}CSV</a>
     <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Restore bin quantities on invoices for everyone we have a bin count for? Their total stays exactly the same, billing dates are untouched, and nobody is charged.')">
       <input type="hidden" name="action" value="fix_qty">
       <button class="btn" type="submit" style="cursor:pointer">Fix invoice bin quantities</button>
     </form>
     ${only
-      ? `<a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Show all ${rows.length}</a>`
-      : `<a class="btn" style="text-decoration:none" href="/api/admin?audit=1&amp;only=issues">Show only issues (${bad.length})</a>`}
-    <a class="btn" style="text-decoration:none" href="/api/admin?workiz=1">Workiz import &rarr;</a>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1${qs}">Refresh</a>
+      ? `<a class="btn--ghost" href="/api/admin?audit=1">Show all ${rows.length}</a>`
+      : `<a class="btn--ghost" href="/api/admin?audit=1&amp;only=issues">Show only issues (${bad.length})</a>`}
+    <a class="btn--ghost" href="/api/admin?workiz=1">Workiz import &rarr;</a>
+    <a class="btn--ghost" href="/api/admin?audit=1${qs}">Refresh</a>
   </div>
   <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route. The <b>Workiz</b> column imports that one person only — do a couple, check them in Stripe, then use the bulk import once you trust it.</p>
   <div class="daycard">
@@ -1435,14 +1543,14 @@ ${navBar("audit")}
 <div class="wrap">
   <h1>Workiz import</h1>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
-  ${applied ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(applied)} Billing was not touched.</div>` : ""}
+  ${applied ? `<div class="ok">${esc(applied)} Billing was not touched.</div>` : ""}
   <p class="sub">Matches your Workiz export to Stripe by email and fills in trash day, bins, service address &amp; zip. <b>Metadata only - no billing changes, no charges, no emails.</b></p>
   ${applied ? "" : `<div class="toolbar">
     <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Import Workiz details into Stripe? This only fills in trash day, bins and address - no billing changes.')">
       <input type="hidden" name="action" value="workiz_apply">
       <button class="btn" type="submit" style="cursor:pointer">Apply import (${r.changes.length})</button>
     </form>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?audit=1">Back to Data audit</a>
+    <a class="btn--ghost" href="/api/admin?audit=1">Back to Data audit</a>
   </div>`}
   <div class="daycard">
     <div class="daycard__h"><h2>${applied ? "Updated" : "Will update"}</h2><span class="pill">${r.changes.length}</span></div>
@@ -1631,7 +1739,7 @@ ${navBar("mailchimp")}
 <div class="wrap">
   <h1>Mailchimp sync</h1>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
-  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
 
   <p class="sub">Compares your Mailchimp audience against Stripe and fixes the tags, so each pricing email reaches the right people.</p>
 
@@ -1653,7 +1761,7 @@ ${navBar("mailchimp")}
       <input type="hidden" name="action" value="mc_apply">
       <button class="btn" type="submit" style="cursor:pointer"${r.changes.length ? "" : " disabled"}>Apply all (${r.changes.length})</button>
     </form>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?mailchimp=1">Refresh</a>
+    <a class="btn--ghost" href="/api/admin?mailchimp=1">Refresh</a>
   </div>
 
   <div class="daycard">
@@ -1682,7 +1790,9 @@ ${navBar("mailchimp")}
 // Moves every recurring customer to the published price list. Each write is checked by
 // Stripe before and after (see lib/billing.js); nothing is charged now and no renewal date
 // moves. Standard cases can go in bulk; anything unusual needs a person to press the button.
-const money = (c) => c == null ? "\u2014" : "$" + (c / 100).toFixed(2);
+const money = (c) => c == null ? "\u2014" : (c < 0 ? "\u2212" : "") + "$" + (Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Stat-tile figure: compact above $10K ($35.9K), whole dollars below.
+const moneyShort = (c) => { const d = Math.abs(c || 0) / 100; return (c < 0 ? "\u2212" : "") + "$" + (d >= 10000 ? (d / 1000).toFixed(1).replace(/\.0$/, "") + "K" : Math.round(d).toLocaleString("en-US")); };
 
 async function livePricesCurrent() {
   try {
@@ -1770,7 +1880,7 @@ function repricePage(rows, orphans, liveOk, msg, err) {
     An earlier version of the date tool cancelled before recreating, and the recreate failed. They will not be charged on the 1st until their subscription is re-created in Stripe:
     <ul style="margin:8px 0 0 18px">${orphans.map((o) => `<li>${esc(o.name)} ${o.email ? "(" + esc(o.email) + ")" : ""} \u2014 cancelled ${esc(bizDate(o.canceledAt, ""))}</li>`).join("")}</ul></div>` : "";
 
-  const liveBox = liveOk === false ? `<div style="background:#fff7e0;border:1px solid #f2d27a;color:#6b4e00;padding:11px 14px;border-radius:9px;margin-bottom:16px">
+  const liveBox = liveOk === false ? `<div class="warn">
     <b>The live website still shows the old prices.</b> New sign-ups are charged the old price until the new theme is published. After publishing, open this page again \u2014 anyone who signed up in between shows up here as Ready.</div>` : "";
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>New pricing</title><style>${PAGE_CSS}</style></head><body>
@@ -1778,7 +1888,7 @@ ${navBar("reprice")}
 <div class="wrap">
   <h1>New pricing</h1>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
-  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   ${orphanBox}${liveBox}
   <p class="sub">Moves each recurring customer to the new price list from their <b>next charge</b>. Nothing is charged now, no renewal date moves, and no customer is emailed. Stripe checks every change before and after it is made, and puts the old price back if the two ever disagree.</p>
 
@@ -1792,8 +1902,8 @@ ${navBar("reprice")}
       <input type="hidden" name="action" value="rp_all">
       <button class="btn" type="submit" style="cursor:pointer"${ready.length ? "" : " disabled"}>Apply all ready (${ready.length})</button>
     </form>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?reprice=csv">Download CSV</a>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?reprice=1">Refresh</a>
+    <a class="btn--ghost" href="/api/admin?reprice=csv">Download CSV</a>
+    <a class="btn--ghost" href="/api/admin?reprice=1">Refresh</a>
   </div>
   <p class="muted" style="font-size:.84rem;margin:0 0 14px">
     <b>${ready.length}</b> ready \u00b7 <b>${review.length}</b> need review \u00b7 <b>${done.length}</b> already on new pricing \u00b7 <b>${skip.length}</b> skipped.
@@ -1866,123 +1976,238 @@ function forecastCsv(buckets) {
   return lines.join("\r\n");
 }
 
+// Column chart of the 12-month forecast: one series, so no legend (the heading names it);
+// bars capped at 24px with a 4px rounded top and a square baseline; hairline grid; the peak
+// month labelled; every month has a hover/focus tooltip; the same data is in a table below.
+function forecastChart(buckets) {
+  const W = 760, H = 260, L = 64, R = 12, T = 24, B = 40;
+  const pw = W - L - R, ph = H - T - B, n = buckets.length, band = pw / n, bw = Math.min(24, band * 0.6);
+  const peak = Math.max(0, ...buckets.map((b) => b.cents));
+  if (!peak) return '<div class="empty">No scheduled charges in the next 12 months.</div>';
+  const raw = peak / 100 / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((f) => f * mag).find((v) => v >= raw) * 100;
+  const top = step * Math.ceil(peak / step);
+  const y = (c) => T + ph - (c / top) * ph;
+  const dollars = (c) => "$" + Math.round(c / 100).toLocaleString("en-US");
+  let grid = "", cols = "", labels = "";
+  for (let v = 0; v <= top + 1; v += step) {
+    grid += `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#e5e9f0" stroke-width="1" shape-rendering="crispEdges"/>`
+      + `<text x="${L - 10}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" class="fc-axis">${dollars(v)}</text>`;
+  }
+  const peakIdx = buckets.findIndex((b) => b.cents === peak);
+  buckets.forEach((b, i) => {
+    const cx = L + band * i + band / 2, x = cx - bw / 2, base = T + ph;
+    let bar = "";
+    if (b.cents > 0) {
+      const yt = y(b.cents), r = Math.min(4, base - yt);
+      bar = `<path class="fc-bar" d="M${x.toFixed(1)},${base} V${(yt + r).toFixed(1)} Q${x.toFixed(1)},${yt.toFixed(1)} ${(x + r).toFixed(1)},${yt.toFixed(1)} H${(x + bw - r).toFixed(1)} Q${(x + bw).toFixed(1)},${yt.toFixed(1)} ${(x + bw).toFixed(1)},${(yt + r).toFixed(1)} V${base} Z"/>`;
+      if (i === peakIdx) labels += `<text x="${cx.toFixed(1)}" y="${(yt - 8).toFixed(1)}" text-anchor="middle" class="fc-val">${dollars(b.cents)}</text>`;
+    }
+    const plans = Object.entries(b.byPlan).filter(([, v]) => v).map(([k, v]) => `<div class="fc-tip__row"><span>${esc(k)}</span><b>${money(v)}</b></div>`).join("");
+    const tip = `<div class="fc-tip__h">${esc(b.label)}</div><div class="fc-tip__big">${money(b.cents)}</div><div class="fc-tip__sub">${b.charges} charge${b.charges === 1 ? "" : "s"}</div>${plans}`;
+    cols += `<g class="fc-col">${bar}<rect class="fc-hit" x="${(L + band * i).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${ph}" tabindex="0"
+      aria-label="${esc(b.label)}: ${money(b.cents)} from ${b.charges} charges" data-tip="${esc(tip)}"/></g>`;
+    const [mon, yr] = b.label.split(" ");
+    labels += `<text x="${cx.toFixed(1)}" y="${H - 22}" text-anchor="middle" class="fc-axis">${esc(mon)}</text>`;
+    if (i === 0 || mon === "Jan") labels += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" class="fc-axis fc-year">${esc(yr)}</text>`;
+  });
+  return `<div class="fc" id="fc">
+  <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Scheduled recurring revenue by month for the next 12 months">${grid}${cols}${labels}</svg>
+  <div class="fc-tip" role="status" aria-live="polite"></div>
+</div>
+<script>(function(){var w=document.getElementById("fc");if(!w)return;var tip=w.querySelector(".fc-tip");
+function show(el){tip.innerHTML=el.getAttribute("data-tip");var r=w.getBoundingClientRect(),h=el.getBoundingClientRect(),bar=el.previousElementSibling;
+var top=bar?bar.getBoundingClientRect().top:h.bottom-8;var x=h.left+h.width/2-r.left+w.scrollLeft;tip.style.left=Math.min(Math.max(x,96+w.scrollLeft),r.width-96+w.scrollLeft)+"px";tip.style.top=(top-r.top)+"px";tip.classList.add("on");}
+function hide(){tip.classList.remove("on");}
+w.querySelectorAll(".fc-hit").forEach(function(el){el.addEventListener("mouseenter",function(){show(el)});el.addEventListener("focus",function(){show(el)});el.addEventListener("mouseleave",hide);el.addEventListener("blur",hide);});})();</script>`;
+}
+
+// What each kind of problem means, in the owner's words, and whether we can fix it here.
+const ISSUE_GROUPS = [
+  { key: "credit", kinds: ["credit"], title: "Account credit comes off the charge",
+    why: "A leftover credit brings the charge below the service price. This is what made Tara Selleck's $65 charge $62.96." },
+  { key: "prorated", kinds: ["short-period"], title: "Prorated instead of a full service",
+    why: "Stripe would charge (or credit) a partial period rather than a clean full service, usually left over from an old billing-date change." },
+  { key: "leftover", kinds: ["pending-proration", "extra-proration"], title: "Leftover proration waiting on the charge",
+    why: "A proration from an earlier change is sitting on the account and will be added to the next charge." },
+  { key: "other", kinds: ["extra", "debit"], title: "Other adjustments",
+    why: "A one-off item or a balance owed is on the next charge. These can be deliberate, so they are shown but not changed here." },
+];
+
 function chargesPage(audit, msg, err) {
   const { rows, ending, failed, notLoaded } = audit;
   const nowTs = Math.floor(Date.now() / 1000);
   const live = rows.filter((r) => r.state !== "paused");
-  const within = (days) => live.filter((r) => r.date && r.date - nowTs <= days * 86400).reduce((a, r) => a + (r.amountDue || 0), 0);
+  const paused = rows.filter((r) => r.state === "paused");
+  const sumDue = (list) => list.reduce((a, r) => a + (r.amountDue || 0), 0);
+  const within = (days) => live.filter((r) => r.date && r.date - nowTs <= days * 86400);
   const buckets = forecastMonths(rows, 12);
   const yearTotal = buckets.reduce((a, b) => a + b.cents, 0);
-  const peak = Math.max(1, ...buckets.map((b) => b.cents));
-  const attention = rows.filter((r) => r.state === "attention");
-  const paused = rows.filter((r) => r.state === "paused");
-  const who = (r) => `<b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.78rem">${esc(r.email)}</div>` : ""}`;
-  const plan = (r) => `${esc(PLAN_NAME[r.plan] || r.plan || "\u2014")}${r.bins ? `<div class="muted" style="font-size:.78rem">${r.bins} bins</div>` : ""}`;
-  const form = (action, fields, label, confirmText, ghost) => `<form method="POST" action="/api/admin" style="margin:4px 0 0;display:inline-block"${confirmText ? ` onsubmit="return confirm('${confirmText}')"` : ""}>
+  const real = (r) => r.issues.filter((i) => i.kind !== "price" && i.kind !== "paused");
+  const needsFix = rows.filter((r) => real(r).length);
+  const oldPrice = rows.filter((r) => r.issues.some((i) => i.kind === "price"));
+
+  const who = (r) => `<b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.8rem">${esc(r.email)}</div>` : ""}`;
+  const plan = (r) => `${esc(PLAN_NAME[r.plan] || r.plan || "\u2014")}${r.bins ? `<div class="muted" style="font-size:.8rem">${r.bins} bins</div>` : ""}`;
+  const form = (action, fields, label, confirmText) => `<form method="POST" action="/api/admin" style="margin:6px 0 0"${confirmText ? ` onsubmit="return confirm('${confirmText}')"` : ""}>
     <input type="hidden" name="action" value="${action}">${Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(String(v))}">`).join("")}
-    <button class="${ghost ? "btn--ghost" : "btn"}" type="submit" style="cursor:pointer;padding:6px 12px;font-size:.78rem;border-radius:8px">${label}</button></form>`;
+    <button class="btn" type="submit" style="min-height:32px;padding:5px 12px;font-size:.8rem">${label}</button></form>`;
   const fixFor = (r, i) => {
-    if (i.kind === "credit") return form("ch_credit", { customer: r.customerId, balance: i.amount, sub: r.subId }, `Clear $${(-i.amount / 100).toFixed(2)} credit`, "Remove this leftover credit so the next charge is the full service price?");
-    if (i.kind === "pending-proration" || i.kind === "extra-proration") return form("ch_proration", { customer: r.customerId, item: i.invoiceItem, sub: r.subId }, "Remove leftover proration", "Remove this leftover proration from the next charge?");
-    if (i.kind === "short-period") return form("ch_realign", { sub: r.subId }, `Charge full service on ${esc(bizDate(r.date, "that date"))}`, "Replace the short period with a full charge on the same date? Nothing is charged now.");
-    if (i.kind === "price") return `<a href="/api/admin?reprice=1" style="font-size:.8rem">New pricing &rarr;</a>`;
-    return `<span class="muted" style="font-size:.78rem">check in Stripe</span>`;
+    if (i.kind === "credit") return form("ch_credit", { customer: r.customerId, balance: i.amount, sub: r.subId }, `Clear ${money(-i.amount)} credit`, "Remove this leftover credit so the next charge is the full service price?");
+    if (i.kind === "pending-proration" || i.kind === "extra-proration") return form("ch_proration", { customer: r.customerId, item: i.invoiceItem, sub: r.subId }, "Remove proration", "Remove this leftover proration from the next charge?");
+    if (i.kind === "short-period") return form("ch_realign", { sub: r.subId }, `Full service on ${esc(bizDate(r.date, "that date"))}`, "Replace this with a full service charge on the same date? Nothing is charged now.");
+    return `<div class="muted" style="font-size:.8rem;margin-top:4px">Shown only — change it in Stripe if it's wrong</div>`;
   };
 
-  const attentionRows = attention.map((r) => `<tr>
-    <td data-label="Customer">${who(r)}</td>
-    <td data-label="Plan">${plan(r)}</td>
-    <td data-label="Charge">${esc(bizDate(r.date, "\u2014"))}<div><b>${money(r.amountDue)}</b></div></td>
-    <td data-label="What's off">${r.issues.map((i) => `<div style="margin-bottom:6px"><span style="color:#b5402f">${esc(i.text)}</span><br>${fixFor(r, i)}</div>`).join("")}</td>
-  </tr>`).join("");
+  const fixSections = ISSUE_GROUPS.map((g) => {
+    const list = needsFix.map((r) => ({ r, iss: real(r).filter((i) => g.kinds.includes(i.kind)) })).filter((x) => x.iss.length);
+    if (!list.length) return "";
+    const body = list.map(({ r, iss }) => `<tr>
+      <td data-label="Customer">${who(r)}</td>
+      <td data-label="Plan">${plan(r)}</td>
+      <td data-label="Next charge" class="num">${esc(bizDate(r.date, "\u2014"))}<div><b>${money(r.amountDue)}</b>${r.recurring && r.recurring !== r.amountDue ? `<span class="muted" style="font-size:.8rem"> \u00b7 normally ${money(r.recurring)}</span>` : ""}</div></td>
+      <td data-label="What's happening">${iss.map((i) => `<div style="margin-bottom:8px">${esc(i.text)}${fixFor(r, i)}</div>`).join("")}</td>
+    </tr>`).join("");
+    return `<div class="daycard">
+      <div class="daycard__h"><div><h2>${esc(g.title)}</h2><div class="muted" style="font-size:.84rem;margin-top:2px">${esc(g.why)}</div></div><span class="pill">${list.length}</span></div>
+      <table class="t-fixed"><colgroup><col style="width:24%"><col style="width:13%"><col style="width:21%"><col></colgroup><thead><tr><th>Customer</th><th>Plan</th><th>Next charge</th><th>What's happening</th></tr></thead><tbody>${body}</tbody></table>
+    </div>`;
+  }).join("");
 
-  // Group upcoming charges by date (Pacific), soonest first.
+  const status = (r) => r.state === "paused" ? '<span class="badge">Paused</span>'
+    : real(r).length ? '<span class="badge badge--bad">Needs a fix</span>'
+    : r.issues.some((i) => i.kind === "price") ? '<span class="badge badge--warn">Old price</span>'
+    : '<span class="badge badge--good">OK</span>';
+
   const groups = new Map();
   for (const r of live) { const k = bizDate(r.date, "No date"); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   let gi = 0;
   const groupHtml = [...groups.entries()].map(([day, list]) => {
-    const tot = list.reduce((a, r) => a + (r.amountDue || 0), 0);
-    const body = list.map((r) => `<tr${r.state === "attention" ? ' style="background:#fff6f4"' : ""}>
+    const body = list.map((r) => `<tr data-q="${esc((r.name + " " + r.email).toLowerCase())}">
       <td data-label="Customer">${who(r)}</td><td data-label="Plan">${plan(r)}</td>
-      <td data-label="Amount"><b>${money(r.amountDue)}</b>${r.discount ? `<div class="muted" style="font-size:.76rem">after ${money(r.discount)} discount</div>` : ""}</td>
-      <td data-label="Status">${r.state === "attention" ? '<span style="color:#b5402f">needs a look</span>' : '<span style="color:#12683a">OK</span>'}</td></tr>`).join("");
-    return `<details class="daycard" ${gi++ < 2 ? "open" : ""} style="padding:0">
-      <summary style="cursor:pointer;padding:14px 18px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
-        <b>${esc(day)}</b><span>${list.length} charge${list.length === 1 ? "" : "s"} \u00b7 <b>${money(tot)}</b></span></summary>
-      <div style="padding:0 18px 14px"><table><thead><tr><th>Customer</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>
+      <td data-label="Amount" class="num" style="text-align:right"><b>${money(r.amountDue)}</b>${r.discount ? `<div class="muted" style="font-size:.78rem">after ${money(r.discount)} discount</div>` : ""}</td>
+      <td data-label="Status" style="text-align:right">${status(r)}</td></tr>`).join("");
+    return `<details class="daycard cg" ${gi++ < 1 ? "open" : ""}>
+      <summary class="cg__h"><span class="cg__day">${esc(day)}</span><span class="cg__meta num">${list.length} charge${list.length === 1 ? "" : "s"}<b>${money(sumDue(list))}</b></span></summary>
+      <table class="t-fixed"><colgroup><col style="width:44%"><col style="width:22%"><col style="width:16%"><col></colgroup><thead><tr><th>Customer</th><th>Plan</th><th style="text-align:right">Amount</th><th style="text-align:right">Status</th></tr></thead><tbody>${body}</tbody></table>
     </details>`;
   }).join("");
 
-  const forecastRows = buckets.map((b) => `<tr>
-    <td data-label="Month"><b>${esc(b.label)}</b></td>
-    <td data-label="Charges">${b.charges}</td>
-    <td data-label="Revenue"><b>${money(b.cents)}</b></td>
-    <td data-label="" style="width:40%"><div style="background:#e8f1fd;border-radius:6px;height:12px"><div style="background:#133cd1;height:12px;border-radius:6px;width:${Math.round(b.cents / peak * 100)}%"></div></div>
-      <div class="muted" style="font-size:.74rem;margin-top:3px">${Object.entries(b.byPlan).filter(([, v]) => v).map(([k, v]) => esc(k) + " " + money(v)).join(" \u00b7 ")}</div></td>
-  </tr>`).join("");
+  const forecastTable = buckets.map((b) => `<tr><td data-label="Month">${esc(b.label)}</td><td data-label="Charges" class="num">${b.charges}</td>
+    <td data-label="Revenue" class="num" style="text-align:right"><b>${money(b.cents)}</b></td>
+    <td data-label="By plan" class="muted" style="font-size:.84rem">${Object.entries(b.byPlan).filter(([, v]) => v).map(([k, v]) => esc(k) + " " + money(v)).join(" \u00b7 ") || "\u2014"}</td></tr>`).join("");
 
-  const tile = (label, value, sub) => `<div class="daycard" style="flex:1 1 180px;margin:0"><div class="muted" style="font-size:.8rem">${label}</div><div style="font-size:1.6rem;font-weight:700;color:#133cd1">${value}</div>${sub ? `<div class="muted" style="font-size:.76rem">${sub}</div>` : ""}</div>`;
-
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Charges &amp; forecast</title><style>${PAGE_CSS}</style></head><body>
+  const d30 = within(30), d90 = within(90);
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Charges &amp; forecast \u2014 Clean Bins 360</title><style>${PAGE_CSS}
+  .head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}.head .sub{margin:0}
+  .fc{position:relative;padding:18px 18px 8px;overflow-x:auto}.fc svg{width:100%;height:auto;display:block;overflow:visible}
+  .fc-bar{fill:var(--brand);transition:fill .12s}.fc-col:hover .fc-bar,.fc-col:focus-within .fc-bar{fill:var(--brand-600)}
+  .fc-hit{fill:transparent;cursor:default;outline:none}
+  .fc-axis{font-size:11px;fill:var(--muted);font-variant-numeric:tabular-nums}.fc-year{font-size:10px;fill:var(--faint)}
+  .fc-val{font-size:11.5px;font-weight:600;fill:var(--ink-2);font-variant-numeric:tabular-nums}
+  .fc-tip{position:absolute;transform:translate(-50%,calc(-100% - 10px));min-width:170px;background:var(--ink);color:#fff;border-radius:10px;padding:10px 12px;
+    font-size:.8rem;pointer-events:none;opacity:0;transition:opacity .12s;box-shadow:0 8px 24px rgba(15,23,42,.18);z-index:5}
+  .fc-tip.on{opacity:1}.fc-tip__h{color:#cbd5e1;font-size:.74rem}.fc-tip__big{font-size:1.1rem;font-weight:700;font-variant-numeric:tabular-nums}
+  .fc-tip__sub{color:#cbd5e1;margin-bottom:6px}.fc-tip__row{display:flex;justify-content:space-between;gap:14px;border-top:1px solid rgba(255,255,255,.12);padding-top:4px;margin-top:4px}
+  .fc-tip__row b{font-variant-numeric:tabular-nums}
+  .tview{border-top:1px solid var(--line)}.tview summary{cursor:pointer;padding:12px 18px;font-size:.86rem;font-weight:600;color:var(--brand)}
+  .cg{margin-bottom:10px}.cg__h{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px}
+  .cg__h::-webkit-details-marker{display:none}.cg__h::before{content:"";width:8px;height:8px;border-right:2px solid var(--faint);border-bottom:2px solid var(--faint);transform:rotate(-45deg);margin-right:4px;transition:transform .15s}
+  .cg[open] > .cg__h::before{transform:rotate(45deg)}.cg[open] > .cg__h{border-bottom:1px solid var(--line)}
+  .cg__day{font-weight:650;flex:1}.cg__meta{display:flex;gap:14px;align-items:baseline;color:var(--muted);font-size:.88rem}.cg__meta b{color:var(--ink);font-size:.98rem}
+  .search{min-height:38px;padding:8px 12px 8px 34px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;font-size:.9rem;min-width:260px;background:var(--surface) no-repeat 11px center/15px url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2'><circle cx='11' cy='11' r='7'/><path d='M20 20l-3.5-3.5'/></svg>")}
+  @media(max-width:680px){.search{min-width:0;width:100%}.cg__meta{gap:8px}.fc svg{min-width:640px}.head .toolbar{width:100%}}
+</style></head><body>
 ${navBar("charges")}
 <div class="wrap">
-  <h1>Charges &amp; forecast</h1>
+  <div class="head">
+    <div><h1>Charges &amp; forecast</h1>
+      <p class="sub">Every amount comes from Stripe's own preview, so it's exactly what each card will be charged \u2014 credits, prorations and all.</p></div>
+    <div class="toolbar" style="margin:0">
+      <a class="btn--ghost" href="/api/admin?charges=csv">Charges CSV</a>
+      <a class="btn--ghost" href="/api/admin?charges=forecast-csv">Forecast CSV</a>
+      <a class="btn--ghost" href="/api/admin?charges=1">Refresh</a>
+    </div>
+  </div>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
-  ${msg ? `<div style="background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px">${esc(msg)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   ${notLoaded ? `<div class="err">${notLoaded} subscription${notLoaded === 1 ? " wasn't" : "s weren't"} loaded in time \u2014 refresh to see everything.</div>` : ""}
   ${failed.length ? `<div class="err">Stripe couldn't preview: ${failed.map((f) => esc(f.name)).join(", ")}</div>` : ""}
-  <p class="sub">Every amount below is Stripe's own preview of the charge \u2014 including any credits, leftover prorations or short periods \u2014 so this is exactly what each card will be charged.</p>
 
-  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px">
-    ${tile("Next 30 days", money(within(30)), live.filter((r) => r.date - nowTs <= 30 * 86400).length + " charges")}
-    ${tile("Next 90 days", money(within(90)), "")}
-    ${tile("Next 12 months", money(yearTotal), "scheduled recurring revenue")}
-    ${tile("Active subscriptions", String(live.length), paused.length ? paused.length + " paused" : "")}
+  <div class="kpis">
+    <div class="kpi kpi--hero"><div class="kpi__label">Next 12 months</div>
+      <div class="kpi__value" title="${money(yearTotal)}">${moneyShort(yearTotal)}</div>
+      <div class="kpi__sub">${money(yearTotal)} scheduled recurring revenue \u00b7 ${live.length} active subscriptions</div></div>
+    <div class="kpi"><div class="kpi__label">Next 30 days</div><div class="kpi__value" title="${money(sumDue(d30))}">${moneyShort(sumDue(d30))}</div>
+      <div class="kpi__sub">${d30.length} charges \u00b7 ${moneyShort(sumDue(d90))} in 90 days</div></div>
+    <div class="kpi${needsFix.length ? " kpi--alert" : ""}"><div class="kpi__label">Needs a fix</div><div class="kpi__value">${needsFix.length}</div>
+      <div class="kpi__sub">${oldPrice.length} still on the old price</div></div>
   </div>
 
-  <div class="toolbar" style="gap:8px;flex-wrap:wrap">
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?charges=csv">Download charges CSV</a>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?charges=forecast-csv">Download forecast CSV</a>
-    <a class="btn--ghost" style="padding:11px 18px;border-radius:10px;text-decoration:none" href="/api/admin?charges=1">Refresh</a>
+  ${oldPrice.length ? `<div class="warn" style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
+    <span><b>${oldPrice.length} customer${oldPrice.length === 1 ? " is" : "s are"} still on the old price.</b> Their next charge uses the old amount until they're moved.</span>
+    <a class="btn" href="/api/admin?reprice=1">Open New pricing</a></div>` : ""}
+
+  <div class="section-title"><h2>Needs a fix</h2><span class="muted" style="font-size:.86rem">${needsFix.length ? "Each fix is checked by Stripe and charges nothing now" : ""}</span></div>
+  ${fixSections || '<div class="daycard"><div class="empty">Every upcoming charge is a clean, full-price service.</div></div>'}
+
+  <div class="section-title"><h2>Revenue forecast</h2><span class="muted" style="font-size:.86rem">Next 12 months</span></div>
+  <div class="daycard">
+    ${forecastChart(buckets)}
+    <p class="muted" style="font-size:.8rem;margin:4px 0 14px">The next charge is what Stripe will actually take; later ones are each plan's regular amount. Excludes paused and cancelling subscriptions, On Demand jobs and future sign-ups.</p>
+    <details class="tview"><summary>Show as a table</summary>
+      <table><thead><tr><th>Month</th><th>Charges</th><th style="text-align:right">Revenue</th><th>By plan</th></tr></thead><tbody>${forecastTable}</tbody></table></details>
   </div>
 
-  <div class="daycard"><div class="daycard__h"><h2>Needs a look</h2><span class="pill">${attention.length}</span></div>
-    ${attention.length ? `<p class="muted" style="font-size:.82rem;margin:0 0 10px">These customers will be charged something other than a clean full service. Each fix is checked by Stripe and charges nothing now.</p>
-    <table><thead><tr><th>Customer</th><th>Plan</th><th>Next charge</th><th>What's off</th></tr></thead><tbody>${attentionRows}</tbody></table>`
-    : `<div class="empty">Every upcoming charge is a clean, full-price service.</div>`}</div>
-
-  <h2 style="margin:26px 0 10px">Revenue forecast</h2>
-  <p class="muted" style="font-size:.82rem;margin:0 0 10px">Scheduled recurring charges by month. The next charge is what Stripe will actually take; later ones are each plan's regular amount. Paused and cancelling subscriptions, On Demand jobs and new sign-ups aren't included.</p>
-  <div class="daycard"><table><thead><tr><th>Month</th><th>Charges</th><th>Revenue</th><th></th></tr></thead><tbody>${forecastRows}</tbody></table></div>
-
-  <h2 style="margin:26px 0 10px">Upcoming charges</h2>
-  ${groupHtml || '<div class="empty">No upcoming charges.</div>'}
+  <div class="section-title"><h2>Upcoming charges</h2><input class="search" id="q" type="search" placeholder="Search name or email" aria-label="Search upcoming charges"></div>
+  <div id="groups">${groupHtml || '<div class="daycard"><div class="empty">No upcoming charges.</div></div>'}</div>
+  <div id="noresults" class="daycard" hidden><div class="empty">No customer matches that search.</div></div>
 
   ${paused.length ? `<div class="daycard"><div class="daycard__h"><h2>Paused</h2><span class="pill">${paused.length}</span></div>
-    <p class="muted" style="font-size:.82rem;margin:0 0 10px">Not charged while paused.</p>${paused.map((r) => `<div>${esc(r.name)}</div>`).join("")}</div>` : ""}
+    <p class="muted" style="font-size:.86rem">Not charged while paused: ${paused.map((r) => esc(r.name)).join(", ")}</p></div>` : ""}
   ${ending.length ? `<div class="daycard"><div class="daycard__h"><h2>Ending</h2><span class="pill">${ending.length}</span></div>
-    <p class="muted" style="font-size:.82rem;margin:0 0 10px">Set to cancel \u2014 no further charges.</p>${ending.map((r) => `<div>${esc(r.name)}</div>`).join("")}</div>` : ""}
-</div></body></html>`;
+    <p class="muted" style="font-size:.86rem">Set to cancel, no further charges: ${ending.map((r) => esc(r.name)).join(", ")}</p></div>` : ""}
+</div>
+<script>(function(){var q=document.getElementById("q");if(!q)return;var gs=document.querySelectorAll("#groups .cg"),none=document.getElementById("noresults");
+q.addEventListener("input",function(){var v=q.value.trim().toLowerCase(),any=false;gs.forEach(function(g){var n=0;g.querySelectorAll("tbody tr").forEach(function(tr){var m=!v||tr.getAttribute("data-q").indexOf(v)>-1;tr.style.display=m?"":"none";if(m)n++;});
+g.style.display=n?"":"none";if(v&&n)g.open=true;if(n)any=true;});none.hidden=any;});})();</script>
+</body></html>`;
 }
 
+// Sidebar, grouped by job. Collapses to a top bar with a menu toggle on small screens
+// (a checkbox, so it works with no JavaScript).
+const NAV_ICON = {
+  route: '<path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
+  charges: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-3"/><path d="M12 15V8"/><path d="M16 15v-5"/>',
+  upcoming: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  reprice: '<path d="M20 12l-8 8-8-8V4h8z"/><circle cx="8.5" cy="8.5" r="1.3"/>',
+  pricing: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"/>',
+  audit: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5V3h6v1.5"/><path d="M9 12l2 2 4-4"/>',
+  cards: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>',
+  discounts: '<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.2"/><circle cx="17" cy="17" r="2.2"/>',
+  mailchimp: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6l8.5 7 8.5-7"/>',
+  promos: '<path d="M4 8V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/>',
+  partners: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 19a5 5 0 0 0-2.5-4.3"/>',
+  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
+};
+const NAV_GROUPS = [
+  { title: "", items: [["route", "/api/admin", "Route"]] },
+  { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
+    ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
+  { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
+  { title: "Marketing", items: [["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"]] },
+];
 function navBar(active) {
-  const tab = (href, label, on) =>
-    `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.9rem;${on ? "background:#133cd1;color:#fff" : "color:#555"}">${label}</a>`;
-  return `<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360">
-    <div class="bar__r" style="gap:6px">
-      ${tab("/api/admin", "Route", active === "route")}
-      ${tab("/api/admin?upcoming=1", "Upcoming charges", active === "upcoming")}
-      ${tab("/api/admin?cards=1", "Card audit", active === "cards")}
-      ${tab("/api/admin?discounts=1", "Discount audit", active === "discounts")}
-      ${tab("/api/admin?audit=1", "Data audit", active === "audit")}
-      ${tab("/api/admin?pricing=1", "Pricing", active === "pricing")}
-      ${tab("/api/admin?reprice=1", "New pricing", active === "reprice")}
-      ${tab("/api/admin?charges=1", "Charges & forecast", active === "charges")}
-      ${tab("/api/admin?mailchimp=1", "Mailchimp", active === "mailchimp")}
-      ${tab("/api/admin?promos=1", "Promo codes", active === "promos")}
-      ${tab("/api/admin?partners=1", "Partners", active === "partners")}
-      <a class="btn--ghost" style="padding:8px 14px;border-radius:8px;text-decoration:none" href="/api/admin?logout=1">Log out</a>
-    </div></div></div>`;
+  const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAV_ICON[k] || ""}</svg>`;
+  const link = ([key, href, label]) => `<a class="side__link${key === active ? " is-on" : ""}" href="${href}"${key === active ? ' aria-current="page"' : ""}>${icon(key)}<span>${esc(label)}</span></a>`;
+  const groups = NAV_GROUPS.map((g) => (g.title ? `<div class="side__group">${g.title}</div>` : "") + g.items.map(link).join("")).join("");
+  return `<aside class="side">
+  <input type="checkbox" id="side-toggle" class="side__toggle">
+  <div class="side__brand"><a href="/api/admin" aria-label="Route"><img src="${LOGO}" alt="Clean Bins 360"></a>
+    <label for="side-toggle" class="side__burger"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</label></div>
+  <nav class="side__nav" aria-label="Dashboard">${groups}</nav>
+  <div class="side__foot"><a class="side__link" href="/api/admin?logout=1">${icon("logout")}<span>Log out</span></a></div>
+</aside>`;
 }
 
 function pricingPage(p, msg, err) {

@@ -491,7 +491,9 @@ export function analyzeCharge(sub, inv, pendingIds) {
     if (ii && pending.has(ii)) row.issues.push({ kind: "pending-proration", amount: l.amount, invoiceItem: ii,
       text: `leftover proration of $${((l.amount || 0) / 100).toFixed(2)} waiting on this charge` });
     else row.issues.push({ kind: "short-period", amount: l.amount,
-      text: `a short ${days}-day period billed at $${((l.amount || 0) / 100).toFixed(2)} instead of a full service` });
+      text: (l.amount || 0) < 0
+        ? `a $${(-l.amount / 100).toFixed(2)} credit for ${days} unused days comes off this charge`
+        : `a short ${days}-day period billed at $${(l.amount / 100).toFixed(2)} instead of a full service` });
   }
   if (row.balance < 0) row.issues.push({ kind: "credit", amount: row.balance, text: `a $${(-row.balance / 100).toFixed(2)} account credit is taken off this charge` });
   if (row.balance > 0) row.issues.push({ kind: "debit", amount: row.balance, text: `a $${(row.balance / 100).toFixed(2)} balance owed is added to this charge` });
