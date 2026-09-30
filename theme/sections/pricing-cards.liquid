@@ -67,8 +67,8 @@
                 assign card_price = settings.biannual_base | default: 115 | prepend: '$'
                 assign card_add = settings.biannual_additional | default: 15
               when 'ondemand'
-                assign card_price = settings.ondemand_base | default: 135 | prepend: '$'
-                assign card_add = settings.ondemand_additional | default: 15
+                assign card_price = settings.ondemand_base | default: 139 | prepend: '$'
+                assign card_add = settings.ondemand_additional | default: 30
             endcase
           -%}
           <div class="card plan-card {% if block.settings.featured %}plan-card--featured{% endif %}" {{ block.shopify_attributes }}>

@@ -35,12 +35,14 @@ export async function stripe(path, method = "GET", body, extraHeaders) {
 
 // ---- Pricing — editable by the client in the Shopify theme customizer ----
 // Defaults mirror the current prices and are the safe fallback if the theme can't be read.
+// Only used if the theme can't be read. Kept equal to the October 2026 price list so a
+// Shopify outage never charges an out-of-date price.
 export const DEFAULT_PRICING = {
-  monthly_base: 45, monthly_additional: 20,
-  bimonthly_base: 55, bimonthly_additional: 20,   // every 2 months (hidden plan)
-  quarterly_base: 65, quarterly_additional: 20,
-  biannual_base: 95, biannual_additional: 30,      // every 6 months (hidden plan)
-  ondemand_base: 125, ondemand_additional: 50,
+  monthly_base: 45, monthly_additional: 15,
+  bimonthly_base: 55, bimonthly_additional: 15,
+  quarterly_base: 65, quarterly_additional: 15,
+  biannual_base: 119, biannual_additional: 15,
+  ondemand_base: 139, ondemand_additional: 30,
 };
 
 let _pxCache = null, _pxAt = 0;
