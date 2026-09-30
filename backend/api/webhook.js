@@ -1,6 +1,7 @@
 import { stripe } from "../lib/stripe.js";
 import { sendEmail, paymentFailedEmail, subscriptionCancelledEmail, ownerAlertEmail } from "../lib/email.js";
 import { siteUrl } from "../lib/site.js";
+import { mailchimpFollowStripe } from "../lib/mailchimp-follow.js";
 
 // Who gets the internal "payment failed / subscription canceled" alerts. Comma-separated
 // list of emails, set in Vercel (OWNER_ALERT_EMAIL). Empty = owner alerts off.
@@ -59,6 +60,14 @@ export default async function handler(req, res) {
       // Owner tools (switch / schedule / reschedule) cancel + recreate a sub as part of a change;
       // those are tagged internal_change so we DON'T email the customer a false "cancelled" notice.
       const internalChange = isCancel && obj.metadata && obj.metadata.internal_change === "1";
+
+      // ---- Mailchimp follows Stripe ----
+      // A real cancellation moves the customer to the prospect emails. Internal changes
+      // (re-anchoring, plan switches) are skipped: the customer is still a customer. It runs
+      // before the emails and in its own try, so neither can stop the other.
+      if (isCancel && !internalChange) {
+        try { await mailchimpFollowStripe(obj.customer); } catch (e) { /* never fail the webhook over marketing */ }
+      }
       if (ours && c.email && !internalChange) {
         if (isFail) {
           await sendEmail({

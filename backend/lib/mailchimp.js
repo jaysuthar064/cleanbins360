@@ -95,3 +95,50 @@ export async function subscribeToMailchimp(email, tags, mergeFields) {
   }
   return { ok: true };
 }
+
+// ---- Segment rules: ONE definition, shared by the dashboard sync and the Stripe webhook ----
+//   tag "Customer"  = has a LIVE recurring subscription  -> the current-customer emails
+//   no "Customer"   = prospect, on-demand or cancelled   -> everyone else
+// On-demand buyers deliberately don't carry "Customer"; the owner groups them with prospects.
+export const PLAN_TAG = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Bi-Annual", ondemand: "On Demand" };
+
+// The ONLY tags we ever remove. Anything the owner created by hand in Mailchimp is untouchable.
+export const MANAGED_TAGS = ["Customer", "Former Customer", "Monthly", "Bi-Monthly", "Quarterly", "Bi-Annual", "On Demand"];
+
+export function desiredTags(t) {
+  if (!t) return { add: [], drop: [] };
+  if (t.kind === "recurring") {
+    const tag = PLAN_TAG[t.plan];
+    return { add: ["Customer"].concat(tag ? [tag] : []), drop: ["Former Customer"] };
+  }
+  if (t.kind === "ondemand") return { add: ["On Demand"], drop: ["Customer"] };
+  return { add: ["Former Customer"], drop: ["Customer"] };   // cancelled
+}
+
+// What to add and remove for one member. With no Stripe truth there is nothing to go on, so
+// nothing changes (never strip tags on a guess).
+export function tagDiff(memberTags, truth) {
+  if (!truth) return { add: [], remove: [] };
+  const want = desiredTags(truth);
+  const has = new Set(memberTags || []);
+  const keep = new Set(want.add);
+  return {
+    add: want.add.filter((x) => !has.has(x)),
+    remove: (memberTags || []).filter((x) => MANAGED_TAGS.includes(x) && !keep.has(x)),
+  };
+}
+
+// One member's status and tags, or null if they aren't in the audience.
+export async function getMailchimpMember(email) {
+  if (!mailchimpReady()) return null;
+  const clean = String(email || "").trim().toLowerCase();
+  if (!clean) return null;
+  const hash = crypto.createHash("md5").update(clean).digest("hex");
+  try {
+    const m = await mc("lists/" + LIST + "/members/" + hash + "?fields=status,tags", "GET");
+    return { status: m.status || "", tags: (m.tags || []).map((t) => t.name).filter(Boolean) };
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
+}

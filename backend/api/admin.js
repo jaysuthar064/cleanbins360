@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
-import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimpReady } from "../lib/mailchimp.js";
+import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimpReady, PLAN_TAG, MANAGED_TAGS, tagDiff } from "../lib/mailchimp.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken } from "../lib/auth.js";
 import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
@@ -1595,11 +1595,7 @@ ${navBar("audit")}
 //   no "Customer"   = prospect, on-demand or cancelled   -> the everyone-else email
 // On-demand buyers deliberately do NOT carry "Customer": the owner groups them with
 // prospects for the pricing announcement.
-const PLAN_TAG = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Bi-Annual", ondemand: "On Demand" };
-
-// The ONLY tags this tool is ever allowed to remove. Anything the owner created by hand
-// in Mailchimp is untouchable.
-const MANAGED_TAGS = ["Customer", "Former Customer", "Monthly", "Bi-Monthly", "Quarterly", "Bi-Annual", "On Demand"];
+// PLAN_TAG, MANAGED_TAGS and the tag rules live in lib/mailchimp.js, shared with the webhook.
 
 // What Stripe says each email address actually is right now.
 async function stripeTruth() {
@@ -1644,17 +1640,6 @@ async function stripeTruth() {
   return truth;
 }
 
-// The tags a given Stripe status should end up with.
-function desiredTags(t) {
-  if (!t) return { add: [], drop: [] };
-  if (t.kind === "recurring") {
-    const tag = PLAN_TAG[t.plan];
-    return { add: ["Customer"].concat(tag ? [tag] : []), drop: ["Former Customer"] };
-  }
-  if (t.kind === "ondemand") return { add: ["On Demand"], drop: ["Customer"] };
-  return { add: ["Former Customer"], drop: ["Customer"] };   // cancelled
-}
-
 async function mailchimpAudit() {
   if (!mailchimpReady()) throw new Error("Mailchimp isn't configured \u2014 MAILCHIMP_API_KEY and MAILCHIMP_LIST_ID need to be set in Vercel.");
   const members = await listMailchimpMembers();
@@ -1674,13 +1659,7 @@ async function mailchimpAudit() {
     }
     const t = truth.get(m.email);
     if (!t) continue;                       // pure prospect / popup lead: leave alone
-    const want = desiredTags(t);
-    const has = new Set(m.tags);
-
-    const add = want.add.filter((x) => !has.has(x));
-    // Only ever strip tags we manage, and only ones that aren't wanted now.
-    const keep = new Set(want.add);
-    const remove = m.tags.filter((x) => MANAGED_TAGS.includes(x) && !keep.has(x));
+    const { add, remove } = tagDiff(m.tags, t);   // shared with the webhook
 
     if (!add.length && !remove.length) { already++; continue; }
     changes.push({

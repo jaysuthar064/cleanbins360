@@ -623,6 +623,24 @@ export async function realignToNextCharge(subId, pm) {
   return { name: sub.customer.name || sub.customer.email || subId, anchorTs, amountDue: after.amount_due };
 }
 
+// What Stripe says ONE customer is right now, by the same ranking the dashboard sync uses:
+// a live recurring subscription beats an on-demand purchase beats a cancelled subscription.
+// null means Stripe has never billed them on a plan (a pure prospect).
+export async function customerTruth(customerId) {
+  const cust = await stripe("customers/" + customerId);
+  if (!cust || cust.deleted) return { cust: null, truth: null };
+  const subs = (await stripe(`subscriptions?customer=${customerId}&status=all&limit=100`)).data || [];
+  const cm = cust.metadata || {};
+  const liveSub = subs.find((s) => LIVE[s.status]);
+  if (liveSub) return { cust, truth: { kind: "recurring", plan: (liveSub.metadata && liveSub.metadata.plan) || cm.plan || "" } };
+  if (cm.plan === "ondemand" && cm.signup_status === "complete") return { cust, truth: { kind: "ondemand", plan: "ondemand" } };
+  if (subs.length) {
+    const last = subs.slice().sort((a, b2) => (b2.created || 0) - (a.created || 0))[0];
+    return { cust, truth: { kind: "former", plan: (last.metadata && last.metadata.plan) || cm.plan || "" } };
+  }
+  return { cust, truth: null };
+}
+
 // Run fn over items with limited concurrency, starting no new work once the budget is spent.
 export async function pool(items, limit, budgetMs, fn) {
   const started = Date.now(), results = [];
