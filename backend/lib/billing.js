@@ -105,7 +105,10 @@ export function previewProblems(inv, { itemId, expectCents, expectQty, expectSta
   if (!ours.length) { problems.push("Stripe's preview has no line for this subscription"); return problems; }
   const amount = ours.reduce((s, l) => s + (l.amount || 0), 0);
   if (amount !== expectCents) problems.push(`Stripe would bill $${(amount / 100).toFixed(2)}, expected $${(expectCents / 100).toFixed(2)}`);
-  if (expectQty != null && ours[0].quantity !== expectQty) problems.push(`Stripe shows quantity ${ours[0].quantity}, expected ${expectQty}`);
+  // Summed, not read off the first line: a graduated tiered price is split into a line per
+  // tier, e.g. 2 bins in tier one and 1 in tier two for a 3-bin customer.
+  const qty = ours.reduce((s, l) => s + (l.quantity || 0), 0);
+  if (expectQty != null && qty !== expectQty) problems.push(`Stripe shows quantity ${qty}, expected ${expectQty}`);
   const start = ours[0].period && ours[0].period.start;
   if (expectStart && start !== expectStart) problems.push("The next charge date would move");
   return problems;
@@ -122,7 +125,8 @@ export function trialChangeProblems(inv, { itemId, expectQty, trialEnd }) {
   if ((inv.total || 0) !== 0 || (inv.amount_due || 0) !== 0) problems.push(`Stripe would charge $${((inv.amount_due || inv.total || 0) / 100).toFixed(2)} now`);
   const ours = lines.filter((l) => lineItemId(l) === itemId);
   if (!ours.length) { problems.push("Stripe's preview has no line for this subscription"); return problems; }
-  if (expectQty != null && ours[0].quantity !== expectQty) problems.push(`Stripe shows quantity ${ours[0].quantity}, expected ${expectQty}`);
+  const qty = ours.reduce((s, l) => s + (l.quantity || 0), 0);
+  if (expectQty != null && qty !== expectQty) problems.push(`Stripe shows quantity ${qty}, expected ${expectQty}`);
   if (trialEnd && ours[0].period && ours[0].period.end !== trialEnd) problems.push("The trial end date would move");
   return problems;
 }
@@ -139,7 +143,7 @@ const LIVE = { active: 1, trialing: 1, past_due: 1 };
 //           "review" - computable, but something needs a human look first
 //           "done"   - already on the new price
 //           "skip"   - can't be priced safely by this tool
-export function classify(sub, cust) {
+export function classify(sub, cust, currentOverride) {
   const c = cust || (typeof sub.customer === "object" && sub.customer) || {};
   const sm = sub.metadata || {}, cm = c.metadata || {};
   const items = (sub.items && sub.items.data) || [];
@@ -149,7 +153,7 @@ export function classify(sub, cust) {
     subStatus: sub.status, next: nextRenewal(sub), reasons: [], notes: [],
     plan: "", bins: null, current: null, target: null, months: null,
     itemId: item && item.id, qty: item ? (item.quantity || 1) : null,
-    repriced: sm.pricing_version === PRICING_VERSION && !!sm.pre_reprice_unit };
+    repriced: sm.pricing_version === PRICING_VERSION && !!(sm.pre_reprice_unit || sm.pre_reprice_price) };
   const skip = (why) => { out.status = "skip"; out.reasons.push(why); return out; };
 
   if (!LIVE[sub.status]) return skip("subscription is " + sub.status);
@@ -181,7 +185,7 @@ export function classify(sub, cust) {
   if (sm.custom_price) out.reasons.push("has a custom negotiated price ($" + sm.custom_price + ")");
   if (sub.status === "past_due") out.reasons.push("past due — has an unpaid invoice");
 
-  out.current = itemTotalCents(item);
+  out.current = currentOverride != null ? currentOverride : itemTotalCents(item);
   out.target = newTotalCents(out.plan, bins);
   if (out.current == null) out.reasons.push("current price is tiered or legacy and can't be read directly");
 
@@ -205,6 +209,20 @@ export function classify(sub, cust) {
 
 // ---- Stripe-backed operations ----
 
+// A tiered or legacy price has no single unit amount, so read what it bills from Stripe's own
+// preview: this subscription's regular (non-proration) lines, before discounts.
+export async function previewCurrent(sub) {
+  const item = sub.items.data[0];
+  const inv = await stripe("invoices/create_preview", "POST", { subscription: sub.id });
+  const ours = ((inv.lines && inv.lines.data) || []).filter((l) => lineItemId(l) === item.id && !isProration(l));
+  return ours.length ? ours.reduce((a, l) => a + (l.amount || 0), 0) : null;
+}
+async function classifyLive(sub) {
+  const item = sub.items && sub.items.data && sub.items.data.length === 1 && sub.items.data[0];
+  const override = item && itemTotalCents(item) == null && LIVE[sub.status] ? await previewCurrent(sub).catch(() => null) : null;
+  return classify(sub, sub.customer, override);
+}
+
 // A $0 invoice is fine (Stripe issues one when a trialing subscription changes); anything
 // that would actually charge, or any pending one-off charge, is not.
 async function assertNothingBilledSince(sub, t0) {
@@ -217,10 +235,17 @@ async function assertNothingBilledSince(sub, t0) {
 }
 
 async function restorePrice(sub, item, productId, before, months, metaBefore) {
-  const unit = before.unit.includes(".") ? { unit_amount_decimal: before.unit } : { unit_amount: parseInt(before.unit, 10) };
+  // An active price (a legacy tiered one included) is put back as the very same object;
+  // an inline price can't be reused, so it is rebuilt from its recorded amount.
+  let restored;
+  if (before.priceId) restored = { id: item.id, price: before.priceId, quantity: before.qty };
+  else {
+    const unit = before.unit.includes(".") ? { unit_amount_decimal: before.unit } : { unit_amount: parseInt(before.unit, 10) };
+    restored = { id: item.id, quantity: before.qty, price_data: Object.assign({ currency: "usd", product: productId,
+      recurring: { interval: "month", interval_count: months } }, unit) };
+  }
   await stripe(`subscriptions/${sub.id}`, "POST", {
-    items: [{ id: item.id, quantity: before.qty, price_data: Object.assign({ currency: "usd", product: productId,
-      recurring: { interval: "month", interval_count: months } }, unit) }],
+    items: [restored],
     proration_behavior: "none",
     metadata: metaBefore || {},
   });
@@ -248,8 +273,8 @@ export async function applyItemVerified(sub, payload, { expectCents, expectQty, 
 
   const p = item.price;
   const before = { unit: p.unit_amount != null ? String(p.unit_amount) : (p.unit_amount_decimal || ""),
-    qty: item.quantity || 1, total: itemTotalCents(item) };
-  if (!before.unit) throw new Error(`${name}: not changed — the current price can't be recorded for undo`);
+    priceId: p.active ? p.id : "", qty: item.quantity || 1, total: itemTotalCents(item) };
+  if (!before.unit && !before.priceId) throw new Error(`${name}: not changed — the current price can't be recorded for undo`);
   const meta = metadata || {};
   const metaBefore = {};
   for (const k of Object.keys(meta)) metaBefore[k] = (sub.metadata && sub.metadata[k] != null) ? sub.metadata[k] : "";
@@ -272,7 +297,7 @@ export async function applyItemVerified(sub, payload, { expectCents, expectQty, 
 // Ask Stripe what the next invoice would be WITH the new price, without writing anything.
 export async function checkReprice(subId) {
   const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
-  const c = classify(sub, sub.customer);
+  const c = await classifyLive(sub);
   if (c.status === "skip") return { c, problems: c.reasons, amount: null };
   const item = sub.items.data[0];
   const payload = binPricedItem(item.id, productIdOf(item.price), c.months, c.bins, c.target);
@@ -289,7 +314,7 @@ export async function checkReprice(subId) {
 // subscription is reported as done and left alone.
 export async function repriceOne(subId, { allowReview } = {}) {
   const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
-  const c = classify(sub, sub.customer);
+  const c = await classifyLive(sub);
   if (c.status === "done") return { c, noop: true };
   if (c.status === "skip") throw new Error(`${c.name}: skipped — ${c.reasons.join("; ")}`);
   if (c.status === "review" && !allowReview) throw new Error(`${c.name}: needs review — ${c.reasons.join("; ")}`);
@@ -301,6 +326,7 @@ export async function repriceOne(subId, { allowReview } = {}) {
     expectCents: c.target, expectQty: c.bins, who: c.name,
     metadata: { plan: c.plan, bins: String(c.bins), pricing_version: PRICING_VERSION,
       pre_reprice_unit: p.unit_amount != null ? String(p.unit_amount) : (p.unit_amount_decimal || ""),
+      pre_reprice_price: p.active ? p.id : "",
       pre_reprice_qty: String(item.quantity || 1),
       pre_reprice_total: c.current == null ? "" : String(c.current),
       repriced_at: String(Math.floor(Date.now() / 1000)) },
@@ -312,14 +338,14 @@ export async function repriceOne(subId, { allowReview } = {}) {
 export async function undoReprice(subId) {
   const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
   const sm = sub.metadata || {};
-  if (sm.pricing_version !== PRICING_VERSION || !sm.pre_reprice_unit) throw new Error("This subscription wasn't repriced by this tool, so there's nothing to undo.");
+  if (sm.pricing_version !== PRICING_VERSION || !(sm.pre_reprice_unit || sm.pre_reprice_price)) throw new Error("This subscription wasn't repriced by this tool, so there's nothing to undo.");
   const item = sub.items.data[0];
-  const before = { unit: sm.pre_reprice_unit, qty: parseInt(sm.pre_reprice_qty, 10) || 1,
+  const before = { unit: sm.pre_reprice_unit || "", priceId: sm.pre_reprice_price || "", qty: parseInt(sm.pre_reprice_qty, 10) || 1,
     total: sm.pre_reprice_total === "" ? null : parseInt(sm.pre_reprice_total, 10) };
   const months = item.price.recurring.interval_count;
   const next = nextRenewal(sub);
   await restorePrice(sub, item, productIdOf(item.price), before, months,
-    { pricing_version: "", repriced_at: "", pre_reprice_unit: "", pre_reprice_qty: "", pre_reprice_total: "" });
+    { pricing_version: "", repriced_at: "", pre_reprice_unit: "", pre_reprice_price: "", pre_reprice_qty: "", pre_reprice_total: "" });
   if (before.total != null) {
     const post = await stripe("invoices/create_preview", "POST", { subscription: sub.id });
     const problems = previewProblems(post, { itemId: item.id, expectCents: before.total, expectQty: before.qty, expectStart: next });
@@ -386,14 +412,18 @@ export async function recreateVerified(sub, { customerId, anchorTs, pm, metadata
 
 // Every live subscription, classified.
 export async function repriceAudit() {
-  const rows = [];
+  const rows = [], subs = [];
   let after = "";
   for (let guard = 0; guard < 30; guard++) {
     const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
     const data = res.data || [];
-    for (const s of data) if (LIVE[s.status]) rows.push(classify(s, s.customer));
+    for (const s of data) if (LIVE[s.status]) subs.push(s);
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
   }
+  // Tiered/legacy prices are read from Stripe's preview (in parallel); everything else is local.
+  const out = await pool(subs, 8, 30000, (s) => classifyLive(s));
+  out.results.forEach((r, i) => rows.push(r && r.ok ? r.value : classify(subs[i], subs[i].customer)));
+  for (let i = out.results.length; i < subs.length; i++) rows.push(classify(subs[i], subs[i].customer));
   const order = { review: 0, ready: 1, skip: 2, done: 3 };
   rows.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name));
   return rows;
