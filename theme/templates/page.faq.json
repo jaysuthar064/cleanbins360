@@ -53,7 +53,7 @@
         "q5": {
           "type": "qa",
           "settings": {
-            "group": "Commercial Pressure Washing",
+            "group": "Pressure Washing",
             "question": "What types of surfaces do you pressure wash?",
             "answer": "Hard surfaces such as sidewalks, walkways, driveways, and pavers."
           }
@@ -61,7 +61,7 @@
         "q6": {
           "type": "qa",
           "settings": {
-            "group": "Commercial Pressure Washing",
+            "group": "Pressure Washing",
             "question": "Will pressure washing damage my concrete or pavers?",
             "answer": "No. We use the correct pressure level and equipment to clean safely without etching or harming your surfaces."
           }

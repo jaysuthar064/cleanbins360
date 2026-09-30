@@ -9,7 +9,7 @@
     "quarterly_base": 65,
     "additional_bin": 20,
     "ondemand_base": 139,
-    "ondemand_additional": 15,
+    "ondemand_additional": 30,
     "monthly_additional": 15,
     "bimonthly_base": 55,
     "bimonthly_additional": 15,

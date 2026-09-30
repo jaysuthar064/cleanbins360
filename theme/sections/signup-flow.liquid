@@ -13,7 +13,7 @@
   data-biannual-base="{{ settings.biannual_base | default: 119 }}"
   data-biannual-additional="{{ settings.biannual_additional | default: 15 }}"
   data-ondemand-base="{{ settings.ondemand_base | default: 139 }}"
-  data-ondemand-additional="{{ settings.ondemand_additional | default: 50 }}"
+  data-ondemand-additional="{{ settings.ondemand_additional | default: 30 }}"
   data-pk="{{ section.settings.stripe_pk }}"
   data-backend="{{ section.settings.backend_url }}">
   <div class="container">
@@ -73,7 +73,7 @@
               <span class="plan-select__card">
                 <span class="plan-select__name">On Demand Service &middot; one time</span>
                 <span class="plan-select__price" data-plan-price="ondemand">${{ settings.ondemand_base | default: 139 }}</span>
-                <span class="plan-select__meta">Includes 2 bins · +${{ settings.ondemand_additional | default: 15 }} each additional bin · No commitment</span>
+                <span class="plan-select__meta">Includes 2 bins · +${{ settings.ondemand_additional | default: 30 }} each additional bin · No commitment</span>
               </span>
             </label>
           </div>

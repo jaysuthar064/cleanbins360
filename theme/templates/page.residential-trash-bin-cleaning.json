@@ -33,7 +33,7 @@
             "payments": "12 Service Minimum",
             "cta_label": "Sign Up",
             "cta_url": "/pages/signup",
-            "frequency": "Keep your bins clean."
+            "frequency": "Maximum freshness, all year long."
           }
         },
         "p2": {
@@ -46,7 +46,8 @@
             "plan": "bimonthly",
             "payments": "6 Service Minimum",
             "cta_label": "Sign Up",
-            "cta_url": "/pages/signup"
+            "cta_url": "/pages/signup",
+            "frequency": "A convenient in-between option."
           }
         },
         "p3": {
@@ -60,7 +61,8 @@
             "plan": "quarterly",
             "payments": "4 Service Minimum",
             "cta_label": "Sign Up",
-            "cta_url": "/pages/signup"
+            "cta_url": "/pages/signup",
+            "frequency": "Keep your bins consistently clean."
           }
         },
         "p4": {
@@ -73,7 +75,8 @@
             "plan": "biannual",
             "payments": "2 Service Minimum",
             "cta_label": "Sign Up",
-            "cta_url": "/pages/signup"
+            "cta_url": "/pages/signup",
+            "frequency": "Keep it clean, less often."
           }
         },
         "p5": {
