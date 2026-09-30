@@ -45,6 +45,9 @@ export default async function handler(req, res) {
   try { event = await stripe("events/" + incoming.id); }
   catch { return res.status(400).json({ error: "event not found — not authentic" }); }
 
+  // What the Mailchimp step did, returned to Stripe so it shows in the dashboard's webhook
+  // delivery log (Developers > Webhooks > event > Response). Outcome only, no personal data.
+  let mailchimp = null;
   try {
     const obj = (event.data && event.data.object) || {};
     const isFail = event.type === "invoice.payment_failed";
@@ -66,7 +69,10 @@ export default async function handler(req, res) {
       // (re-anchoring, plan switches) are skipped: the customer is still a customer. It runs
       // before the emails and in its own try, so neither can stop the other.
       if (isCancel && !internalChange) {
-        try { await mailchimpFollowStripe(obj.customer); } catch (e) { /* never fail the webhook over marketing */ }
+        try { mailchimp = await mailchimpFollowStripe(obj.customer); }
+        catch (e) { mailchimp = { error: String((e && e.message) || e).slice(0, 200) }; /* never fail the webhook over marketing */ }
+      } else if (isCancel) {
+        mailchimp = { skipped: "internal change, not a cancellation" };
       }
       if (ours && c.email && !internalChange) {
         if (isFail) {
@@ -111,7 +117,7 @@ export default async function handler(req, res) {
       }
     }
 
-    return res.status(200).json({ received: true, type: event.type });
+    return res.status(200).json({ received: true, type: event.type, ...(mailchimp ? { mailchimp } : {}) });
   } catch (e) {
     // 200 so Stripe doesn't retry forever on our own processing error
     return res.status(200).json({ received: true, handled: false });
