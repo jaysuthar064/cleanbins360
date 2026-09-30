@@ -8,7 +8,7 @@ import { siteUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
-  chargeAudit, clearCredit, removePendingProration, realignToNextCharge } from "../lib/billing.js";
+  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk } from "../lib/billing.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -584,6 +584,7 @@ async function setSubscriptionBins(email, nBins) {
   const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
   if (!sub) throw new Error("That customer has no active subscription (On Demand is one-time, nothing to update).");
   if (sub.items.data.length !== 1 || sub.schedule) throw new Error("This subscription is set up unusually — change the bins in Stripe directly.");
+  if (sub.metadata && sub.metadata.special_price === "keep") throw new Error("This customer keeps their own price by special arrangement (" + (sub.metadata.special_note || "no note") + ") — change their bins in Stripe directly so the arrangement isn't overwritten.");
   const item = sub.items.data[0];
   const months = item.price.recurring && item.price.recurring.interval_count;
   const plan = PLAN_BY_MONTHS[months];
@@ -1821,7 +1822,7 @@ function repriceCsv(rows) {
 
 function repricePage(rows, orphans, liveOk, msg, err) {
   const by = (st) => rows.filter((r) => r.status === st);
-  const ready = by("ready"), review = by("review"), done = by("done"), skip = by("skip");
+  const ready = by("ready"), review = by("review"), done = by("done"), skip = by("skip"), kept = by("kept");
   const sum = (list, f) => list.reduce((a, r) => a + (f(r) || 0), 0);
   const nowTotal = sum(ready, (r) => r.current), newTotal = sum(ready, (r) => r.target);
   const planLabel = (k) => (NEW_PRICING[k] && NEW_PRICING[k].label) || k || "\u2014";
@@ -1835,6 +1836,14 @@ function repricePage(rows, orphans, liveOk, msg, err) {
   const btn = (action, r, label, extra, confirmText, ghost) => `<form method="POST" action="/api/admin" style="margin:0;display:inline-block"${confirmText ? ` onsubmit="return confirm('${confirmText}')"` : ""}>
       <input type="hidden" name="action" value="${action}"><input type="hidden" name="sub" value="${esc(r.subId)}">${extra || ""}
       <button class="${ghost ? "btn--ghost" : "btn"}" type="submit" style="cursor:pointer;padding:6px 12px;font-size:.78rem;border-radius:8px">${label}</button></form>`;
+  const keepForm = (r) => `<form method="POST" action="/api/admin" style="margin:6px 0 0;display:inline-block"
+      onsubmit="var n=prompt('Why does this customer keep their price? (saved in Stripe)');if(!n)return false;this.note.value=n;return true;">
+      <input type="hidden" name="action" value="rp_keep"><input type="hidden" name="sub" value="${esc(r.subId)}"><input type="hidden" name="note" value="">
+      <button class="btn--ghost" type="submit" style="min-height:32px;padding:5px 12px;font-size:.8rem">Keep current price</button></form>`;
+  const applyAnywayForm = (r) => `<form method="POST" action="/api/admin" style="margin:6px 0 0;display:inline-block"
+      onsubmit="if(!confirm('Apply the new price to this customer despite the warning? Nothing is charged now and the date does not move.'))return false;var n=prompt('Note about this arrangement, saved in Stripe (optional)');this.note.value=n||'';return true;">
+      <input type="hidden" name="action" value="rp_one"><input type="hidden" name="sub" value="${esc(r.subId)}"><input type="hidden" name="allow_review" value="1"><input type="hidden" name="note" value="">
+      <button class="btn" type="submit" style="min-height:32px;padding:5px 12px;font-size:.8rem">Apply anyway</button></form>`;
   const notes = (r) => r.notes.length ? `<div class="muted" style="font-size:.76rem;margin-top:3px">${esc(r.notes.join(" \u00b7 "))}</div>` : "";
 
   const rowsReview = review.map((r) => `<tr>
@@ -1844,7 +1853,7 @@ function repricePage(rows, orphans, liveOk, msg, err) {
     <td data-label="Next charge">${esc(bizDate(r.next, "\u2014"))}</td>
     <td data-label="Why"><span style="color:#b5402f">${esc(r.reasons.join("; "))}</span>${notes(r)}</td>
     <td data-label="">${btn("rp_check", r, "Check with Stripe", "", "", true)}
-      ${btn("rp_one", r, "Apply anyway", '<input type="hidden" name="allow_review" value="1">', "Apply the new price to this customer despite the warning? Nothing is charged now and the date does not move.")}</td>
+      ${applyAnywayForm(r)} ${keepForm(r)}</td>
   </tr>`).join("");
 
   const rowsReady = ready.map((r) => `<tr>
@@ -1853,7 +1862,7 @@ function repricePage(rows, orphans, liveOk, msg, err) {
     <td data-label="Price">${money(r.current)} &rarr; <b>${money(r.target)}</b></td>
     <td data-label="Change">${change(r)}</td>
     <td data-label="Next charge">${esc(bizDate(r.next, "\u2014"))}${notes(r)}</td>
-    <td data-label="">${btn("rp_check", r, "Check", "", "", true)} ${btn("rp_one", r, "Apply", "", "")}</td>
+    <td data-label="">${btn("rp_check", r, "Check", "", "", true)} ${btn("rp_one", r, "Apply", "", "")} ${keepForm(r)}</td>
   </tr>`).join("");
 
   const rowsDone = done.map((r) => `<tr>
@@ -1864,6 +1873,13 @@ function repricePage(rows, orphans, liveOk, msg, err) {
     <td data-label="">${r.repriced ? btn("rp_undo", r, "Undo", "", "Put this customer back on their previous price?", true) : '<span class="muted" style="font-size:.78rem">already on new price</span>'}</td>
   </tr>`).join("");
 
+  const rowsKept = kept.map((r) => `<tr>
+    <td data-label="Customer">${who(r)}</td>
+    <td data-label="Plan">${esc(planLabel(r.plan))}${r.bins ? `<div class="muted" style="font-size:.78rem">${r.bins} bins</div>` : ""}</td>
+    <td data-label="Keeps"><b>${money(r.current)}</b></td>
+    <td data-label="Arrangement">${esc(r.special || "no note")}</td>
+    <td data-label="">${btn("rp_unkeep", r, "Remove", "", "Remove this special arrangement? Their price does not change now; they would then show up for the new pricing.", true)}</td>
+  </tr>`).join("");
   const rowsSkip = skip.map((r) => `<tr><td data-label="Customer">${who(r)}</td>
     <td data-label="Why"><span class="muted">${esc(r.reasons.join("; "))}</span></td></tr>`).join("");
 
@@ -1873,7 +1889,11 @@ function repricePage(rows, orphans, liveOk, msg, err) {
   const orphanBox = orphans && orphans.length ? `<div class="err" style="margin-bottom:16px">
     <b>${orphans.length} customer${orphans.length === 1 ? " has" : "s have"} no subscription after a date change.</b>
     An earlier version of the date tool cancelled before recreating, and the recreate failed. They will not be charged on the 1st until their subscription is re-created in Stripe:
-    <ul style="margin:8px 0 0 18px">${orphans.map((o) => `<li>${esc(o.name)} ${o.email ? "(" + esc(o.email) + ")" : ""} \u2014 cancelled ${esc(bizDate(o.canceledAt, ""))}</li>`).join("")}</ul></div>` : "";
+    <ul style="margin:8px 0 0 18px">${orphans.map((o) => `<li style="margin-bottom:6px">${esc(o.name)} ${o.email ? "(" + esc(o.email) + ")" : ""} — cancelled ${esc(bizDate(o.canceledAt, ""))}
+      <form method="POST" action="/api/admin" style="display:inline;margin-left:8px" onsubmit="return confirm('Confirm this customer should have NO subscription? The warning will stop.')">
+        <input type="hidden" name="action" value="rp_orphan_ok"><input type="hidden" name="customer" value="${esc(o.customerId)}">
+        <button class="btn--ghost" type="submit" style="min-height:28px;padding:3px 10px;font-size:.78rem">Correct, no subscription</button></form></li>`).join("")}</ul>
+    <div style="margin-top:8px;font-size:.86rem">If one should have a subscription, use <a href="/api/admin">Route → Schedule a plan</a> with their start date.</div></div>` : "";
 
   const liveBox = liveOk === false ? `<div class="warn">
     <b>The live website still shows the old prices.</b> New sign-ups are charged the old price until the new theme is published. After publishing, open this page again \u2014 anyone who signed up in between shows up here as Ready.</div>` : "";
@@ -1901,8 +1921,8 @@ ${navBar("reprice")}
     <a class="btn--ghost" href="/api/admin?reprice=1">Refresh</a>
   </div>
   <p class="muted" style="font-size:.84rem;margin:0 0 14px">
-    <b>${ready.length}</b> ready \u00b7 <b>${review.length}</b> need review \u00b7 <b>${done.length}</b> already on new pricing \u00b7 <b>${skip.length}</b> skipped.
-    ${ready.length ? `Ready customers' next charges total ${money(nowTotal)} today, ${money(newTotal)} after.` : ""}
+    <b>${ready.length}</b> ready · <b>${review.length}</b> need review · <b>${kept.length}</b> keep their own price · <b>${done.length}</b> already on new pricing · <b>${skip.length}</b> skipped.
+    ${ready.length ? `Each Ready customer's next single charge adds up to ${money(nowTotal)} at their current prices and ${money(newTotal)} at the new prices (one billing cycle each, whatever their plan).` : ""}
     When you're done, <a href="/api/admin?charges=1">Charges &amp; forecast</a> shows what Stripe will actually charge each customer. Large lists run in batches of about a minute \u2014 if some are left, press Apply all again; finished customers are never changed twice.</p>
 
   ${review.length ? `<div class="daycard"><div class="daycard__h"><h2>Needs review</h2><span class="pill">${review.length}</span></div>
@@ -1914,6 +1934,10 @@ ${navBar("reprice")}
 
   ${done.length ? `<div class="daycard"><div class="daycard__h"><h2>On the new pricing</h2><span class="pill">${done.length}</span></div>
     <table><thead><tr><th>Customer</th><th>Plan</th><th>Price</th><th>Next charge</th><th></th></tr></thead><tbody>${rowsDone}</tbody></table></div>` : ""}
+
+  ${kept.length ? `<div class="daycard"><div class="daycard__h"><h2>Special arrangements — keep their own price</h2><span class="pill">${kept.length}</span></div>
+    <p class="muted" style="font-size:.82rem;margin:0 0 10px">Recorded on each Stripe subscription (metadata: special_price, special_note), so no price change, bin change or bulk tool will touch them.</p>
+    <table><thead><tr><th>Customer</th><th>Plan</th><th>Keeps</th><th>Arrangement</th><th></th></tr></thead><tbody>${rowsKept}</tbody></table></div>` : ""}
 
   ${skip.length ? `<div class="daycard"><div class="daycard__h"><h2>Skipped</h2><span class="pill">${skip.length}</span></div>
     <p class="muted" style="font-size:.82rem;margin:0 0 10px">This tool can't price these safely. Most need a bin count first (Data audit \u2192 Workiz import).</p>
@@ -2072,6 +2096,7 @@ function chargesPage(audit, msg, err) {
   const status = (r) => r.state === "paused" ? '<span class="badge">Paused</span>'
     : real(r).length ? '<span class="badge badge--bad">Needs a fix</span>'
     : r.issues.some((i) => i.kind === "price") ? '<span class="badge badge--warn">Old price</span>'
+    : r.repriceStatus === "kept" ? `<span class="badge" title="${esc(r.special || "")}">Special price</span>`
     : '<span class="badge badge--good">OK</span>';
 
   const groups = new Map();
@@ -2418,8 +2443,21 @@ export default async function handler(req, res) {
             ? `${r.c.name}: Stripe confirms nothing is charged now and the trial still ends ${when}. The first charge (${money(r.c.target)}) is re-checked by Stripe the moment you apply.`
             : `${r.c.name}: Stripe confirms the next charge on ${when} would be ${money(r.c.target)} (${r.c.bins} bins), no proration, nothing charged now. Nothing was changed.`);
         }
+        else if (body.action === "rp_keep") {
+          const r = await setArrangement(body.sub, { keep: true, note: body.note });
+          q = "?reprice=1&ok=" + encodeURIComponent(`${r.name} keeps their current price. Recorded in Stripe with your note; no tool will change it.`);
+        }
+        else if (body.action === "rp_unkeep") {
+          const r = await clearArrangement(body.sub);
+          q = "?reprice=1&ok=" + encodeURIComponent(`${r.name}: special arrangement removed. Their price hasn't changed.`);
+        }
+        else if (body.action === "rp_orphan_ok") {
+          const r = await markNoSubscriptionOk(body.customer);
+          q = "?reprice=1&ok=" + encodeURIComponent(`${r.name}: confirmed no subscription. The warning is cleared.`);
+        }
         else if (body.action === "rp_one") {
           const r = await repriceOne(body.sub, { allowReview: body.allow_review === "1" });
+          if (body.note && String(body.note).trim()) await setArrangement(body.sub, { keep: false, note: body.note });
           q = "?reprice=1&ok=" + encodeURIComponent(r.noop ? `${r.c.name} is already on the new price.`
             : `${r.c.name}: next charge on ${bizDate(r.c.next, "their renewal")} is now ${money(r.c.target)} (was ${money(r.c.current)}). Verified by Stripe; nothing charged now.`);
         }

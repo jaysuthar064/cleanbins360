@@ -161,6 +161,16 @@ export function classify(sub, cust, currentOverride) {
   if (items.length !== 1) return skip("has " + items.length + " line items");
   if (sub.schedule) return skip("controlled by a subscription schedule, whose next phase would overwrite the new price");
   const price = item.price || {};
+  // A special arrangement recorded in Stripe: this customer keeps their own price. Never
+  // repriced, never flagged as "old price", and shown with the owner's note.
+  out.special = sm.special_note || "";
+  if (sm.special_price === "keep") {
+    out.status = "kept";
+    out.current = currentOverride != null ? currentOverride : itemTotalCents(item);
+    out.plan = (price.recurring && PLAN_BY_MONTHS[price.recurring.interval_count]) || sm.plan || "";
+    out.bins = parseInt(sm.bins, 10) || parseInt(cm.bins, 10) || null;
+    return out;
+  }
   if ((price.currency || "usd") !== "usd") return skip("not billed in USD");
   const rec = price.recurring;
   if (!rec || rec.interval !== "month" || !PLAN_BY_MONTHS[rec.interval_count]) return skip("unrecognised billing interval");
@@ -316,6 +326,7 @@ export async function repriceOne(subId, { allowReview } = {}) {
   const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
   const c = await classifyLive(sub);
   if (c.status === "done") return { c, noop: true };
+  if (c.status === "kept") throw new Error(`${c.name}: keeps their own price by special arrangement — remove that first if it should change.`);
   if (c.status === "skip") throw new Error(`${c.name}: skipped — ${c.reasons.join("; ")}`);
   if (c.status === "review" && !allowReview) throw new Error(`${c.name}: needs review — ${c.reasons.join("; ")}`);
 
@@ -353,6 +364,34 @@ export async function undoReprice(subId) {
   }
   const c = sub.customer && typeof sub.customer === "object" ? sub.customer : {};
   return { name: c.name || c.email || subId, total: before.total };
+}
+
+// ---- Special arrangements ----
+export async function setArrangement(subId, { keep, note }) {
+  const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
+  const n = String(note || "").trim().slice(0, 450);
+  const when = new Date().toISOString().slice(0, 10);
+  const meta = keep
+    ? { special_price: "keep", special_note: n, special_set_at: when }
+    : { special_note: n, special_set_at: n ? when : "" };
+  await stripe(`subscriptions/${sub.id}`, "POST", { metadata: meta });
+  if (sub.customer && sub.customer.id) {
+    await stripe(`customers/${sub.customer.id}`, "POST", { metadata: { special_arrangement: n ? (keep ? "Keeps own price: " : "") + n : "" } });
+  }
+  return { name: (sub.customer && (sub.customer.name || sub.customer.email)) || subId };
+}
+export async function clearArrangement(subId) {
+  const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
+  await stripe(`subscriptions/${sub.id}`, "POST", { metadata: { special_price: "", special_note: "", special_set_at: "" } });
+  if (sub.customer && sub.customer.id) await stripe(`customers/${sub.customer.id}`, "POST", { metadata: { special_arrangement: "" } });
+  return { name: (sub.customer && (sub.customer.name || sub.customer.email)) || subId };
+}
+
+// An owner can confirm a flagged "no subscription" customer is meant to have none
+// (e.g. cancelled and refunded), so the warning stops.
+export async function markNoSubscriptionOk(customerId) {
+  const c = await stripe(`customers/${customerId}`, "POST", { metadata: { no_subscription_ok: "1" } });
+  return { name: c.name || c.email || customerId };
 }
 
 // ---- Re-anchoring (cancel + recreate on a new date) ----
@@ -424,7 +463,7 @@ export async function repriceAudit() {
   const out = await pool(subs, 8, 30000, (s) => classifyLive(s));
   out.results.forEach((r, i) => rows.push(r && r.ok ? r.value : classify(subs[i], subs[i].customer)));
   for (let i = out.results.length; i < subs.length; i++) rows.push(classify(subs[i], subs[i].customer));
-  const order = { review: 0, ready: 1, skip: 2, done: 3 };
+  const order = { review: 0, ready: 1, kept: 2, skip: 3, done: 4 };
   rows.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name));
   return rows;
 }
@@ -444,13 +483,14 @@ export async function findOrphans() {
       else if (s.status === "canceled" && s.metadata && s.metadata.internal_change === "1") {
         const prev = cancelled.get(c.id);
         if (!prev || (s.canceled_at || 0) > prev.canceledAt) {
-          cancelled.set(c.id, { customerId: c.id, name: c.name || c.email || "—", email: c.email || "", canceledAt: s.canceled_at || 0, subId: s.id });
+          cancelled.set(c.id, { customerId: c.id, name: c.name || c.email || "—", email: c.email || "", canceledAt: s.canceled_at || 0, subId: s.id,
+            okNoSub: !!(c.metadata && c.metadata.no_subscription_ok === "1") });
         }
       }
     }
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
   }
-  return [...cancelled.values()].filter((o) => !liveCustomers.has(o.customerId));
+  return [...cancelled.values()].filter((o) => !liveCustomers.has(o.customerId) && !o.okNoSub);
 }
 
 // ---- Upcoming charges: what Stripe will ACTUALLY charge, per customer ----
@@ -507,7 +547,7 @@ export function analyzeCharge(sub, inv, pendingIds) {
   const months = c.months || (item && item.price && item.price.recurring && item.price.recurring.interval_count) || null;
   const row = {
     subId: sub.id, customerId: c.customerId, name: c.name, email: c.email, plan: c.plan, bins: c.bins,
-    months, target: c.target, repriceStatus: c.status,
+    months, target: c.status === "kept" ? null : c.target, repriceStatus: c.status, special: c.special || "",
     date: (first && first.period && first.period.start) || c.next,
     amountDue: inv ? inv.amount_due : null, total: inv ? inv.total : null,
     regular, discount, recurring: regular - discount,
@@ -532,7 +572,7 @@ export function analyzeCharge(sub, inv, pendingIds) {
     row.issues.push({ kind: isProration(l) && pending.has(ii) ? "extra-proration" : "extra", amount: l.amount, invoiceItem: ii,
       text: `${isProration(l) ? "leftover proration" : "one-off item"}: ${l.description || "item"} ($${((l.amount || 0) / 100).toFixed(2)})` });
   }
-  if (regularLines.length && c.target != null && regular !== c.target) {
+  if (regularLines.length && c.status !== "kept" && c.target != null && regular !== c.target) {
     row.issues.push({ kind: "price", text: `billed at $${(regular / 100).toFixed(2)}; the new price for ${c.bins} bins is $${(c.target / 100).toFixed(2)}` });
   }
   if (row.state !== "paused" && row.issues.length) row.state = "attention";
