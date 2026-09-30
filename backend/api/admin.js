@@ -1106,7 +1106,9 @@ async function schedulePlan(email, plan, nBins, startDate, customPrice, chargeTo
   if (startTs <= Math.floor(Date.now() / 1000) + 3600) throw new Error("The start date must be in the future.");
   const hasChargeToday = chargeToday !== undefined && chargeToday !== null && String(chargeToday).trim() !== "";
   const ctCents = hasChargeToday ? Math.round(Number(chargeToday) * 100) : 0;
-  if (hasChargeToday && (!Number.isFinite(ctCents) || ctCents < 50)) throw new Error("If charging today, amount must be at least $0.50");
+  // 0 (or "0.00", which the preview page posts back when nothing was entered) means no charge.
+  if (hasChargeToday && (!Number.isFinite(ctCents) || ctCents < 0)) throw new Error("Enter a valid amount to charge today, or leave it blank.");
+  if (ctCents > 0 && ctCents < 50) throw new Error("If charging today, amount must be at least $0.50");
 
   const cust = await findCustomerByEmail(String(email || "").trim());
   if (!cust) throw new Error("No customer found with that email.");
@@ -1128,29 +1130,59 @@ async function schedulePlan(email, plan, nBins, startDate, customPrice, chargeTo
     return { customer: cust.name || email, email, plan, bins, startDate, startLabel, amount: (amount / 100).toFixed(2), custom, customPrice: custom ? String(customPrice).trim() : "", hasCurrent: !!current, ctCents, chargeTodayStr: (ctCents / 100).toFixed(2) };
   }
 
-  // 1: Charge the customer TODAY first, if requested. If it fails, we abort before changing subs.
+  // Order matters, and every step can be undone if a later one fails:
+  //   1. charge today (if asked)  2. create + verify the new subscription  3. cancel the old one.
+  // The old version cancelled first and charged first; a failure in between left a customer
+  // with no subscription, or charged for nothing.
+  let pi = null;
   if (ctCents > 0) {
-    const pi = await stripe("payment_intents", "POST", {
+    pi = await stripe("payment_intents", "POST", {
       amount: ctCents, currency: "usd", customer: cust.id, payment_method: pm, confirm: true, off_session: true,
       description: "One-time catch-up charge", metadata: { source: "cleanbins360-signup", kind: "one_time_charge" },
     });
     if (pi.status !== "succeeded") throw new Error("The upfront charge failed (status: " + pi.status + "). Nothing else was changed.");
   }
+  const refundUpfront = async (why) => {
+    if (!pi) throw new Error(why + " Nothing was changed.");
+    try { await stripe("refunds", "POST", { payment_intent: pi.id, metadata: { reason: "schedule_failed" } }); }
+    catch (re) { throw new Error(why + " The $" + (ctCents / 100).toFixed(2) + " charged today could NOT be refunded automatically \u2014 refund payment " + pi.id + " in Stripe now."); }
+    throw new Error(why + " The $" + (ctCents / 100).toFixed(2) + " charged today was refunded automatically.");
+  };
 
-  if (current) { // tag internal so the webhook doesn't email the customer a cancellation notice
-    await stripe("subscriptions/" + current.id, "POST", { metadata: { internal_change: "1" } });
-    await stripe("subscriptions/" + current.id, "DELETE"); // safety: no old sub left to double-bill
-  }
   const meta = { plan, bins: String(bins), source: "cleanbins360-signup" };
-  if (custom) meta.custom_price = (amount / 100).toFixed(2);
-  const sub = await stripe("subscriptions", "POST", {
-    customer: cust.id,
-    items: [{ price_data: { currency: "usd", product: await resolveProduct(plan), unit_amount: amount, recurring: { interval: "month", interval_count: intervalCount(plan) } } }],
-    trial_end: startTs,            // no charge until this date; then bills + anchors to it
-    proration_behavior: "none",
-    default_payment_method: pm,
-    metadata: meta,
-  });
+  if (custom) meta.custom_price = (amount / 100).toFixed(2); else meta.pricing_version = PRICING_VERSION;
+  let sub;
+  try {
+    sub = await stripe("subscriptions", "POST", {
+      customer: cust.id,
+      // bins as the invoice quantity, so the invoice reads "3 x Quarterly" (quantity always explicit)
+      items: [binPricedItem(null, await resolveProduct(plan), intervalCount(plan), bins, amount)],
+      trial_end: startTs,            // no charge until this date; then bills + anchors to it
+      proration_behavior: "none",
+      default_payment_method: pm,
+      metadata: meta,
+    });
+    const inv = await stripe("invoices/create_preview", "POST", { subscription: sub.id });
+    const ours = (inv.lines.data || []).filter((l) => !(l.parent && l.parent.subscription_item_details && l.parent.subscription_item_details.proration));
+    const got = ours.reduce((a, l) => a + (l.amount || 0), 0);
+    const qty = ours.reduce((a, l) => a + (l.quantity || 0), 0);
+    const start = ours[0] && ours[0].period && ours[0].period.start;
+    if (got !== amount || qty !== bins || start !== startTs) {
+      throw new Error("Stripe's preview disagreed ($" + (got / 100).toFixed(2) + " x " + qty + ", expected $" + (amount / 100).toFixed(2) + " x " + bins + " on " + startLabel + ").");
+    }
+  } catch (e) {
+    if (sub) { try { await stripe("subscriptions/" + sub.id, "POST", { metadata: { internal_change: "1" } }); await stripe("subscriptions/" + sub.id, "DELETE"); } catch (x) {} }
+    await refundUpfront("Couldn't create the new subscription: " + (e.message || e) + ".");
+  }
+  if (current) { // tag internal so the webhook doesn't email the customer a cancellation notice
+    try {
+      await stripe("subscriptions/" + current.id, "POST", { metadata: { internal_change: "1" } });
+      await stripe("subscriptions/" + current.id, "DELETE");
+    } catch (e) {
+      try { await stripe("subscriptions/" + sub.id, "POST", { metadata: { internal_change: "1" } }); await stripe("subscriptions/" + sub.id, "DELETE"); } catch (x) {}
+      await refundUpfront("Couldn't retire their old subscription, so the new one was removed.");
+    }
+  }
   await stripe("customers/" + cust.id, "POST", { metadata: { plan, bins: String(bins) } });
   return { customer: cust.name || email, amount: (amount / 100).toFixed(2), startLabel, subId: sub.id, ctAmount: (ctCents / 100).toFixed(2) };
 }
