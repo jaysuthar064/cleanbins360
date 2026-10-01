@@ -8,7 +8,7 @@ import { siteUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
-  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow } from "../lib/billing.js";
+  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote } from "../lib/billing.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -258,6 +258,8 @@ tr:last-child td{border-bottom:none}
 
 /* ---- stat tiles ---- */
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:0 0 20px}
+.kpis--3{grid-template-columns:repeat(3,minmax(0,1fr))}
+a.kpi{text-decoration:none;color:inherit;display:block}a.kpi:hover{border-color:var(--brand-100)}
 .kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--shadow)}
 .kpi__label{font-size:.8rem;color:var(--muted);font-weight:500}
 .kpi__value{font-size:1.75rem;font-weight:700;letter-spacing:-.02em;margin-top:4px;line-height:1.15}
@@ -286,6 +288,7 @@ tr:last-child td{border-bottom:none}
 }
 @media(max-width:680px){
   .kpis{grid-template-columns:1fr}.kpi--hero{grid-column:auto}.kpi--hero .kpi__value{font-size:2.4rem}
+  .kpis--pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.kpis--pair .kpi{padding:12px 14px}.kpis--pair .kpi__value{font-size:1.4rem}
   table,tbody,tr,td{display:block;width:100%}thead,colgroup{display:none}
   tr{border-bottom:1px solid var(--line);padding:10px 0}tr:last-child{border-bottom:none}
   td{border:none;padding:4px 16px 4px 124px;position:relative;text-align:left!important;min-height:26px;overflow-wrap:anywhere}
@@ -311,7 +314,24 @@ function loginPage(error) {
 </form></body></html>`;
 }
 
-function dashboardPage(stops, msg, err) {
+// Payments summary for the top of the main dashboard. Counts come straight from Stripe on
+// every load; each tile opens the matching section of the Failed payments page.
+function paymentsStrip(pay) {
+  const link = "/api/admin?failed=1";
+  if (!pay) return `<div class="daycard" style="padding:14px 18px;margin-bottom:22px"><span class="muted">Couldn't check payments just now.</span> <a href="${link}">Open Failed payments</a></div>`;
+  const items = [
+    ["failed", "Failed payments", "declined, needs a follow-up", true],
+    ["stuck", "Not charged yet", "renewals still in draft", true],
+    ["old", "Old invoices", "from cancelled subscriptions", false],
+    ["other", "Other unpaid", "invoices waiting on payment", false],
+  ];
+  if (!items.some(([k]) => pay[k].count)) return `<div class="daycard" style="padding:14px 18px;margin-bottom:22px;display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap">
+    <span><b>Payments:</b> nothing to follow up. Every renewal has gone through.</span><a href="${link}" style="font-size:.86rem">Failed payments</a></div>`;
+  return `<div class="section-title" style="margin-top:8px"><h2>Payments to follow up</h2><a href="${link}" style="font-size:.86rem">Open Failed payments</a></div>
+  <div class="kpis kpis--pair">${items.map(([k, label, sub, alert]) => `<a class="kpi${alert && pay[k].count ? " kpi--alert" : ""}" href="${link}#${k}"><div class="kpi__label">${label}</div><div class="kpi__value">${pay[k].count}</div><div class="kpi__sub">${pay[k].count ? money(pay[k].total) + " \u00b7 " : ""}${sub}</div></a>`).join("")}</div>`;
+}
+
+function dashboardPage(stops, msg, err, pay) {
   const groups = groupByDay(stops);
   const total = stops.length;
   const sections = DAYS.concat(["Unspecified"]).map((day) => {
@@ -339,6 +359,7 @@ ${navBar("route")}
   <p class="sub">${total} active recurring customer${total === 1 ? "" : "s"}, grouped by trash day and sorted by ZIP.</p>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
   ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+  ${pay === undefined ? "" : paymentsStrip(pay)}
   <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#eef5ff,#fff);border:1px solid #d5e3f7">
     <div class="daycard__h"><h2>Add a customer</h2></div>
     <p class="muted" style="font-size:.85rem;margin:0 0 14px">For people <b>not in Stripe yet</b>. Both open the private phone sign-up form — all five plans, card collected on the call. Hidden from the public website.</p>
@@ -2034,10 +2055,17 @@ function forecastCsv(buckets) {
 // ---- Failed payments ----------------------------------------------------------------
 function failedPage(r, msg, err) {
   const { rows, stale, stuck, recovered, errors, notLoaded } = r;
+  const other = r.other || [];
   const total = rows.reduce((a, x) => a + (x.amount || 0), 0);
   const stuckTotal = stuck.reduce((a, x) => a + (x.amount || 0), 0);
   const recTotal = recovered.reduce((a, x) => a + (x.amount || 0), 0);
   const who = (x) => `<b>${esc(x.name)}</b>${x.email ? `<div class="muted" style="font-size:.8rem">${esc(x.email)}</div>` : ""}`;
+  const noteDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "";
+  const noteBox = (x) => `${x.note ? `<div style="margin-top:6px;max-width:340px;font-size:.8rem;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:5px 8px;overflow-wrap:anywhere"><b>Note${noteDay(x.noteAt) ? " (" + noteDay(x.noteAt) + ")" : ""}:</b> ${esc(x.note)}</div>` : ""}
+    <details style="margin-top:4px"><summary style="cursor:pointer;font-size:.78rem;color:var(--brand)">${x.note ? "Edit note" : "Add a follow-up note"}</summary>
+      <form method="POST" action="/api/admin" style="margin:6px 0 0;display:flex;gap:6px;flex-wrap:wrap"><input type="hidden" name="action" value="fp_note"><input type="hidden" name="invoice" value="${esc(x.invoiceId)}">
+        <input name="note" maxlength="300" value="${esc(x.note || "")}" placeholder="e.g. Texted Oct 2, waiting for a new card" aria-label="Follow-up note" style="flex:1;min-width:150px;font:inherit;font-size:.8rem;padding:5px 8px;border:1px solid var(--line);border-radius:var(--r-sm)">
+        <button class="btn" type="submit" style="min-height:30px;padding:4px 10px;font-size:.78rem">Save</button></form></details>`;
   const stripeLink = (x) => `<a href="https://dashboard.stripe.com/invoices/${esc(x.invoiceId)}" target="_blank" rel="noopener" style="font-size:.8rem">Open in Stripe</a>`;
   const payForm = (x, pm, label, confirmText) => `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('${esc(confirmText.replace(/'/g, ""))}')">
         <input type="hidden" name="action" value="fp_retry"><input type="hidden" name="invoice" value="${esc(x.invoiceId)}"><input type="hidden" name="pm" value="${esc(pm)}">
@@ -2052,7 +2080,7 @@ function failedPage(r, msg, err) {
     return `<div class="muted" style="font-size:.84rem">No card on file. Ask them to add one on their account page, or by phone.</div><div style="margin-top:6px">${stripeLink(x)}</div>`;
   };
   const body = rows.map((x) => `<tr>
-    <td data-label="Customer">${who(x)}</td>
+    <td data-label="Customer">${who(x)}${noteBox(x)}</td>
     <td data-label="Amount" class="num"><b>${money(x.amount)}</b><div class="muted" style="font-size:.78rem">billed ${esc(bizDate(x.created, ""))}</div><div class="muted" style="font-size:.78rem">${x.attempts} attempt${x.attempts === 1 ? "" : "s"}</div></td>
     <td data-label="Why it failed">${esc(x.reason || "Declined")}${x.failedCard ? `<div class="muted" style="font-size:.78rem">card \u2022\u2022\u2022\u2022 ${esc(x.failedCard)}</div>` : ""}</td>
     <td data-label="Next automatic retry">${x.nextRetry ? esc(bizDate(x.nextRetry, "")) : '<span style="color:var(--bad)">No more automatic retries</span>'}
@@ -2060,7 +2088,7 @@ function failedPage(r, msg, err) {
     <td data-label="">${action(x)}</td>
   </tr>`).join("");
   const stuckBody = stuck.map((x) => `<tr>
-    <td data-label="Customer">${who(x)}</td>
+    <td data-label="Customer">${who(x)}${noteBox(x)}</td>
     <td data-label="Amount" class="num"><b>${money(x.amount)}</b><div class="muted" style="font-size:.78rem">renewal of ${esc(bizDate(x.created, ""))}</div></td>
     <td data-label="Status">${x.finalizeError ? `<span style="color:var(--bad)">Stripe couldn't finalize it: ${esc(x.finalizeError)}</span>`
       : !x.autoAdvance ? "Stripe won't charge this on its own (automatic collection is off for it)."
@@ -2072,9 +2100,15 @@ function failedPage(r, msg, err) {
       <div style="margin-top:6px">${stripeLink(x)}</div></td>
   </tr>`).join("");
   const staleBody = stale.map((x) => `<tr>
-    <td data-label="Customer">${who(x)}</td>
+    <td data-label="Customer">${who(x)}${noteBox(x)}</td>
     <td data-label="Amount" class="num">${money(x.amount)}<div class="muted" style="font-size:.78rem">billed ${esc(bizDate(x.created, ""))}</div></td>
     <td data-label="Now">${x.currentSubStatus ? `Has a current subscription (${esc(x.currentSubStatus.replace("_", " "))}) \u2014 this old invoice is separate from it.` : "No current subscription."}</td>
+    <td data-label="">${stripeLink(x)}</td>
+  </tr>`).join("");
+  const otherBody = other.map((x) => `<tr>
+    <td data-label="Customer">${who(x)}${noteBox(x)}</td>
+    <td data-label="Amount" class="num">${money(x.amount)}<div class="muted" style="font-size:.78rem">created ${esc(bizDate(x.created, ""))}</div></td>
+    <td data-label="Status">${esc(x.how)}${x.dueDate ? `<div class="muted" style="font-size:.78rem">due ${esc(bizDate(x.dueDate, ""))}</div>` : ""}</td>
     <td data-label="">${stripeLink(x)}</td>
   </tr>`).join("");
   const recBody = recovered.map((x) => `<tr><td data-label="Customer"><b>${esc(x.name)}</b></td><td data-label="Amount" class="num">${money(x.amount)}</td>
@@ -2088,18 +2122,20 @@ ${navBar("failed")}
   ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   ${notLoaded ? `<div class="err">${notLoaded} invoice(s) weren't loaded in time \u2014 refresh.</div>` : ""}
   ${errors.length ? `<div class="err">Couldn't read ${errors.length} invoice(s) from Stripe.</div>` : ""}
-  <div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+  <div class="kpis kpis--3">
     <div class="kpi${rows.length ? " kpi--alert" : ""}"><div class="kpi__label">Unpaid now</div><div class="kpi__value">${money(total)}</div><div class="kpi__sub">${rows.length} customer${rows.length === 1 ? "" : "s"}</div></div>
     <div class="kpi${stuck.length ? " kpi--alert" : ""}"><div class="kpi__label">Not charged yet</div><div class="kpi__value">${money(stuckTotal)}</div><div class="kpi__sub">${stuck.length} renewal${stuck.length === 1 ? "" : "s"} still in draft</div></div>
     <div class="kpi"><div class="kpi__label">Recovered, last 30 days</div><div class="kpi__value">${money(recTotal)}</div><div class="kpi__sub">${recovered.length} paid after a failed attempt</div></div>
   </div>
-  <div class="daycard"><div class="daycard__h"><h2>Needs attention</h2><span class="pill">${rows.length}</span></div>
+  <div class="daycard" id="failed"><div class="daycard__h"><h2>Needs attention</h2><span class="pill">${rows.length}</span></div>
     ${rows.length ? `<table><thead><tr><th>Customer</th><th>Amount</th><th>Why it failed</th><th>Next automatic retry</th><th></th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">No failed payments. Every renewal has gone through.</div>`}</div>
-  ${stuck.length ? `<div class="daycard"><div class="daycard__h"><div><h2>Not charged yet</h2><div class="muted" style="font-size:.84rem;margin-top:2px">Stripe created these renewals but hasn't charged them. Normally that happens within the hour. Nothing has failed: the customer just hasn't been charged yet.</div></div><span class="pill">${stuck.length}</span></div>
+  ${stuck.length ? `<div class="daycard" id="stuck"><div class="daycard__h"><div><h2>Not charged yet</h2><div class="muted" style="font-size:.84rem;margin-top:2px">Stripe created these renewals but hasn't charged them. Normally that happens within the hour. Nothing has failed: the customer just hasn't been charged yet.</div></div><span class="pill">${stuck.length}</span></div>
     <table><thead><tr><th>Customer</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${stuckBody}</tbody></table></div>` : ""}
-  ${stale.length ? `<div class="daycard"><div class="daycard__h"><div><h2>Old invoices from cancelled subscriptions</h2><div class="muted" style="font-size:.84rem;margin-top:2px">Unpaid invoices left over from a subscription that has since been cancelled. Stripe stopped retrying them when it was cancelled, so they will never be charged and aren't counted above. If the customer doesn't owe it, open it in Stripe and choose Void invoice.</div></div><span class="pill">${stale.length}</span></div>
+  ${stale.length ? `<div class="daycard" id="old"><div class="daycard__h"><div><h2>Old invoices from cancelled subscriptions</h2><div class="muted" style="font-size:.84rem;margin-top:2px">Unpaid invoices left over from a subscription that has since been cancelled. Stripe stopped retrying them when it was cancelled, so they will never be charged and aren't counted above. If the customer doesn't owe it, open it in Stripe and choose Void invoice.</div></div><span class="pill">${stale.length}</span></div>
     <table><thead><tr><th>Customer</th><th>Amount</th><th>Now</th><th></th></tr></thead><tbody>${staleBody}</tbody></table></div>` : ""}
+  ${other.length ? `<div class="daycard" id="other"><div class="daycard__h"><div><h2>Other unpaid invoices</h2><div class="muted" style="font-size:.84rem;margin-top:2px">Open in Stripe but not a failed renewal: invoices emailed to the customer to pay, and one-off charges.</div></div><span class="pill">${other.length}</span></div>
+    <table><thead><tr><th>Customer</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${otherBody}</tbody></table></div>` : ""}
   ${recovered.length ? `<div class="daycard"><div class="daycard__h"><h2>Recovered in the last 30 days</h2><span class="pill">${recovered.length}</span></div>
     <table><thead><tr><th>Customer</th><th>Amount</th><th>Paid</th><th>Attempts</th></tr></thead><tbody>${recBody}</tbody></table></div>` : ""}
 </div></body></html>`;
@@ -2535,6 +2571,10 @@ export default async function handler(req, res) {
           if (!r.ok) throw new Error(`${r.name}: the charge didn't go through \u2014 ${r.message} Nothing else was changed.`);
           q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: charged ${money(r.amount)} to ${r.card}. That card is now used for their future renewals.`);
         }
+        else if (body.action === "fp_note") {
+          const r = await setFollowupNote(body.invoice, body.note);
+          q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: note ${r.cleared ? "cleared" : "saved"}.`);
+        }
         else if (body.action === "fp_draft") {
           const r = await chargeDraftNow(body.invoice, Number(body.expect));
           if (!r.ok) throw new Error(`${r.name}: the charge didn't go through \u2014 ${r.message}`);
@@ -2855,6 +2895,9 @@ export default async function handler(req, res) {
     return res.end(partnersPage(partners, base, q("ok"), err));
   }
 
+  // the payments summary loads alongside the route, and never holds the page up for long
+  const wantCsv = /[?&]csv=1/.test(req.url || "");
+  const payP = wantCsv ? null : Promise.race([paymentsSummary().catch(() => null), new Promise((r) => setTimeout(() => r(null), 9000))]);
   let stops;
   try { stops = await fetchStops(); }
   catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load customers: " + (e.message || "error"))); }
@@ -2866,5 +2909,5 @@ export default async function handler(req, res) {
   }
 
   res.statusCode = 200;
-  return res.end(dashboardPage(stops, qparam("ok"), qparam("err")));
+  return res.end(dashboardPage(stops, qparam("ok"), qparam("err"), await payP));
 }

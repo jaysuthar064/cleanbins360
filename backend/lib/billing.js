@@ -546,34 +546,52 @@ async function describeFailed(inv) {
     chargingId, chargingLabel: cardLabel(charging),
     suggestedId: suggested ? suggested.id : "", suggestedLabel: cardLabel(suggested),
     newCardWaiting: !!(suggested && (suggested.created || 0) > (failedAt || inv.created || 0)),
+    ...noteOf(inv),
   };
 }
 
-export async function failedAudit() {
-  const open = [];
+// Owner's follow-up note, kept in the invoice's own metadata in Stripe.
+const noteOf = (inv) => ({ note: (inv.metadata && inv.metadata.followup_note) || "", noteAt: (inv.metadata && inv.metadata.followup_at) || "" });
+// A renewal that was tried and declined (as opposed to an invoice waiting to be paid by email).
+const isFailedAttempt = (inv) => inv.collection_method === "charge_automatically" && (inv.attempt_count || 0) > 0
+  && inv.amount_remaining > 0 && !!subIdOfInvoice(inv);
+
+async function listInvoices(status) {
+  const out = [];
   let after = "";
   for (let guard = 0; guard < 10; guard++) {
-    const res = await stripe("invoices?status=open&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const res = await stripe(`invoices?status=${status}&limit=100&expand[]=data.customer` + (after ? "&starting_after=" + after : ""));
     const data = res.data || [];
-    for (const inv of data) if (inv.collection_method === "charge_automatically" && (inv.attempt_count || 0) > 0 && inv.amount_remaining > 0) open.push(inv);
+    out.push(...data);
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
   }
+  return out;
+}
+
+export async function failedAudit() {
+  const [openAll, draftAll] = await Promise.all([listInvoices("open"), listInvoices("draft")]);
+  const open = openAll.filter(isFailedAttempt);
   const out = await pool(open, 6, 30000, (inv) => describeFailed(inv));
   const all = out.results.filter((r) => r && r.ok).map((r) => r.value).sort((a, b) => (a.created || 0) - (b.created || 0));
   const rows = all.filter((r) => r.collectable);
   const stale = all.filter((r) => !r.collectable);
   const errors = out.results.filter((r) => r && !r.ok).map((r) => r.error);
 
+  // every other unpaid invoice: emailed invoices waiting on the customer, one-off charges, etc.
+  const other = openAll.filter((inv) => inv.amount_remaining > 0 && !isFailedAttempt(inv)).map((inv) => {
+    const cust = typeof inv.customer === "object" && inv.customer ? inv.customer : { id: inv.customer };
+    return {
+      invoiceId: inv.id, customerId: cust.id, name: cust.name || cust.email || cust.id || "", email: cust.email || "",
+      amount: inv.amount_remaining, created: inv.created, dueDate: inv.due_date || 0,
+      how: inv.collection_method === "send_invoice" ? "Sent to the customer to pay"
+        : (inv.attempt_count || 0) > 0 ? "One-off charge, card declined" : "Waiting to be charged",
+      ...noteOf(inv),
+    };
+  }).sort((a, b) => a.created - b.created);
+
   // renewals Stripe created but still hasn't charged, hours later
   const now = Math.floor(Date.now() / 1000);
-  const drafts = [];
-  after = "";
-  for (let guard = 0; guard < 10; guard++) {
-    const res = await stripe("invoices?status=draft&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
-    const data = res.data || [];
-    for (const inv of data) if (isStuckDraft(inv, now) && subIdOfInvoice(inv)) drafts.push(inv);
-    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
-  }
+  const drafts = draftAll.filter((inv) => isStuckDraft(inv, now) && subIdOfInvoice(inv));
   const dOut = await pool(drafts, 6, 15000, async (inv) => {
     const sub = await stripe("subscriptions/" + subIdOfInvoice(inv));
     if (!COLLECTABLE[sub.status] || sub.pause_collection) return null; // paused billing keeps drafts on purpose
@@ -586,19 +604,55 @@ export async function failedAudit() {
       amount: inv.amount_due, created: inv.created, finalizesAt: inv.automatically_finalizes_at || 0,
       autoAdvance: inv.auto_advance !== false,
       finalizeError: (inv.last_finalization_error && inv.last_finalization_error.message) || "", card,
+      ...noteOf(inv),
     };
   });
   const stuck = dOut.results.filter((r) => r && r.ok && r.value).map((r) => r.value).sort((a, b) => a.created - b.created);
   for (const r of dOut.results) if (r && !r.ok) errors.push(r.error);
 
   // recovered in the last 30 days: paid only after at least one failed attempt
-  const since = Math.floor(Date.now() / 1000) - 30 * 86400;
+  const since = now - 30 * 86400;
   const paidRes = await stripe(`invoices?status=paid&created[gte]=${since}&limit=100&expand[]=data.customer`);
   const recovered = (paidRes.data || []).filter((i) => (i.attempt_count || 0) > 1).map((i) => ({
     name: (i.customer && (i.customer.name || i.customer.email)) || "", amount: i.amount_paid,
     paidAt: (i.status_transitions && i.status_transitions.paid_at) || 0, attempts: i.attempt_count,
   })).sort((a, b) => b.paidAt - a.paidAt);
-  return { rows, stale, stuck, recovered, errors, notLoaded: out.remaining + dOut.remaining };
+  return { rows, stale, stuck, other, recovered, errors, notLoaded: out.remaining + dOut.remaining };
+}
+
+// Counts only, for the top of the main dashboard: same buckets as the Failed payments page,
+// without the per-invoice detail. A subscription that couldn't be read in time is counted as
+// needing attention rather than dropped.
+export async function paymentsSummary() {
+  const [openAll, draftAll] = await Promise.all([listInvoices("open"), listInvoices("draft")]);
+  const now = Math.floor(Date.now() / 1000);
+  const unpaid = openAll.filter((i) => i.amount_remaining > 0);
+  const drafts = draftAll.filter((i) => isStuckDraft(i, now) && subIdOfInvoice(i));
+  const ids = [...new Set(unpaid.filter(isFailedAttempt).concat(drafts).map(subIdOfInvoice))];
+  const subs = new Map();
+  await pool(ids, 8, 6000, async (id) => { subs.set(id, await stripe("subscriptions/" + id)); });
+  const t = { failed: { count: 0, total: 0 }, stuck: { count: 0, total: 0 }, old: { count: 0, total: 0 }, other: { count: 0, total: 0 } };
+  const add = (k, amt) => { t[k].count++; t[k].total += amt || 0; };
+  for (const i of unpaid) {
+    if (!isFailedAttempt(i)) { add("other", i.amount_remaining); continue; }
+    const sub = subs.get(subIdOfInvoice(i));
+    add(!sub || COLLECTABLE[sub.status] ? "failed" : "old", i.amount_remaining);
+  }
+  for (const i of drafts) {
+    const sub = subs.get(subIdOfInvoice(i));
+    if (!sub || (COLLECTABLE[sub.status] && !sub.pause_collection)) add("stuck", i.amount_due);
+  }
+  return t;
+}
+
+// Save (or clear, with an empty note) the owner's follow-up note on an unpaid invoice.
+export async function setFollowupNote(invoiceId, note) {
+  const text = String(note || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const inv = await stripe(`invoices/${invoiceId}?expand[]=customer`);
+  const name = (inv.customer && (inv.customer.name || inv.customer.email)) || invoiceId;
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  await stripe(`invoices/${invoiceId}`, "POST", { metadata: { followup_note: text, followup_at: text ? day : "" } });
+  return { name, cleared: !text };
 }
 
 // Charge an unpaid renewal now with a card the customer has on file. The card is only made the
