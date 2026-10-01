@@ -74,7 +74,17 @@ export default async function handler(req, res) {
       } else if (isCancel) {
         mailchimp = { skipped: "internal change, not a cancellation" };
       }
-      if (ours && c.email && !internalChange) {
+      // A cancellation isn't news to the customer if they still have another live subscription
+      // (e.g. a duplicate sign-up being removed), so the "your subscription was cancelled" email
+      // only goes when they really have nothing left.
+      let stillSubscribed = false;
+      if (isCancel && !internalChange) {
+        try {
+          const subs = (await stripe("subscriptions?customer=" + obj.customer + "&status=all&limit=20")).data || [];
+          stillSubscribed = subs.some((x) => x.id !== obj.id && ["active", "trialing", "past_due"].includes(x.status));
+        } catch (e) { /* if we can't tell, fall back to the normal email */ }
+      }
+      if (ours && c.email && !internalChange && !(isCancel && stillSubscribed)) {
         if (isFail) {
           await sendEmail({
             to: c.email, subject: "Payment issue — please update your card",

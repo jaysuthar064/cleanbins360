@@ -8,7 +8,7 @@ import { siteUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
-  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate } from "../lib/billing.js";
+  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub } from "../lib/billing.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -2031,6 +2031,52 @@ function forecastCsv(buckets) {
 // Column chart of the 12-month forecast: one series, so no legend (the heading names it);
 // bars capped at 24px with a 4px rounded top and a square baseline; hairline grid; the peak
 // month labelled; every month has a hover/focus tooltip; the same data is in a table below.
+// ---- Failed payments ----------------------------------------------------------------
+function failedPage(r, msg, err) {
+  const { rows, recovered, errors, notLoaded } = r;
+  const total = rows.reduce((a, x) => a + (x.amount || 0), 0);
+  const recTotal = recovered.reduce((a, x) => a + (x.amount || 0), 0);
+  const who = (x) => `<b>${esc(x.name)}</b>${x.email ? `<div class="muted" style="font-size:.8rem">${esc(x.email)}</div>` : ""}`;
+  const action = (x) => {
+    const stripeLink = `<a href="https://dashboard.stripe.com/invoices/${esc(x.invoiceId)}" target="_blank" rel="noopener" style="font-size:.8rem">Open in Stripe</a>`;
+    if (!x.suggestedId) return `<div class="muted" style="font-size:.84rem">No other card on file. Ask them to update their card on their account page, or by phone.</div><div style="margin-top:6px">${stripeLink}</div>`;
+    return `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Charge ${money(x.amount)} now to ${esc(x.suggestedLabel).replace(/'/g, "")}? If it goes through, this card is used for their future renewals too.')">
+        <input type="hidden" name="action" value="fp_retry"><input type="hidden" name="invoice" value="${esc(x.invoiceId)}"><input type="hidden" name="pm" value="${esc(x.suggestedId)}">
+        <button class="btn" type="submit" style="min-height:32px;padding:5px 12px;font-size:.8rem">Charge ${money(x.amount)} now</button></form>
+      <div class="muted" style="font-size:.8rem;margin-top:4px">with ${esc(x.suggestedLabel)}${x.newCardWaiting ? ' <span class="badge badge--good" style="margin-left:4px">new card added</span>' : ""}</div>
+      <div style="margin-top:6px">${stripeLink}</div>`;
+  };
+  const body = rows.map((x) => `<tr>
+    <td data-label="Customer">${who(x)}</td>
+    <td data-label="Amount" class="num"><b>${money(x.amount)}</b><div class="muted" style="font-size:.78rem">${x.attempts} attempt${x.attempts === 1 ? "" : "s"}</div></td>
+    <td data-label="Why it failed">${esc(x.reason || "Declined")}${x.failedCard ? `<div class="muted" style="font-size:.78rem">card \u2022\u2022\u2022\u2022 ${esc(x.failedCard)}</div>` : ""}</td>
+    <td data-label="Next automatic retry">${x.nextRetry ? esc(bizDate(x.nextRetry, "")) : '<span style="color:var(--bad)">No more automatic retries</span>'}
+      <div class="muted" style="font-size:.78rem">would charge ${esc(x.chargingLabel || "the card on the subscription")}</div></td>
+    <td data-label="">${action(x)}</td>
+  </tr>`).join("");
+  const recBody = recovered.map((x) => `<tr><td data-label="Customer"><b>${esc(x.name)}</b></td><td data-label="Amount" class="num">${money(x.amount)}</td>
+    <td data-label="Paid">${esc(bizDate(x.paidAt, "\u2014"))}</td><td data-label="Attempts" class="num">${x.attempts}</td></tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Failed payments \u2014 Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("failed")}
+<div class="wrap">
+  <h1>Failed payments</h1>
+  <p class="sub">Renewals that didn't go through. Stripe retries them automatically \u2014 but a retry charges the card saved on the <b>subscription</b>, not a new card the customer has since added. If they've added one, charge it here.</p>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+  ${notLoaded ? `<div class="err">${notLoaded} invoice(s) weren't loaded in time \u2014 refresh.</div>` : ""}
+  ${errors.length ? `<div class="err">Couldn't read ${errors.length} invoice(s) from Stripe.</div>` : ""}
+  <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+    <div class="kpi${rows.length ? " kpi--alert" : ""}"><div class="kpi__label">Unpaid now</div><div class="kpi__value">${money(total)}</div><div class="kpi__sub">${rows.length} customer${rows.length === 1 ? "" : "s"}</div></div>
+    <div class="kpi"><div class="kpi__label">Recovered, last 30 days</div><div class="kpi__value">${money(recTotal)}</div><div class="kpi__sub">${recovered.length} paid after a failed attempt</div></div>
+  </div>
+  <div class="daycard"><div class="daycard__h"><h2>Needs attention</h2><span class="pill">${rows.length}</span></div>
+    ${rows.length ? `<table><thead><tr><th>Customer</th><th>Amount</th><th>Why it failed</th><th>Next automatic retry</th><th></th></tr></thead><tbody>${body}</tbody></table>`
+      : `<div class="empty">No failed payments. Every renewal has gone through.</div>`}</div>
+  ${recovered.length ? `<div class="daycard"><div class="daycard__h"><h2>Recovered in the last 30 days</h2><span class="pill">${recovered.length}</span></div>
+    <table><thead><tr><th>Customer</th><th>Amount</th><th>Paid</th><th>Attempts</th></tr></thead><tbody>${recBody}</tbody></table></div>` : ""}
+</div></body></html>`;
+}
+
 function forecastChart(buckets) {
   const W = 760, H = 260, L = 64, R = 12, T = 24, B = 40;
   const pw = W - L - R, ph = H - T - B, n = buckets.length, band = pw / n, bw = Math.min(24, band * 0.6);
@@ -2076,6 +2122,8 @@ w.querySelectorAll(".fc-hit").forEach(function(el){el.addEventListener("mouseent
 
 // What each kind of problem means, in the owner's words, and whether we can fix it here.
 const ISSUE_GROUPS = [
+  { key: "duplicate", kinds: ["duplicate"], title: "Duplicate subscriptions \u2014 would be charged twice",
+    why: "One customer has more than one active subscription, so each one would bill them. Cancel the one that shouldn't be there; it's done quietly, with no cancellation email, and the tool won't cancel a customer's last subscription." },
   { key: "credit", kinds: ["credit"], title: "Account credit comes off the charge",
     why: "A leftover credit brings the charge below the service price. This is what made Tara Selleck's $65 charge $62.96." },
   { key: "prorated", kinds: ["short-period"], title: "Prorated instead of a full service",
@@ -2107,6 +2155,7 @@ function chargesPage(audit, msg, err) {
   const fixFor = (r, i) => {
     if (i.kind === "credit") return form("ch_credit", { customer: r.customerId, balance: i.amount, sub: r.subId }, `Clear ${money(-i.amount)} credit`, "Remove this leftover credit so the next charge is the full service price?");
     if (i.kind === "pending-proration" || i.kind === "extra-proration") return form("ch_proration", { customer: r.customerId, item: i.invoiceItem, sub: r.subId }, "Remove proration", "Remove this leftover proration from the next charge?");
+    if (i.kind === "duplicate") return form("ch_cancel_dup", { sub: r.subId }, "Cancel this one", "Cancel THIS subscription and keep the other one? It is done quietly (no email) and nothing is refunded automatically.");
     if (i.kind === "short-period") return form("ch_realign", { sub: r.subId }, `Full service on ${esc(bizDate(r.date, "that date"))}`, "Replace this with a full service charge on the same date? Nothing is charged now.");
     return `<div class="muted" style="font-size:.8rem;margin-top:4px">Shown only — change it in Stripe if it's wrong</div>`;
   };
@@ -2242,10 +2291,11 @@ const NAV_ICON = {
   promos: '<path d="M4 8V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/>',
   partners: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 19a5 5 0 0 0-2.5-4.3"/>',
   logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
+  failed: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M14.5 14.5l3 3M17.5 14.5l-3 3"/>',
 };
 const NAV_GROUPS = [
   { title: "", items: [["route", "/api/admin", "Route"]] },
-  { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
+  { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
   { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
   { title: "Marketing", items: [["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"]] },
@@ -2452,6 +2502,15 @@ export default async function handler(req, res) {
           const r = await workizSync(true);
           q = "?workiz=1&ok=" + encodeURIComponent(`Workiz import applied — ${r.changes.length} customer(s) updated.`);
         }
+        else if (body.action === "fp_retry") {
+          const r = await retryWithCard(body.invoice, body.pm);
+          if (!r.ok) throw new Error(`${r.name}: the charge didn't go through \u2014 ${r.message} Nothing else was changed.`);
+          q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: charged ${money(r.amount)} to ${r.card}. That card is now used for their future renewals.`);
+        }
+        else if (body.action === "ch_cancel_dup") {
+          const r = await cancelDuplicateSub(body.sub);
+          q = "?charges=1&ok=" + encodeURIComponent(`${r.name}: duplicate subscription cancelled quietly (no email). Their other subscription stays active.`);
+        }
         else if (body.action === "ch_credit") {
           const r = await clearCredit(body.customer, parseInt(body.balance, 10), body.sub);
           q = "?charges=1&ok=" + encodeURIComponent(`${r.name}: cleared a ${money(r.cleared)} credit. Next charge is now ${money(r.amountDue)} (Stripe preview).`);
@@ -2546,6 +2605,7 @@ export default async function handler(req, res) {
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
+        else if (String(body.action || "").startsWith("fp_")) q = "?failed=1&err=" + encodeURIComponent(e.message || "That charge didn't go through \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("ch_")) q = "?charges=1&err=" + encodeURIComponent(e.message || "That fix didn't go through — nothing was changed.");
         else if (String(body.action || "").startsWith("rp_")) q = "?reprice=1&err=" + encodeURIComponent(e.message || "That pricing change didn't go through — nothing was changed.");
         else if (body.action === "mc_one") q = "?mailchimp=1&err=" + encodeURIComponent(e.message || "Couldn't update that person in Mailchimp.");
@@ -2646,6 +2706,12 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // Failed payments
+  if (/[?&]failed=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(failedPage(await failedAudit(), qparam("ok"), qparam("err"))); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load failed payments: " + (e.message || "error"))); }
   }
 
   // Charges & forecast — Stripe's own preview of every upcoming charge

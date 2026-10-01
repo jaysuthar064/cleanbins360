@@ -484,6 +484,98 @@ export async function repriceTrialByRecreate(subId, { allowReview } = {}) {
   return { c, noop: false, recreated: created.id };
 }
 
+// ---- Failed payments ----
+// Unpaid renewals, why each failed, and which card the next retry would use. A customer who
+// adds a new card doesn't fix their subscription: the subscription keeps its own card, which
+// overrides the customer's default, so the automatic retries go on charging the declined one.
+
+const brand = (b) => (b || "card").replace(/^\w/, (c) => c.toUpperCase());
+function cardLabel(pm) {
+  if (!pm) return "";
+  if (pm.card) return `${brand(pm.card.brand)} \u2022\u2022\u2022\u2022 ${pm.card.last4} (exp ${pm.card.exp_month}/${String(pm.card.exp_year).slice(-2)})`;
+  if (pm.type === "link") return "Link" + (pm.link && pm.link.email ? " (" + pm.link.email + ")" : "");
+  return pm.type || "payment method";
+}
+const subIdOfInvoice = (inv) => (inv.parent && inv.parent.subscription_details && inv.parent.subscription_details.subscription)
+  || (typeof inv.subscription === "string" ? inv.subscription : (inv.subscription && inv.subscription.id)) || "";
+
+async function describeFailed(inv) {
+  const cust = typeof inv.customer === "object" ? inv.customer : await stripe("customers/" + inv.customer);
+  const subId = subIdOfInvoice(inv);
+  const sub = subId ? await stripe("subscriptions/" + subId) : null;
+  let reason = "", failedCard = "", failedAt = 0;
+  try {
+    const pays = ((await stripe(`invoice_payments?invoice=${inv.id}&limit=10`)).data || []).sort((a, b) => (b.created || 0) - (a.created || 0));
+    const latest = pays[0];
+    failedAt = (latest && latest.created) || 0;
+    const piRef = latest && latest.payment && latest.payment.payment_intent;
+    if (piRef) {
+      const pi = await stripe("payment_intents/" + (typeof piRef === "string" ? piRef : piRef.id));
+      const e = pi.last_payment_error;
+      if (e) {
+        reason = e.message || e.decline_code || e.code || "";
+        failedCard = e.payment_method && e.payment_method.card ? e.payment_method.card.last4 : "";
+      }
+    }
+  } catch (e) { /* older invoices may not list payments; the rest still shows */ }
+  const pms = ((await stripe(`payment_methods?customer=${cust.id}&limit=20`)).data || []);
+  const custDefault = cust.invoice_settings && cust.invoice_settings.default_payment_method;
+  const chargingId = (sub && sub.default_payment_method) || custDefault || "";
+  const charging = pms.find((x) => x.id === chargingId);
+  const others = pms.filter((x) => x.id !== chargingId).sort((a, b) => (b.created || 0) - (a.created || 0));
+  const suggested = (custDefault && custDefault !== chargingId && pms.find((x) => x.id === custDefault)) || others[0] || null;
+  return {
+    invoiceId: inv.id, customerId: cust.id, name: cust.name || cust.email || cust.id, email: cust.email || "",
+    amount: inv.amount_remaining, created: inv.created, attempts: inv.attempt_count || 0, nextRetry: inv.next_payment_attempt || 0,
+    reason, failedCard, subId, subStatus: sub ? sub.status : "",
+    chargingId, chargingLabel: cardLabel(charging),
+    suggestedId: suggested ? suggested.id : "", suggestedLabel: cardLabel(suggested),
+    newCardWaiting: !!(suggested && (suggested.created || 0) > (failedAt || inv.created || 0)),
+  };
+}
+
+export async function failedAudit() {
+  const open = [];
+  let after = "";
+  for (let guard = 0; guard < 10; guard++) {
+    const res = await stripe("invoices?status=open&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const inv of data) if (inv.collection_method === "charge_automatically" && (inv.attempt_count || 0) > 0 && inv.amount_remaining > 0) open.push(inv);
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  const out = await pool(open, 6, 30000, (inv) => describeFailed(inv));
+  const rows = out.results.filter((r) => r && r.ok).map((r) => r.value).sort((a, b) => (a.created || 0) - (b.created || 0));
+  const errors = out.results.filter((r) => r && !r.ok).map((r) => r.error);
+
+  // recovered in the last 30 days: paid only after at least one failed attempt
+  const since = Math.floor(Date.now() / 1000) - 30 * 86400;
+  const paidRes = await stripe(`invoices?status=paid&created[gte]=${since}&limit=100&expand[]=data.customer`);
+  const recovered = (paidRes.data || []).filter((i) => (i.attempt_count || 0) > 1).map((i) => ({
+    name: (i.customer && (i.customer.name || i.customer.email)) || "", amount: i.amount_paid,
+    paidAt: (i.status_transitions && i.status_transitions.paid_at) || 0, attempts: i.attempt_count,
+  })).sort((a, b) => b.paidAt - a.paidAt);
+  return { rows, recovered, errors, notLoaded: out.remaining };
+}
+
+// Charge an unpaid renewal now with a card the customer has on file. The card is only made the
+// default for future renewals once it actually succeeds, so a second decline changes nothing.
+export async function retryWithCard(invoiceId, pmId) {
+  const inv = await stripe(`invoices/${invoiceId}?expand[]=customer`);
+  const name = (inv.customer && (inv.customer.name || inv.customer.email)) || invoiceId;
+  if (inv.status !== "open") throw new Error(`${name}: this invoice is ${inv.status} now, not waiting for payment \u2014 nothing was charged.`);
+  const pm = await stripe("payment_methods/" + pmId);
+  const owner = typeof pm.customer === "object" ? pm.customer && pm.customer.id : pm.customer;
+  if (owner !== inv.customer.id) throw new Error(`${name}: that card isn't on this customer's account \u2014 nothing was charged.`);
+  let paid;
+  try { paid = await stripe(`invoices/${invoiceId}/pay`, "POST", { payment_method: pmId }); }
+  catch (e) { return { ok: false, name, message: e.message || "The card was declined." }; }
+  if (paid.status !== "paid") return { ok: false, name, message: "Stripe returned " + paid.status + "." };
+  const subId = subIdOfInvoice(paid) || subIdOfInvoice(inv);
+  if (subId) await stripe("subscriptions/" + subId, "POST", { default_payment_method: pmId });
+  await stripe("customers/" + inv.customer.id, "POST", { invoice_settings: { default_payment_method: pmId } });
+  return { ok: true, name, amount: paid.amount_paid, card: cardLabel(pm) };
+}
+
 // ---- Read-only listings ----
 
 // Every live subscription, classified.
@@ -585,6 +677,7 @@ export function analyzeCharge(sub, inv, pendingIds) {
   const row = {
     subId: sub.id, customerId: c.customerId, name: c.name, email: c.email, plan: c.plan, bins: c.bins,
     months, target: c.status === "kept" ? null : c.target, repriceStatus: c.status, special: c.special || "",
+    created: sub.created || 0, subStatus: sub.status,
     date: (first && first.period && first.period.start) || c.next,
     amountDue: inv ? inv.amount_due : null, total: inv ? inv.total : null,
     regular, discount, recurring: regular - discount,
@@ -638,11 +731,36 @@ export async function chargeAudit() {
     if (r.ok) rows.push(r.value);
     else failed.push({ name: (subs[i].customer && subs[i].customer.name) || subs[i].id, error: r.error });
   });
+  const byCustomer = new Map();
+  for (const r of rows) { if (!byCustomer.has(r.customerId)) byCustomer.set(r.customerId, []); byCustomer.get(r.customerId).push(r); }
+  for (const list of byCustomer.values()) {
+    if (list.length < 2) continue;
+    const oldest = Math.min(...list.map((r) => r.created || Infinity));
+    for (const r of list) {
+      const when = r.created ? new Date(r.created * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Los_Angeles" }) : "unknown date";
+      r.issues.push({ kind: "duplicate", text: `one of ${list.length} active subscriptions for this customer \u2014 this one was created ${when}${r.created === oldest ? " (the original)" : " (newer)"}. They'd be charged for each.` });
+      if (r.state !== "paused") r.state = "attention";
+    }
+  }
   rows.sort((a, b) => (a.date || 0) - (b.date || 0) || a.name.localeCompare(b.name));
   return { rows, ending, failed, notLoaded: out.remaining };
 }
 
 // ---- Fixes for what the audit finds. Each re-checks live state first and verifies after. ----
+
+// Cancel a duplicate subscription quietly. Refuses if it's the customer's only active one, so a
+// customer can never be left with none. Tagged internal: no cancellation email, Mailchimp untouched.
+export async function cancelDuplicateSub(subId) {
+  const sub = await stripe(`subscriptions/${subId}?expand[]=customer`);
+  const name = (sub.customer && (sub.customer.name || sub.customer.email)) || subId;
+  if (!LIVE[sub.status]) throw new Error(`${name}: that subscription isn't active any more \u2014 nothing was changed.`);
+  const others = ((await stripe(`subscriptions?customer=${sub.customer.id}&status=all&limit=20`)).data || [])
+    .filter((x) => x.id !== sub.id && LIVE[x.status] && !x.cancel_at_period_end && !x.cancel_at);
+  if (!others.length) throw new Error(`${name}: this is their only active subscription, so it isn't a duplicate \u2014 nothing was changed.`);
+  await stripe(`subscriptions/${sub.id}`, "POST", { metadata: { internal_change: "1", duplicate_removed: new Date().toISOString().slice(0, 10) } });
+  await stripe(`subscriptions/${sub.id}`, "DELETE");
+  return { name, remaining: others.length };
+}
 
 // Remove a leftover account credit so the next charge is the full service price. Only a
 // credit (negative balance) is cleared, and only if it still matches what the owner saw.
