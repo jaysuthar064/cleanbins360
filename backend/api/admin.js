@@ -8,7 +8,7 @@ import { siteUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
-  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub } from "../lib/billing.js";
+  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow } from "../lib/billing.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -2033,26 +2033,49 @@ function forecastCsv(buckets) {
 // month labelled; every month has a hover/focus tooltip; the same data is in a table below.
 // ---- Failed payments ----------------------------------------------------------------
 function failedPage(r, msg, err) {
-  const { rows, recovered, errors, notLoaded } = r;
+  const { rows, stale, stuck, recovered, errors, notLoaded } = r;
   const total = rows.reduce((a, x) => a + (x.amount || 0), 0);
+  const stuckTotal = stuck.reduce((a, x) => a + (x.amount || 0), 0);
   const recTotal = recovered.reduce((a, x) => a + (x.amount || 0), 0);
   const who = (x) => `<b>${esc(x.name)}</b>${x.email ? `<div class="muted" style="font-size:.8rem">${esc(x.email)}</div>` : ""}`;
+  const stripeLink = (x) => `<a href="https://dashboard.stripe.com/invoices/${esc(x.invoiceId)}" target="_blank" rel="noopener" style="font-size:.8rem">Open in Stripe</a>`;
+  const payForm = (x, pm, label, confirmText) => `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('${esc(confirmText.replace(/'/g, ""))}')">
+        <input type="hidden" name="action" value="fp_retry"><input type="hidden" name="invoice" value="${esc(x.invoiceId)}"><input type="hidden" name="pm" value="${esc(pm)}">
+        <button class="btn" type="submit" style="min-height:32px;padding:5px 12px;font-size:.8rem">${label}</button></form>`;
   const action = (x) => {
-    const stripeLink = `<a href="https://dashboard.stripe.com/invoices/${esc(x.invoiceId)}" target="_blank" rel="noopener" style="font-size:.8rem">Open in Stripe</a>`;
-    if (!x.suggestedId) return `<div class="muted" style="font-size:.84rem">No other card on file. Ask them to update their card on their account page, or by phone.</div><div style="margin-top:6px">${stripeLink}</div>`;
-    return `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Charge ${money(x.amount)} now to ${esc(x.suggestedLabel).replace(/'/g, "")}? If it goes through, this card is used for their future renewals too.')">
-        <input type="hidden" name="action" value="fp_retry"><input type="hidden" name="invoice" value="${esc(x.invoiceId)}"><input type="hidden" name="pm" value="${esc(x.suggestedId)}">
-        <button class="btn" type="submit" style="min-height:32px;padding:5px 12px;font-size:.8rem">Charge ${money(x.amount)} now</button></form>
+    if (x.suggestedId) return `${payForm(x, x.suggestedId, `Charge ${money(x.amount)} now`, `Charge ${money(x.amount)} now to ${x.suggestedLabel}? If it goes through, this card is used for their future renewals too.`)}
       <div class="muted" style="font-size:.8rem;margin-top:4px">with ${esc(x.suggestedLabel)}${x.newCardWaiting ? ' <span class="badge badge--good" style="margin-left:4px">new card added</span>' : ""}</div>
-      <div style="margin-top:6px">${stripeLink}</div>`;
+      <div style="margin-top:6px">${stripeLink(x)}</div>`;
+    if (x.chargingId) return `<div class="muted" style="font-size:.82rem;margin-bottom:6px">The only card on file is the one that was declined. Stripe tries it again automatically; if they say it's fine now, try it yourself:</div>
+      ${payForm(x, x.chargingId, "Try this card again now", `Try ${money(x.amount)} again on ${x.chargingLabel}?`)}
+      <div style="margin-top:6px">${stripeLink(x)}</div>`;
+    return `<div class="muted" style="font-size:.84rem">No card on file. Ask them to add one on their account page, or by phone.</div><div style="margin-top:6px">${stripeLink(x)}</div>`;
   };
   const body = rows.map((x) => `<tr>
     <td data-label="Customer">${who(x)}</td>
-    <td data-label="Amount" class="num"><b>${money(x.amount)}</b><div class="muted" style="font-size:.78rem">${x.attempts} attempt${x.attempts === 1 ? "" : "s"}</div></td>
+    <td data-label="Amount" class="num"><b>${money(x.amount)}</b><div class="muted" style="font-size:.78rem">billed ${esc(bizDate(x.created, ""))}</div><div class="muted" style="font-size:.78rem">${x.attempts} attempt${x.attempts === 1 ? "" : "s"}</div></td>
     <td data-label="Why it failed">${esc(x.reason || "Declined")}${x.failedCard ? `<div class="muted" style="font-size:.78rem">card \u2022\u2022\u2022\u2022 ${esc(x.failedCard)}</div>` : ""}</td>
     <td data-label="Next automatic retry">${x.nextRetry ? esc(bizDate(x.nextRetry, "")) : '<span style="color:var(--bad)">No more automatic retries</span>'}
       <div class="muted" style="font-size:.78rem">would charge ${esc(x.chargingLabel || "the card on the subscription")}</div></td>
     <td data-label="">${action(x)}</td>
+  </tr>`).join("");
+  const stuckBody = stuck.map((x) => `<tr>
+    <td data-label="Customer">${who(x)}</td>
+    <td data-label="Amount" class="num"><b>${money(x.amount)}</b><div class="muted" style="font-size:.78rem">renewal of ${esc(bizDate(x.created, ""))}</div></td>
+    <td data-label="Status">${x.finalizeError ? `<span style="color:var(--bad)">Stripe couldn't finalize it: ${esc(x.finalizeError)}</span>`
+      : !x.autoAdvance ? "Stripe won't charge this on its own (automatic collection is off for it)."
+      : x.finalizesAt ? `Stripe is holding it in draft; it says it will charge it automatically by ${esc(bizDate(x.finalizesAt, ""))}.`
+      : "Stripe is holding it in draft."}<div class="muted" style="font-size:.78rem">${x.card ? "would charge " + esc(x.card) : "no card on the subscription"}</div></td>
+    <td data-label=""><form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Charge ${money(x.amount)} now for this renewal? It goes to the card Stripe would use anyway.')">
+        <input type="hidden" name="action" value="fp_draft"><input type="hidden" name="invoice" value="${esc(x.invoiceId)}"><input type="hidden" name="expect" value="${x.amount}">
+        <button class="btn" type="submit" style="min-height:32px;padding:5px 12px;font-size:.8rem">Charge ${money(x.amount)} now</button></form>
+      <div style="margin-top:6px">${stripeLink(x)}</div></td>
+  </tr>`).join("");
+  const staleBody = stale.map((x) => `<tr>
+    <td data-label="Customer">${who(x)}</td>
+    <td data-label="Amount" class="num">${money(x.amount)}<div class="muted" style="font-size:.78rem">billed ${esc(bizDate(x.created, ""))}</div></td>
+    <td data-label="Now">${x.currentSubStatus ? `Has a current subscription (${esc(x.currentSubStatus.replace("_", " "))}) \u2014 this old invoice is separate from it.` : "No current subscription."}</td>
+    <td data-label="">${stripeLink(x)}</td>
   </tr>`).join("");
   const recBody = recovered.map((x) => `<tr><td data-label="Customer"><b>${esc(x.name)}</b></td><td data-label="Amount" class="num">${money(x.amount)}</td>
     <td data-label="Paid">${esc(bizDate(x.paidAt, "\u2014"))}</td><td data-label="Attempts" class="num">${x.attempts}</td></tr>`).join("");
@@ -2065,13 +2088,18 @@ ${navBar("failed")}
   ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   ${notLoaded ? `<div class="err">${notLoaded} invoice(s) weren't loaded in time \u2014 refresh.</div>` : ""}
   ${errors.length ? `<div class="err">Couldn't read ${errors.length} invoice(s) from Stripe.</div>` : ""}
-  <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+  <div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
     <div class="kpi${rows.length ? " kpi--alert" : ""}"><div class="kpi__label">Unpaid now</div><div class="kpi__value">${money(total)}</div><div class="kpi__sub">${rows.length} customer${rows.length === 1 ? "" : "s"}</div></div>
+    <div class="kpi${stuck.length ? " kpi--alert" : ""}"><div class="kpi__label">Not charged yet</div><div class="kpi__value">${money(stuckTotal)}</div><div class="kpi__sub">${stuck.length} renewal${stuck.length === 1 ? "" : "s"} still in draft</div></div>
     <div class="kpi"><div class="kpi__label">Recovered, last 30 days</div><div class="kpi__value">${money(recTotal)}</div><div class="kpi__sub">${recovered.length} paid after a failed attempt</div></div>
   </div>
   <div class="daycard"><div class="daycard__h"><h2>Needs attention</h2><span class="pill">${rows.length}</span></div>
     ${rows.length ? `<table><thead><tr><th>Customer</th><th>Amount</th><th>Why it failed</th><th>Next automatic retry</th><th></th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">No failed payments. Every renewal has gone through.</div>`}</div>
+  ${stuck.length ? `<div class="daycard"><div class="daycard__h"><div><h2>Not charged yet</h2><div class="muted" style="font-size:.84rem;margin-top:2px">Stripe created these renewals but hasn't charged them. Normally that happens within the hour. Nothing has failed: the customer just hasn't been charged yet.</div></div><span class="pill">${stuck.length}</span></div>
+    <table><thead><tr><th>Customer</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${stuckBody}</tbody></table></div>` : ""}
+  ${stale.length ? `<div class="daycard"><div class="daycard__h"><div><h2>Old invoices from cancelled subscriptions</h2><div class="muted" style="font-size:.84rem;margin-top:2px">Unpaid invoices left over from a subscription that has since been cancelled. Stripe stopped retrying them when it was cancelled, so they will never be charged and aren't counted above. If the customer doesn't owe it, open it in Stripe and choose Void invoice.</div></div><span class="pill">${stale.length}</span></div>
+    <table><thead><tr><th>Customer</th><th>Amount</th><th>Now</th><th></th></tr></thead><tbody>${staleBody}</tbody></table></div>` : ""}
   ${recovered.length ? `<div class="daycard"><div class="daycard__h"><h2>Recovered in the last 30 days</h2><span class="pill">${recovered.length}</span></div>
     <table><thead><tr><th>Customer</th><th>Amount</th><th>Paid</th><th>Attempts</th></tr></thead><tbody>${recBody}</tbody></table></div>` : ""}
 </div></body></html>`;
@@ -2234,7 +2262,7 @@ ${navBar("charges")}
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
   ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
   ${notLoaded ? `<div class="err">${notLoaded} subscription${notLoaded === 1 ? " wasn't" : "s weren't"} loaded in time \u2014 refresh to see everything.</div>` : ""}
-  ${failed.length ? `<div class="err">Stripe couldn't preview: ${failed.map((f) => esc(f.name)).join(", ")}</div>` : ""}
+  ${failed.length ? `<div class="err">Couldn't load Stripe's preview for ${failed.map((f) => `${esc(f.name)} (${esc(String(f.error || "").slice(0, 160))})`).join(", ")}. This is a loading problem, not a failed payment \u2014 refresh.</div>` : ""}
 
   <div class="kpis">
     <div class="kpi kpi--hero"><div class="kpi__label">Next 12 months</div>
@@ -2506,6 +2534,11 @@ export default async function handler(req, res) {
           const r = await retryWithCard(body.invoice, body.pm);
           if (!r.ok) throw new Error(`${r.name}: the charge didn't go through \u2014 ${r.message} Nothing else was changed.`);
           q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: charged ${money(r.amount)} to ${r.card}. That card is now used for their future renewals.`);
+        }
+        else if (body.action === "fp_draft") {
+          const r = await chargeDraftNow(body.invoice, Number(body.expect));
+          if (!r.ok) throw new Error(`${r.name}: the charge didn't go through \u2014 ${r.message}`);
+          q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: charged ${money(r.amount)} for their renewal.`);
         }
         else if (body.action === "ch_cancel_dup") {
           const r = await cancelDuplicateSub(body.sub);

@@ -496,6 +496,13 @@ function cardLabel(pm) {
   if (pm.type === "link") return "Link" + (pm.link && pm.link.email ? " (" + pm.link.email + ")" : "");
   return pm.type || "payment method";
 }
+// A subscription whose unpaid invoice is still worth collecting. Once a subscription is
+// cancelled, Stripe stops retrying its open invoices, and they're usually not owed any more.
+const COLLECTABLE = { active: 1, trialing: 1, past_due: 1, unpaid: 1, incomplete: 1 };
+// A renewal Stripe created but hasn't charged: normally finalized within the hour.
+export const STUCK_DRAFT_AFTER = 2 * 3600;
+export const isStuckDraft = (inv, nowSec) => inv.status === "draft" && inv.collection_method === "charge_automatically"
+  && (inv.amount_due || 0) > 0 && (nowSec - (inv.created || nowSec)) > STUCK_DRAFT_AFTER;
 const subIdOfInvoice = (inv) => (inv.parent && inv.parent.subscription_details && inv.parent.subscription_details.subscription)
   || (typeof inv.subscription === "string" ? inv.subscription : (inv.subscription && inv.subscription.id)) || "";
 
@@ -524,8 +531,16 @@ async function describeFailed(inv) {
   const charging = pms.find((x) => x.id === chargingId);
   const others = pms.filter((x) => x.id !== chargingId).sort((a, b) => (b.created || 0) - (a.created || 0));
   const suggested = (custDefault && custDefault !== chargingId && pms.find((x) => x.id === custDefault)) || others[0] || null;
+  const collectable = !!(sub && COLLECTABLE[sub.status]);
+  // for an old invoice: does the customer have a different, current subscription?
+  let current = null;
+  if (!collectable) {
+    const subs = (await stripe(`subscriptions?customer=${cust.id}&status=all&limit=20`)).data || [];
+    current = subs.find((x) => x.id !== subId && LIVE[x.status]) || null;
+  }
   return {
     invoiceId: inv.id, customerId: cust.id, name: cust.name || cust.email || cust.id, email: cust.email || "",
+    collectable, currentSubStatus: current ? current.status : "",
     amount: inv.amount_remaining, created: inv.created, attempts: inv.attempt_count || 0, nextRetry: inv.next_payment_attempt || 0,
     reason, failedCard, subId, subStatus: sub ? sub.status : "",
     chargingId, chargingLabel: cardLabel(charging),
@@ -544,8 +559,37 @@ export async function failedAudit() {
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
   }
   const out = await pool(open, 6, 30000, (inv) => describeFailed(inv));
-  const rows = out.results.filter((r) => r && r.ok).map((r) => r.value).sort((a, b) => (a.created || 0) - (b.created || 0));
+  const all = out.results.filter((r) => r && r.ok).map((r) => r.value).sort((a, b) => (a.created || 0) - (b.created || 0));
+  const rows = all.filter((r) => r.collectable);
+  const stale = all.filter((r) => !r.collectable);
   const errors = out.results.filter((r) => r && !r.ok).map((r) => r.error);
+
+  // renewals Stripe created but still hasn't charged, hours later
+  const now = Math.floor(Date.now() / 1000);
+  const drafts = [];
+  after = "";
+  for (let guard = 0; guard < 10; guard++) {
+    const res = await stripe("invoices?status=draft&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const inv of data) if (isStuckDraft(inv, now) && subIdOfInvoice(inv)) drafts.push(inv);
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  const dOut = await pool(drafts, 6, 15000, async (inv) => {
+    const sub = await stripe("subscriptions/" + subIdOfInvoice(inv));
+    if (!COLLECTABLE[sub.status] || sub.pause_collection) return null; // paused billing keeps drafts on purpose
+    const cust = inv.customer;
+    const pmId = sub.default_payment_method || (cust.invoice_settings && cust.invoice_settings.default_payment_method) || "";
+    let card = "";
+    if (pmId) { try { card = cardLabel(await stripe("payment_methods/" + pmId)); } catch (e) { /* label only */ } }
+    return {
+      invoiceId: inv.id, customerId: cust.id, name: cust.name || cust.email || cust.id, email: cust.email || "",
+      amount: inv.amount_due, created: inv.created, finalizesAt: inv.automatically_finalizes_at || 0,
+      autoAdvance: inv.auto_advance !== false,
+      finalizeError: (inv.last_finalization_error && inv.last_finalization_error.message) || "", card,
+    };
+  });
+  const stuck = dOut.results.filter((r) => r && r.ok && r.value).map((r) => r.value).sort((a, b) => a.created - b.created);
+  for (const r of dOut.results) if (r && !r.ok) errors.push(r.error);
 
   // recovered in the last 30 days: paid only after at least one failed attempt
   const since = Math.floor(Date.now() / 1000) - 30 * 86400;
@@ -554,7 +598,7 @@ export async function failedAudit() {
     name: (i.customer && (i.customer.name || i.customer.email)) || "", amount: i.amount_paid,
     paidAt: (i.status_transitions && i.status_transitions.paid_at) || 0, attempts: i.attempt_count,
   })).sort((a, b) => b.paidAt - a.paidAt);
-  return { rows, recovered, errors, notLoaded: out.remaining };
+  return { rows, stale, stuck, recovered, errors, notLoaded: out.remaining + dOut.remaining };
 }
 
 // Charge an unpaid renewal now with a card the customer has on file. The card is only made the
@@ -563,6 +607,8 @@ export async function retryWithCard(invoiceId, pmId) {
   const inv = await stripe(`invoices/${invoiceId}?expand[]=customer`);
   const name = (inv.customer && (inv.customer.name || inv.customer.email)) || invoiceId;
   if (inv.status !== "open") throw new Error(`${name}: this invoice is ${inv.status} now, not waiting for payment \u2014 nothing was charged.`);
+  const invSub = subIdOfInvoice(inv) ? await stripe("subscriptions/" + subIdOfInvoice(inv)) : null;
+  if (!invSub || !COLLECTABLE[invSub.status]) throw new Error(`${name}: this invoice belongs to a subscription that has been cancelled, so it isn't charged from here \u2014 nothing was charged.`);
   const pm = await stripe("payment_methods/" + pmId);
   const owner = typeof pm.customer === "object" ? pm.customer && pm.customer.id : pm.customer;
   if (owner !== inv.customer.id) throw new Error(`${name}: that card isn't on this customer's account \u2014 nothing was charged.`);
@@ -574,6 +620,28 @@ export async function retryWithCard(invoiceId, pmId) {
   if (subId) await stripe("subscriptions/" + subId, "POST", { default_payment_method: pmId });
   await stripe("customers/" + inv.customer.id, "POST", { invoice_settings: { default_payment_method: pmId } });
   return { ok: true, name, amount: paid.amount_paid, card: cardLabel(pm) };
+}
+
+// Charge a renewal Stripe created but left in draft. The amount must still be what the owner
+// was shown, the subscription must be live and not paused; the charge goes to the card Stripe
+// would use anyway. A decline leaves it as an ordinary failed payment with Stripe's retries.
+export async function chargeDraftNow(invoiceId, expectCents) {
+  const inv = await stripe(`invoices/${invoiceId}?expand[]=customer`);
+  const name = (inv.customer && (inv.customer.name || inv.customer.email)) || invoiceId;
+  if (inv.status !== "draft") throw new Error(`${name}: Stripe has already picked this up (it's ${inv.status} now) \u2014 nothing was charged.`);
+  if (inv.collection_method !== "charge_automatically") throw new Error(`${name}: this invoice is set to be emailed, not charged \u2014 nothing was charged.`);
+  if (!(expectCents > 0) || inv.amount_due !== expectCents) throw new Error(`${name}: the amount is $${((inv.amount_due || 0) / 100).toFixed(2)} now, not what was shown \u2014 refresh; nothing was charged.`);
+  const subId = subIdOfInvoice(inv);
+  const sub = subId ? await stripe("subscriptions/" + subId) : null;
+  if (!sub || !COLLECTABLE[sub.status]) throw new Error(`${name}: this isn't on an active subscription \u2014 nothing was charged.`);
+  if (sub.pause_collection) throw new Error(`${name}: billing is paused for this customer \u2014 nothing was charged.`);
+  const fin = await stripe(`invoices/${invoiceId}/finalize`, "POST", {});
+  if (fin.status === "paid") return { ok: true, name, amount: fin.amount_paid };
+  let paid;
+  try { paid = await stripe(`invoices/${invoiceId}/pay`, "POST", {}); }
+  catch (e) { return { ok: false, name, message: (e.message || "The card was declined.") + " It's now under Needs attention, and Stripe will retry it." }; }
+  if (paid.status !== "paid") return { ok: false, name, message: "Stripe returned " + paid.status + "." };
+  return { ok: true, name, amount: paid.amount_paid };
 }
 
 // ---- Read-only listings ----
