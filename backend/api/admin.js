@@ -1575,6 +1575,7 @@ ${navBar("audit")}
       ? `<a class="btn--ghost" href="/api/admin?audit=1">Show all ${rows.length}</a>`
       : `<a class="btn--ghost" href="/api/admin?audit=1&amp;only=issues">Show only issues (${bad.length})</a>`}
     <a class="btn--ghost" href="/api/admin?workiz=1">Workiz import &rarr;</a>
+    <a class="btn--ghost" href="/api/admin?trashday=1">Reconcile trash days &rarr;</a>
     <a class="btn--ghost" href="/api/admin?audit=1${qs}">Refresh</a>
   </div>
   <p class="muted" style="font-size:.82rem;margin:0 0 14px"><b>Invoice qty</b> is what shows on their Stripe invoice. If it doesn't match <b>Bins</b>, the price is still right but the invoice won't show their bin count. <b>No trash day</b> is why a customer lands under "Unspecified" on the Route. The <b>Workiz</b> column imports that one person only — do a couple, check them in Stripe, then use the bulk import once you trust it.</p>
@@ -2391,6 +2392,149 @@ g.style.display=n?"":"none";if(v&&n)g.open=true;if(n)any=true;});none.hidden=any
 
 // Sidebar, grouped by job. Collapses to a top bar with a menu toggle on small screens
 // (a checkbox, so it works with no JavaScript).
+// ---- Reconcile trash days from a Workiz export --------------------------------------------
+// The route groups by the trash day saved on each Stripe customer. When Workiz routes are
+// reorganised, that saved day goes stale. This reads the authoritative day from a pasted
+// Workiz "Custom Jobs Report" and updates each customer to match. Trash day only: no billing,
+// no emails. Safe to re-run any time.
+function parseCsvRows(text) {
+  const rows = []; let row = [], field = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (c === "\r") { /* ignore */ }
+    else field += c;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+// email (lowercased) -> trash day from that customer's most recent trash-bin-cleaning job
+function workizTrashDays(text) {
+  const rows = parseCsvRows(String(text || ""));
+  if (rows.length < 2) throw new Error("That doesn't look like the report \u2014 paste the whole CSV, including the header row.");
+  const head = rows[0].map((h) => h.trim().toLowerCase());
+  const iEmail = head.indexOf("email address"), iDay = head.indexOf("trash pick up day");
+  const iDate = head.indexOf("job date"), iType = head.indexOf("job type"), iStatus = head.indexOf("status");
+  if (iEmail < 0 || iDay < 0) throw new Error("Couldn't find the \u201cEmail Address\u201d and \u201cTrash Pick Up Day\u201d columns \u2014 paste the Workiz Custom Jobs Report unchanged.");
+  const best = new Map();
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r]; if (!row || row.length <= iEmail) continue;
+    const email = (row[iEmail] || "").trim().toLowerCase();
+    const day = (row[iDay] || "").trim();
+    if (!email || !DAYS.includes(day)) continue;
+    const type = iType >= 0 ? (row[iType] || "") : "";
+    if (type && !/trash bin cleaning/i.test(type)) continue; // only recurring cleanings carry a route day
+    const status = iStatus >= 0 ? (row[iStatus] || "").trim().toLowerCase() : "";
+    if (status === "canceled" || status === "cancelled") continue;
+    const t = iDate >= 0 ? Date.parse(row[iDate]) : NaN;
+    const score = isNaN(t) ? 0 : t;
+    const cur = best.get(email);
+    if (!cur || score >= cur.t) best.set(email, { day, t: score });
+  }
+  const map = new Map();
+  for (const [email, v] of best) map.set(email, v.day);
+  return map;
+}
+async function fetchRouteCustomers() {
+  const out = [], seen = new Set();
+  const keep = { active: 1, trialing: 1, past_due: 1 };
+  let after = "";
+  for (let g = 0; g < 25; g++) {
+    const res = await stripe("subscriptions?status=all&limit=100&expand[]=data.customer" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const sub of data) {
+      if (!keep[sub.status]) continue;
+      const c = sub.customer && typeof sub.customer === "object" ? sub.customer : null;
+      if (!c || seen.has(c.id)) continue;
+      const email = (c.email || "").trim().toLowerCase();
+      if (!email) continue;
+      seen.add(c.id);
+      out.push({ id: c.id, email, name: c.name || c.email, trashNow: ((c.metadata || {}).trash_day || "").trim() });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  return out;
+}
+async function reconcileTrashDays(csvText) {
+  const want = workizTrashDays(csvText);
+  const custs = await fetchRouteCustomers();
+  const changes = [], notInReport = [];
+  let matched = 0;
+  for (const c of custs) {
+    const to = want.get(c.email);
+    if (!to) { notInReport.push(c); continue; }
+    if (c.trashNow === to) { matched++; continue; }
+    changes.push({ id: c.id, email: c.email, name: c.name, from: c.trashNow || "", to });
+  }
+  changes.sort((a, b) => DAYS.indexOf(a.to) - DAYS.indexOf(b.to) || a.name.localeCompare(b.name));
+  return { changes, matched, notInReport, reportCount: want.size, custCount: custs.length };
+}
+async function applyTrashDays(csvText) {
+  const { changes } = await reconcileTrashDays(csvText);
+  const out = await pool(changes, 6, 40000, async (ch) => {
+    const c = await stripe("customers/" + ch.id); // re-check to avoid clobbering a concurrent edit
+    if (((c.metadata || {}).trash_day || "").trim() === ch.to) return { noop: true };
+    await stripe("customers/" + ch.id, "POST", { metadata: { trash_day: ch.to } });
+    return { noop: false };
+  });
+  let done = 0, noop = 0; const failed = [];
+  out.results.forEach((x, i) => { if (!x) return; if (x.ok) (x.value.noop ? noop++ : done++); else failed.push((changes[i] && changes[i].name) + ": " + x.error); });
+  return { done, noop, failed, remaining: out.remaining, total: changes.length };
+}
+
+function trashdayPage(data, msg, err) {
+  const pasteForm = (csv) => `<form method="POST" action="/api/admin">
+    <input type="hidden" name="action" value="trash_preview">
+    <label style="display:block;font-size:.82rem;color:#42506a;font-weight:600;margin-bottom:6px">Paste the Workiz Custom Jobs Report (CSV)</label>
+    <textarea name="csv" rows="7" required placeholder="Job #,Client,Tags,Job Type,Job Date,...  \u2014 paste the whole file including the header row" style="width:100%;font:inherit;font-size:.82rem;padding:10px 12px;border:1px solid #dbe4f0;border-radius:9px">${esc(csv || "")}</textarea>
+    <div style="margin-top:12px"><button class="btn" type="submit">Check trash days &rarr;</button></div>
+  </form>
+  <p class="muted" style="font-size:.8rem;margin-top:10px">In Workiz: Reports &rarr; Custom Jobs Report &rarr; Export to CSV, then open it and copy everything in. Only trash days change \u2014 no billing, no emails.</p>`;
+  let bodyHtml;
+  if (!data || !data.preview) {
+    bodyHtml = `<div class="daycard" style="padding:18px">${pasteForm("")}</div>`;
+  } else {
+    const prev = data.preview;
+    const rows = prev.changes.map((c) => `<tr>
+      <td data-label="Customer"><b>${esc(c.name)}</b><div class="muted" style="font-size:.8rem">${esc(c.email)}</div></td>
+      <td data-label="Now">${c.from ? esc(c.from) : "<span class='muted'>(none)</span>"}</td>
+      <td data-label="Should be"><b style="color:var(--good)">${esc(c.to)}</b></td>
+    </tr>`).join("");
+    bodyHtml = `<div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+      <div class="kpi${prev.changes.length ? " kpi--alert" : ""}"><div class="kpi__label">Need fixing</div><div class="kpi__value">${prev.changes.length}</div></div>
+      <div class="kpi"><div class="kpi__label">Already correct</div><div class="kpi__value">${prev.matched}</div></div>
+      <div class="kpi"><div class="kpi__label">Not in the report</div><div class="kpi__value">${prev.notInReport.length}</div><div class="kpi__sub">left unchanged</div></div>
+    </div>
+    ${prev.changes.length ? `<div class="daycard"><div class="daycard__h"><h2>These trash days will be corrected</h2><span class="pill">${prev.changes.length}</span></div>
+      <table><thead><tr><th>Customer</th><th>Now</th><th>Should be</th></tr></thead><tbody>${rows}</tbody></table>
+      <form method="POST" action="/api/admin" style="margin-top:16px" onsubmit="return confirm('Update ${prev.changes.length} customer trash day(s) to match Workiz? Trash day only \u2014 no billing changes, no emails.')">
+        <input type="hidden" name="action" value="trash_apply">
+        <input type="hidden" name="csv" value="${esc(data.csv || "")}">
+        <button class="btn" type="submit">Fix ${prev.changes.length} trash day${prev.changes.length === 1 ? "" : "s"}</button>
+        <a class="btn--ghost" href="/api/admin?trashday=1" style="margin-left:8px">Start over</a>
+      </form></div>`
+      : `<div class="daycard"><div class="empty">Every customer's trash day already matches the report \u2014 nothing to fix.</div>
+        <div style="padding:0 18px 18px"><a class="btn--ghost" href="/api/admin?trashday=1">Check another report</a></div></div>`}
+    ${prev.notInReport.length ? `<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--muted);font-size:.86rem">${prev.notInReport.length} active customer(s) weren't in the report (left unchanged)</summary>
+      <div class="muted" style="font-size:.84rem;margin-top:8px">${prev.notInReport.map((c) => esc(c.name)).join(", ")}</div></details>` : ""}`;
+  }
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Trash days \u2014 Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("trashday")}
+<div class="wrap">
+  <h1>Reconcile trash days</h1>
+  <p class="sub">The route groups each customer by the trash day saved on their account. Paste the latest Workiz report and this updates everyone's day to match.</p>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+  ${bodyHtml}
+  <p style="margin-top:18px"><a class="btn--ghost" href="/api/admin?audit=1">Back to Data audit</a></p>
+</div></body></html>`;
+}
+
 const NAV_ICON = {
   route: '<path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
   charges: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-3"/><path d="M12 15V8"/><path d="M16 15v-5"/>',
@@ -2398,6 +2542,7 @@ const NAV_ICON = {
   reprice: '<path d="M20 12l-8 8-8-8V4h8z"/><circle cx="8.5" cy="8.5" r="1.3"/>',
   pricing: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"/>',
   audit: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5V3h6v1.5"/><path d="M9 12l2 2 4-4"/>',
+  trashday: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/><path d="M9 14l2 2 4-4"/>',
   cards: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>',
   discounts: '<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.2"/><circle cx="17" cy="17" r="2.2"/>',
   mailchimp: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6l8.5 7 8.5-7"/>',
@@ -2410,7 +2555,7 @@ const NAV_GROUPS = [
   { title: "", items: [["route", "/api/admin", "Route"]] },
   { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
-  { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
+  { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["trashday", "/api/admin?trashday=1", "Trash days"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
   { title: "Marketing", items: [["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"]] },
 ];
 function navBar(active) {
@@ -2562,6 +2707,11 @@ export default async function handler(req, res) {
       try { res.statusCode = 200; return res.end(switchPreviewPage(await switchPlan(body.email, body.plan, body.bins, false))); }
       catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
     }
+    if (authed && body.action === "trash_preview") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      try { res.statusCode = 200; return res.end(trashdayPage({ preview: await reconcileTrashDays(body.csv || ""), csv: body.csv || "" }, "", "")); }
+      catch (e) { res.statusCode = 200; return res.end(trashdayPage(null, "", e.message || "Couldn't read that CSV.")); }
+    }
     if (authed && body.action === "schedule_preview") {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, body.charge_today, false))); }
@@ -2614,6 +2764,14 @@ export default async function handler(req, res) {
         else if (body.action === "resume_sub") {
           const r = await resumeSubscription(body.email);
           q = "?ok=" + encodeURIComponent(`${r.name} — subscription resumed. Billing continues on their normal cycle.`);
+        }
+        else if (body.action === "trash_apply") {
+          const r = await applyTrashDays(body.csv || "");
+          const bits = [`${r.done} trash day${r.done === 1 ? "" : "s"} corrected`];
+          if (r.noop) bits.push(`${r.noop} already correct`);
+          if (r.failed.length) bits.push(`${r.failed.length} couldn't be updated`);
+          if (r.remaining) bits.push(`${r.remaining} not reached \u2014 run it again`);
+          q = "?trashday=1&ok=" + encodeURIComponent(bits.join(", ") + ".");
         }
         else if (body.action === "workiz_apply") {
           const r = await workizSync(true);
@@ -2731,6 +2889,7 @@ export default async function handler(req, res) {
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
+        else if (body.action === "trash_apply") q = "?trashday=1&err=" + encodeURIComponent(e.message || "Couldn't update trash days.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
         else if (String(body.action || "").startsWith("fp_")) q = "?failed=1&err=" + encodeURIComponent(e.message || "That charge didn't go through \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("ch_")) q = "?charges=1&err=" + encodeURIComponent(e.message || "That fix didn't go through — nothing was changed.");
@@ -2879,6 +3038,12 @@ export default async function handler(req, res) {
   if (/[?&]mailchimp=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(mailchimpPage(await mailchimpAudit(), qparam("ok"), qparam("err"))); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the Mailchimp sync: " + (e.message || "error"))); }
+  }
+
+  // Reconcile trash days from a pasted Workiz export
+  if (/[?&]trashday=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(trashdayPage(null, qparam("ok"), qparam("err"))); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the trash-day tool: " + (e.message || "error"))); }
   }
 
   // Workiz import — preview of what would be filled in from the Workiz export
