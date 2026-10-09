@@ -391,6 +391,26 @@ ${navBar("route")}
         <input name="date" type="date" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"></label>
       <button class="btn" type="submit" style="cursor:pointer">Update date</button>
     </form>
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Update a customer's details</h2></div>
+    <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <input type="hidden" name="action" value="set_details">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+        <input name="email" type="email" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:240px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Service address
+        <input name="address" type="text" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:280px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Trash day
+        <select name="trash_day" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">(no change)</option><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option></select></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Bins emptied by
+        <select name="emptied_by" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">(no change)</option><option>Before 8am</option><option>8am–11am</option><option>11am–2pm</option><option>2pm–5pm</option><option>After 5pm</option></select></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Gate code
+        <input name="gate_code" type="text" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:130px"></label>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Notes
+        <input name="instructions" type="text" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:240px"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Save details</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Fills in or corrects what shows on the route. <b>Only the fields you fill in change</b> \u2014 blanks are left as they are. This does <b>not</b> change their price, plan, or bin count (use the tools above for billing). Great for early customers whose details were never captured.</p>
+  </div>
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Moves the customer's next charge to this date — done <b>in place</b>, so <b>nothing is charged now and the customer isn't notified</b> (no cancellation email). Keeps their current plan &amp; price. Use it to push a renewal, e.g. Nov 1 &rarr; Dec 1.</p>
   </div>
   <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
@@ -596,6 +616,35 @@ async function writePrices(vals) {
 
 // Change how many bins a recurring customer is billed for, from their NEXT cycle.
 // Recomputes the plan price for the new bin count; proration off so nothing is charged now.
+// Fill in / correct a customer's route details (trash day, address, emptied-by, gate code,
+// notes). Metadata only \u2014 it never touches billing, the price, or the bin count. Only the
+// fields you actually fill in are changed; the rest are left exactly as they were.
+async function setCustomerDetails(body) {
+  const cust = await findCustomerByEmail(String(body.email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const EMPTIED = ["Before 8am", "8am–11am", "11am–2pm", "2pm–5pm", "After 5pm"];
+  const patch = {};
+  const addr = String(body.address || "").trim();
+  if (addr) patch.service_address = addr;
+  const day = String(body.trash_day || "").trim();
+  if (day) {
+    if (!DAYS.includes(day)) throw new Error("Pick a valid trash day.");
+    patch.trash_day = day;
+  }
+  const emptied = String(body.emptied_by || "").trim();
+  if (emptied) {
+    if (!EMPTIED.includes(emptied)) throw new Error("Pick a valid \u201cbins emptied by\u201d time.");
+    patch.emptied_by = emptied;
+  }
+  if (String(body.gate_code || "").trim()) patch.gate_code = String(body.gate_code).trim();
+  if (String(body.instructions || "").trim()) patch.instructions = String(body.instructions).trim();
+  const keys = Object.keys(patch);
+  if (!keys.length) throw new Error("Nothing to update \u2014 fill in at least one field.");
+  await stripe("customers/" + cust.id, "POST", { metadata: patch });
+  const LABEL = { service_address: "address", trash_day: "trash day", emptied_by: "emptied-by time", gate_code: "gate code", instructions: "notes" };
+  return { name: cust.name || cust.email || body.email, fields: keys.map((k) => LABEL[k] || k).join(", ") };
+}
+
 async function setSubscriptionBins(email, nBins) {
   const bins = Math.max(1, Math.min(20, parseInt(nBins, 10) || 0));
   if (!bins) throw new Error("Enter a valid bin count (1–20).");
@@ -2542,6 +2591,10 @@ export default async function handler(req, res) {
           const r = await setSubscriptionBins(body.email, body.bins);
           q = "?ok=" + encodeURIComponent(`${r.name} — now billed for ${r.bins} bins ($${r.amount}/cycle) starting next cycle.`);
         }
+        else if (body.action === "set_details") {
+          const r = await setCustomerDetails(body);
+          q = "?ok=" + encodeURIComponent(`${r.name} \u2014 updated their ${r.fields}. It shows on the route now.`);
+        }
         else if (body.action === "set_date") {
           const r = await setSubscriptionDate(body.email, body.date);
           q = "?ok=" + encodeURIComponent(`${r.name} — next charge moved to ${r.dateLabel} (nothing charged now, customer not notified).`);
@@ -2674,6 +2727,7 @@ export default async function handler(req, res) {
       } catch (e) {
         if (body.action === "set_prices") q = "?pricing=1&err=" + encodeURIComponent(e.message || "Couldn't save prices.");
         else if (body.action === "set_bins") q = "?err=" + encodeURIComponent(e.message || "Couldn't update bins.");
+        else if (body.action === "set_details") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the customer's details.");
         else if (body.action === "set_date") q = "?err=" + encodeURIComponent(e.message || "Couldn't update the renewal date.");
         else if (body.action === "align_date") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't move the renewal date.");
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
