@@ -134,6 +134,16 @@
       }
     });
   }
+  // A real, in-area ZIP is selected (not blank, not the "other / outside area" option). Staff
+  // phone sign-ups can still proceed out of area; the public form cannot.
+  function serviceAreaOk() { return !zipInput || (!!zipInput.value && zipInput.value !== 'other'); }
+  function flagOutOfArea() {
+    if (zipMsg) {
+      zipMsg.textContent = 'Sorry — that’s outside our current service area. Please call 818-925-BINS; we’re always expanding!';
+      zipMsg.className = 'zip-msg zip-msg--warn';
+    }
+    if (zipInput) { try { zipInput.focus(); zipInput.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }
+  }
 
   // ---- Billing address toggle ----
   var billingSame = document.getElementById('billing-same');
@@ -366,6 +376,8 @@
     for (var k = 0; k < req.length; k++) {
       if (!req[k].checkValidity()) { req[k].reportValidity(); return false; }
     }
+    // Don't let a public sign-up move past the address step when it's out of area.
+    if (!phoneMode && steps[i].querySelector('#service-zip') && !serviceAreaOk()) { flagOutOfArea(); return false; }
     return true;
   }
   // Each "Continue" pushes a history entry, so the BROWSER Back button (and the in-form Back)
@@ -546,6 +558,7 @@
     e.preventDefault();
     var agree = document.getElementById('agree');
     if (agree && !agree.checked) { agree.reportValidity(); return; }
+    if (!phoneMode && !serviceAreaOk()) { flagOutOfArea(); setStatus('That address is outside our current service area, so we can’t complete the sign-up. Please call 818-925-BINS.', 'error'); return; }
     if (!stripe || !cardElement) { setStatus('Payment is not configured yet. Add your Stripe key + backend URL in theme settings.', 'error'); return; }
     if (!cardComplete) { setStatus('Please enter your card details.', 'error'); return; }
     var fd = new FormData(form);
