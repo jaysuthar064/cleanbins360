@@ -36,6 +36,17 @@ export default async function handler(req, res) {
     if (!pm) return res.status(400).json({ error: "Missing payment method." });
     if (!b.email) return res.status(400).json({ error: "Missing email." });
 
+    // ---- Service area ----
+    // Hard stop for out-of-area sign-ups (the public form's ZIP dropdown only warned; this is the
+    // authoritative gate, so it can't be bypassed). Staff phone sign-ups may override (b.phone_signup).
+    // The ZIP list mirrors the theme's "Service-area ZIP codes" setting; override with SERVICE_ZIPS.
+    const SERVICE_ZIPS = String(process.env.SERVICE_ZIPS || "91301,91320,91360,91361,91362,91377")
+      .split(",").map((z) => z.trim()).filter(Boolean);
+    const inArea = SERVICE_ZIPS.includes(String(b.service_zip || "").trim());
+    if (!b.phone_signup && !inArea) {
+      return res.status(400).json({ error: "Sorry — that address is outside our current service area. Please call 818-925-BINS; we're always expanding!" });
+    }
+
     const pricing = await getPricing();
     const amount = priceCents(plan, bins, pricing); // server-side price (don't trust client)
 
