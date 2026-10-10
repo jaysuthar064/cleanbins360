@@ -6,6 +6,7 @@ import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 import { siteUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
+import { workizConfigured, workizByEmail } from "../lib/workiz-api.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
   chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote } from "../lib/billing.js";
@@ -1443,7 +1444,35 @@ ${navBar("partners")}
 // Full data audit: every ACTIVE customer with the details we hold, and what's wrong/missing.
 // Surfaces bin-vs-invoice-quantity mismatches, off-the-1st renewals, and missing route info
 // (trash day / address) — the fields that make a customer show as "Unspecified" on the route.
+// The Workiz comparison source. Starts from the one-time snapshot, then overlays the LIVE
+// Workiz API where it's available (the API returns only the ~100 most-recent jobs with no
+// pagination, so it reliably covers recent/new customers; established ones keep the snapshot).
+// Live wins for status (scheduled vs lead) and for any fresh route detail. Falls back cleanly
+// to the snapshot alone when the key isn't set or the API is unreachable.
+function staticWorkizMap() {
+  const m = new Map();
+  for (const [email, w] of Object.entries(WORKIZ)) m.set(email, { b: w.b, d: w.d, a: w.a, z: w.z, p: w.p, inWorkiz: true, scheduled: false, lead: false, live: false });
+  return m;
+}
+let _wmapCache = null, _wmapAt = 0;
+async function getWorkizMap() {
+  const base = staticWorkizMap();
+  if (!workizConfigured()) return base;
+  // cache within a single serverless invocation / 2 min, so one page view makes at most one call
+  if (_wmapCache && Date.now() - _wmapAt < 120000) return _wmapCache;
+  let live;
+  try { live = await workizByEmail({ sinceDays: 730 }); }
+  catch (e) { return base; }
+  for (const [email, lv] of live) {
+    const b = base.get(email) || {};
+    base.set(email, { b: lv.b || b.b, d: lv.d || b.d, a: lv.a || b.a, z: lv.z || b.z, p: lv.p || b.p, inWorkiz: true, scheduled: !!lv.scheduled, lead: !!lv.lead, live: true });
+  }
+  _wmapCache = base; _wmapAt = Date.now();
+  return base;
+}
+
 async function dataAudit() {
+  const wmap = await getWorkizMap();
   const keep = { active: 1, trialing: 1, past_due: 1 };
   const rows = [];
   let after = "";
@@ -1466,7 +1495,7 @@ async function dataAudit() {
       // Where they heard about us. Workiz's "Ad source" isn't populated by the Zap, so this
       // is the only place the owner can read it back without digging through Stripe metadata.
       const heard = cm.how_heard || sm.how_heard || "";
-      const w = WORKIZ[(c.email || "").trim().toLowerCase()];
+      const w = wmap.get((c.email || "").trim().toLowerCase());
       const wset = workizSetFor(cm, w);
       const issues = [];
       if (!bins) issues.push("no bin count on file");
@@ -1477,6 +1506,7 @@ async function dataAudit() {
       else if (day !== 1) issues.push("renews on the " + day + (day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"));
       rows.push({
         id: c.id, inWorkiz: !!w, fix: Object.keys(wset).join(", "),
+        wlive: w && w.live ? (w.scheduled ? "scheduled" : w.lead ? "lead" : "in Workiz") : "",
         name: c.name || "—", email: c.email || "",
         plan: sm.plan || cm.plan || "", bins: String(bins || ""), qty: String(qty),
         renews: bp ? `${bp.y}-${String(bp.m).padStart(2, "0")}-${String(bp.d).padStart(2, "0")}` : "",
@@ -1554,8 +1584,12 @@ function dataAuditPage(rows, msg, err, only) {
           <button class="btn" type="submit" style="cursor:pointer;padding:6px 13px;font-size:.78rem">Import</button>
         </form>
         <div class="muted" style="font-size:.72rem;margin-top:4px">${esc(r.fix)}</div>`
-      : r.inWorkiz
-        ? `<span class="muted" style="font-size:.78rem">matches</span>`
+      : r.wlive === "scheduled"
+        ? `<span class="badge badge--good" style="font-size:.74rem">scheduled in Workiz</span>`
+        : r.wlive === "lead"
+        ? `<span class="badge badge--warn" style="font-size:.74rem">lead \u2014 not scheduled yet</span>`
+        : r.inWorkiz
+        ? `<span class="muted" style="font-size:.78rem">${r.wlive === "in Workiz" ? "in Workiz" : "matches"}</span>`
         : `<span class="muted" style="font-size:.78rem">not in Workiz</span>`}</td>
   </tr>`).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Data audit — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
@@ -1609,7 +1643,8 @@ function workizSetFor(meta, w) {
 // look at them in Stripe, then do the next. Metadata only, same as the bulk import.
 async function workizOne(customerId) {
   const c = await stripe("customers/" + customerId);
-  const w = WORKIZ[(c.email || "").trim().toLowerCase()];
+  const wmap = await getWorkizMap();
+  const w = wmap.get((c.email || "").trim().toLowerCase());
   const who = c.name || c.email || "That customer";
   if (!w) return { who, fields: "", msg: who + " isn't in the Workiz export \u2014 nothing to import." };
   const set = workizSetFor(c.metadata, w);
@@ -1623,6 +1658,7 @@ async function workizOne(customerId) {
 // never had on this side (trash day, bins, service address/zip) - Workiz is the operational source
 // of truth. Preview by default; only writes when apply=true. Metadata only: no billing is touched.
 async function workizSync(apply) {
+  const wmap = await getWorkizMap();
   const changes = [], notInStripe = [], noWorkiz = [];
   const seen = new Set();
   let after = "";
@@ -1632,7 +1668,7 @@ async function workizSync(apply) {
     for (const c of data) {
       const email = (c.email || "").trim().toLowerCase();
       if (!email) continue;
-      const w = WORKIZ[email];
+      const w = wmap.get(email);
       const m = c.metadata || {};
       const isCustomer = m.signup_status === "complete" || !!m.plan;
       if (!w) { if (isCustomer) noWorkiz.push({ name: c.name || "\u2014", email }); continue; }
@@ -1647,7 +1683,7 @@ async function workizSync(apply) {
   }
   for (const e of Object.keys(WORKIZ)) {
     if (seen.has(e)) continue;
-    const w = WORKIZ[e];
+    const w = wmap.get(e);
     notInStripe.push({ name: w.n || "\u2014", email: e, plan: w.p || "", bins: w.b || "" });
   }
   return { changes, notInStripe, noWorkiz };
