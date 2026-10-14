@@ -12,7 +12,7 @@
     "signup": {
       "type": "signup-flow",
       "settings": {
-        "stripe_pk": "pk_test_51Tin3jLu6GFN1980wXRU9rbjT5422fvosoJSv8QHoZvfz7HOFiChN6u3Vp4sQIRZ4EJwZ54ZDn15JLa7N0DNNB0K00bQevnHmV",
+        "stripe_pk": "pk_live_51T86AZRszwVPIH6okwghf3eTkn0Dmom7VG3WDcRFmfMRqBFokG3G0JkVnlw62A221oJnQaDnQ0zJH4hpXJyVxVIJ00XwAw0yej",
         "backend_url": "https://cleanbins360.vercel.app",
         "google_maps_key": "AIzaSyBOvD8nH7x0qt5Yvh2ldlHB3n_I6Y8VWQ8"
       }

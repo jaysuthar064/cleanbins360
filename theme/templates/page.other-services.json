@@ -4,10 +4,11 @@
       "type": "page-hero",
       "settings": {
         "tint": true,
-        "eyebrow": "Clean Bins 360",
-        "heading": "Other Services",
-        "text": "Beyond trash bin cleaning, we help you keep the rest of your property looking its best. Explore our pressure washing, dumpster rental, and junk removal services below. [Intro copy — Lindsay to send.]",
-        "cta_label": "Request a Free Quote",
+        "asset_image": "dumpster-rentals.jpg",
+        "eyebrow": "Other Services",
+        "heading": "More Ways to Keep Your Home Looking Its Best",
+        "text": "A cleaner home feels better, inside and out. From pressure washing and dumpster rentals to junk removal, Clean Bins 360 makes it easy to keep your property clean, fresh, and looking its best. One local company, multiple services, less hassle.",
+        "cta_label": "Get a Quote",
         "cta_url": "/pages/contact-us"
       }
     },
@@ -18,8 +19,8 @@
           "type": "service",
           "settings": {
             "title": "Pressure Washing",
-            "tagline": "Driveways, walkways, patios and hardscapes — restored to a fresh, clean look.",
-            "asset_image": "icon-pressure-washing.jpg",
+            "tagline": "Driveways, walkways, patios and hardscapes \u2014 restored to a fresh, clean look.",
+            "asset_image": "pressure-2.jpg",
             "link_label": "Learn More",
             "url": "/pages/pressure-washing"
           }
@@ -29,7 +30,7 @@
           "settings": {
             "title": "Dumpster Rental",
             "tagline": "Driveway-friendly dumpsters delivered and picked up on your schedule.",
-            "asset_image": "icon-dumpster-rental.jpg",
+            "asset_image": "service-dumpster.png",
             "link_label": "Learn More",
             "url": "/pages/dumpster-rentals"
           }
@@ -38,27 +39,22 @@
           "type": "service",
           "settings": {
             "title": "Junk Removal",
-            "tagline": "Fast, hassle-free cleanouts — we load it, haul it, and sweep up.",
-            "asset_image": "icon-junk-removal.jpg",
+            "tagline": "Fast, hassle-free cleanouts \u2014 we load it, haul it, and sweep up.",
+            "asset_image": "junk-removal.jpeg",
             "link_label": "Learn More",
             "url": "/pages/junk-removal"
           }
         }
       },
       "block_order": ["pw", "dr", "jr"],
-      "settings": {
-        "tint": false,
-        "eyebrow": "",
-        "heading": "",
-        "text": ""
-      }
+      "settings": { "tint": false }
     },
     "cta": {
       "type": "cta-band",
       "settings": {
         "heading": "Not sure what you need? Just ask.",
         "text": "Call 818-925-BINS (818-925-2467) or send us a message and we'll help you pick the right service.",
-        "cta_label": "Request a Free Quote",
+        "cta_label": "Get a Quote",
         "cta_url": "/pages/contact-us"
       }
     }
