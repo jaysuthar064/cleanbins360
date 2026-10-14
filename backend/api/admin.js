@@ -2574,6 +2574,191 @@ ${navBar("trashday")}
 </div></body></html>`;
 }
 
+// ---- Sign-ups report ----------------------------------------------------------------------
+// Every customer the new website creates carries metadata.source = "cleanbins360-signup"; the
+// client's older payment-link customers do not, so this isolates website sign-ups exactly.
+// An abandoned cart gets the same marker (the lead is saved before payment is taken), so a
+// sign-up only counts as a real CUSTOMER once it has a subscription or a successful charge.
+const SIGNUP_SRC = "cleanbins360-signup";
+const RECURRING_PLANS = { monthly: 1, bimonthly: 1, quarterly: 1, biannual: 1 };
+
+async function signupsReport() {
+  const LIVE_S = { active: 1, trialing: 1, past_due: 1 };
+  // 1) every website customer
+  const customers = [];
+  let after = "";
+  for (let g = 0; g < 40; g++) {
+    const res = await stripe("customers?limit=100" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const c of data) if (((c.metadata || {}).source || "") === SIGNUP_SRC) customers.push(c);
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  // 2) their subscriptions (any status, so cancelled customers still show)
+  const subs = new Map();
+  after = "";
+  for (let g = 0; g < 40; g++) {
+    const res = await stripe("subscriptions?status=all&limit=100" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const sub of data) {
+      const cid = typeof sub.customer === "object" ? (sub.customer && sub.customer.id) : sub.customer;
+      if (!cid) continue;
+      if (!subs.has(cid)) subs.set(cid, []);
+      subs.get(cid).push(sub);
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  // 3) money actually collected (net of refunds) — this is what proves a sign-up converted
+  const paid = new Map();
+  after = "";
+  for (let g = 0; g < 60; g++) {
+    const res = await stripe("charges?limit=100" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const ch of data) {
+      if (ch.status !== "succeeded" || !ch.paid) continue;
+      const cid = typeof ch.customer === "object" ? (ch.customer && ch.customer.id) : ch.customer;
+      if (!cid) continue;
+      const cur = paid.get(cid) || { count: 0, total: 0, first: 0 };
+      cur.count++; cur.total += (ch.amount || 0) - (ch.amount_refunded || 0);
+      if (!cur.first || ch.created < cur.first) cur.first = ch.created;
+      paid.set(cid, cur);
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+
+  const rows = customers.map((c) => {
+    const m = c.metadata || {};
+    const list = subs.get(c.id) || [];
+    const pay = paid.get(c.id) || { count: 0, total: 0, first: 0 };
+    const plan = m.plan || "";
+    const hasSub = list.length > 0;
+    const liveSub = list.some((x) => LIVE_S[x.status]);
+    const converted = hasSub || pay.count > 0;
+    const type = !converted ? "" : (hasSub || RECURRING_PLANS[plan]) ? "Recurring" : "One-time";
+    const status = !converted
+      ? (m.signup_status === "complete" ? "Started, never paid" : "Abandoned cart")
+      : liveSub ? "Active" : hasSub ? "Cancelled" : "One-time (completed)";
+    return {
+      created: c.created || 0, name: c.name || "", email: c.email || "", phone: c.phone || "",
+      plan, bins: m.bins || "", heard: m.how_heard || "", zip: m.service_zip || "",
+      coupon: m.coupon_code || "", referredBy: m.referred_by_code || "",
+      converted, type, status, payments: pay.count, revenue: pay.total, firstPaid: pay.first,
+    };
+  }).sort((a, b) => b.created - a.created);
+
+  const won = rows.filter((r) => r.converted);
+  const bySource = new Map(), byMonth = new Map();
+  for (const r of won) {
+    const src = r.heard || "Not answered";
+    const cur = bySource.get(src) || { total: 0, recurring: 0, onetime: 0, revenue: 0 };
+    cur.total++; cur.revenue += r.revenue;
+    if (r.type === "Recurring") cur.recurring++; else cur.onetime++;
+    bySource.set(src, cur);
+    const d = new Date(r.created * 1000);
+    const key = d.toLocaleDateString("en-CA", { timeZone: BIZ_TZ }).slice(0, 7); // YYYY-MM
+    const mo = byMonth.get(key) || { total: 0, recurring: 0, onetime: 0, revenue: 0 };
+    mo.total++; mo.revenue += r.revenue;
+    if (r.type === "Recurring") mo.recurring++; else mo.onetime++;
+    byMonth.set(key, mo);
+  }
+  const first = rows.length ? rows[rows.length - 1].created : 0;
+  return {
+    rows, won,
+    bySource: [...bySource.entries()].sort((a, b) => b[1].total - a[1].total),
+    byMonth: [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+    totals: {
+      signups: won.length,
+      recurring: won.filter((r) => r.type === "Recurring").length,
+      onetime: won.filter((r) => r.type === "One-time").length,
+      active: won.filter((r) => r.status === "Active").length,
+      cancelled: won.filter((r) => r.status === "Cancelled").length,
+      abandoned: rows.length - won.length,
+      revenue: won.reduce((a, r) => a + r.revenue, 0),
+      since: first,
+    },
+  };
+}
+
+function signupsCsv(rows) {
+  const cell = (v) => { const t = String(v == null ? "" : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const lines = ["Signed up,Name,Email,Phone,Plan,Type,Bins,Heard about us,ZIP,Status,Counts as customer,Payments,Revenue collected,Coupon,Referred by"];
+  for (const r of rows) {
+    lines.push([
+      r.created ? new Date(r.created * 1000).toLocaleDateString("en-CA", { timeZone: BIZ_TZ }) : "",
+      r.name, r.email, r.phone, r.plan, r.type, r.bins, r.heard || "Not answered", r.zip,
+      r.status, r.converted ? "Yes" : "No", r.payments, (r.revenue / 100).toFixed(2), r.coupon, r.referredBy,
+    ].map(cell).join(","));
+  }
+  return lines.join("\r\n");
+}
+
+function signupsPage(r) {
+  const t = r.totals;
+  const monthLabel = (k) => { const [y, m] = k.split("-"); return new Date(Date.UTC(+y, +m - 1, 15)).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }); };
+  const srcRows = r.bySource.map(([src, v]) => `<tr>
+    <td data-label="Source"><b>${esc(src)}</b></td>
+    <td data-label="Customers" class="num">${v.total}</td>
+    <td data-label="Recurring" class="num">${v.recurring}</td>
+    <td data-label="One-time" class="num">${v.onetime}</td>
+    <td data-label="Share" class="num">${t.signups ? Math.round((v.total / t.signups) * 100) : 0}%</td>
+    <td data-label="Revenue" class="num">${money(v.revenue)}</td>
+  </tr>`).join("");
+  const moRows = r.byMonth.map(([k, v]) => `<tr>
+    <td data-label="Month"><b>${esc(monthLabel(k))}</b></td>
+    <td data-label="New customers" class="num">${v.total}</td>
+    <td data-label="Recurring" class="num">${v.recurring}</td>
+    <td data-label="One-time" class="num">${v.onetime}</td>
+    <td data-label="Revenue" class="num">${money(v.revenue)}</td>
+  </tr>`).join("");
+  const body = r.rows.map((x) => `<tr data-q="${esc(((x.name || "") + " " + (x.email || "") + " " + (x.heard || "")).toLowerCase())}">
+    <td data-label="Signed up" style="white-space:nowrap">${esc(bizDate(x.created, "\u2014"))}</td>
+    <td data-label="Customer"><b>${esc(x.name) || "\u2014"}</b>${x.email ? `<div class="muted" style="font-size:.8rem">${esc(x.email)}</div>` : ""}</td>
+    <td data-label="Plan">${esc(x.plan) || "\u2014"}${x.bins ? `<div class="muted" style="font-size:.78rem">${esc(x.bins)} bins</div>` : ""}</td>
+    <td data-label="Type">${x.type ? `<span class="badge ${x.type === "Recurring" ? "badge--good" : ""}">${esc(x.type)}</span>` : "<span class='muted'>\u2014</span>"}</td>
+    <td data-label="Heard about us">${esc(x.heard) || "<span class='muted'>not answered</span>"}</td>
+    <td data-label="Status">${x.converted ? esc(x.status) : `<span class="muted">${esc(x.status)}</span>`}</td>
+    <td data-label="Collected" class="num">${x.revenue ? money(x.revenue) : "<span class='muted'>\u2014</span>"}</td>
+  </tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Sign-ups \u2014 Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("signups")}
+<div class="wrap">
+  <h1>Sign-ups from the website</h1>
+  <p class="sub">Every customer who signed up through the new website${t.since ? `, since ${esc(bizDate(t.since, ""))}` : ""}. Older payment-link customers aren't included \u2014 they never came through the site.</p>
+  <div class="toolbar" style="gap:8px;flex-wrap:wrap">
+    <a class="btn" href="/api/admin?signups=csv">Download CSV</a>
+    <a class="btn--ghost" href="/api/admin?signups=1">Refresh</a>
+  </div>
+  <div class="kpis">
+    <div class="kpi kpi--hero"><div class="kpi__label">New customers</div><div class="kpi__value">${t.signups}</div>
+      <div class="kpi__sub">${t.active} still active \u00b7 ${t.cancelled} cancelled</div></div>
+    <div class="kpi"><div class="kpi__label">Recurring</div><div class="kpi__value">${t.recurring}</div><div class="kpi__sub">on a repeating plan</div></div>
+    <div class="kpi"><div class="kpi__label">One-time</div><div class="kpi__value">${t.onetime}</div><div class="kpi__sub">On Demand only</div></div>
+  </div>
+  <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+    <div class="kpi"><div class="kpi__label">Collected from website sign-ups</div><div class="kpi__value">${money(t.revenue)}</div><div class="kpi__sub">net of refunds, all time</div></div>
+    <div class="kpi"><div class="kpi__label">Started but never paid</div><div class="kpi__value">${t.abandoned}</div><div class="kpi__sub">abandoned carts \u2014 not counted as customers</div></div>
+  </div>
+
+  <div class="section-title"><h2>Where customers came from</h2><span class="muted" style="font-size:.86rem">From the "How did you hear about us?" question at sign-up</span></div>
+  <div class="daycard">${r.bySource.length
+    ? `<table><thead><tr><th>Source</th><th>Customers</th><th>Recurring</th><th>One-time</th><th>Share</th><th>Revenue</th></tr></thead><tbody>${srcRows}</tbody></table>`
+    : `<div class="empty">No sign-ups yet.</div>`}</div>
+
+  <div class="section-title"><h2>By month</h2></div>
+  <div class="daycard">${r.byMonth.length
+    ? `<table><thead><tr><th>Month</th><th>New customers</th><th>Recurring</th><th>One-time</th><th>Revenue</th></tr></thead><tbody>${moRows}</tbody></table>`
+    : `<div class="empty">No sign-ups yet.</div>`}</div>
+
+  <div class="section-title"><h2>Every sign-up</h2><input class="search" id="q" type="search" placeholder="Search name, email or source" aria-label="Search sign-ups"></div>
+  <div class="daycard"><table><thead><tr><th>Signed up</th><th>Customer</th><th>Plan</th><th>Type</th><th>Heard about us</th><th>Status</th><th>Collected</th></tr></thead><tbody id="rows">${body}</tbody></table></div>
+</div>
+<script>
+  var q=document.getElementById('q');
+  if(q)q.addEventListener('input',function(){var v=q.value.trim().toLowerCase();
+    document.querySelectorAll('#rows tr').forEach(function(tr){tr.style.display=!v||(tr.dataset.q||'').indexOf(v)>-1?'':'none';});});
+</script>
+</body></html>`;
+}
+
 const NAV_ICON = {
   route: '<path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
   charges: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-3"/><path d="M12 15V8"/><path d="M16 15v-5"/>',
@@ -2581,6 +2766,7 @@ const NAV_ICON = {
   reprice: '<path d="M20 12l-8 8-8-8V4h8z"/><circle cx="8.5" cy="8.5" r="1.3"/>',
   pricing: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"/>',
   audit: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5V3h6v1.5"/><path d="M9 12l2 2 4-4"/>',
+  signups: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
   trashday: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/><path d="M9 14l2 2 4-4"/>',
   cards: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>',
   discounts: '<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.2"/><circle cx="17" cy="17" r="2.2"/>',
@@ -2595,7 +2781,7 @@ const NAV_GROUPS = [
   { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
   { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["trashday", "/api/admin?trashday=1", "Trash days"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
-  { title: "Marketing", items: [["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"]] },
+  { title: "Marketing", items: [["signups", "/api/admin?signups=1", "Sign-ups"], ["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"]] },
 ];
 function navBar(active) {
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAV_ICON[k] || ""}</svg>`;
@@ -3092,6 +3278,20 @@ export default async function handler(req, res) {
   if (/[?&]audit=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(dataAuditPage(await dataAudit(), qparam("ok"), qparam("err"), qparam("only") === "issues")); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the data audit: " + (e.message || "error"))); }
+  }
+
+  // Sign-ups report — where website customers came from
+  if (/[?&]signups=csv/.test(req.url || "")) {
+    try {
+      const rep = await signupsReport();
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="cleanbins360-website-signups.csv"');
+      res.statusCode = 200; return res.end(signupsCsv(rep.rows));
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the sign-ups CSV: " + (e.message || "error"))); }
+  }
+  if (/[?&]signups=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(signupsPage(await signupsReport())); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the sign-ups report: " + (e.message || "error"))); }
   }
 
   // Discount audit — CSV download or the summary view
