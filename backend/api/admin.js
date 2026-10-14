@@ -2580,9 +2580,18 @@ ${navBar("trashday")}
 // An abandoned cart gets the same marker (the lead is saved before payment is taken), so a
 // sign-up only counts as a real CUSTOMER once it has a subscription or a successful charge.
 const SIGNUP_SRC = "cleanbins360-signup";
+// The website's sign-up flow was built on 2026-06-16 (first commit of the sign-up form and
+// create-subscription), so the site could not have produced a customer before then. Anything
+// earlier in Stripe belongs to the client's older payment-link / Workiz world, so the report
+// floors at this date. Override with SITE_LAUNCH_DATE, or per-view with ?since=YYYY-MM-DD.
+const SITE_LAUNCH = process.env.SITE_LAUNCH_DATE || "2026-06-16";
+const dayStartTs = (ymd) => {
+  const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 1000) : 0;
+};
 const RECURRING_PLANS = { monthly: 1, bimonthly: 1, quarterly: 1, biannual: 1 };
 
-async function signupsReport() {
+async function signupsReport(sinceYmd) {
   const LIVE_S = { active: 1, trialing: 1, past_due: 1 };
   // A genuinely NEW website customer is identified by their FIRST CHARGE, which the sign-up
   // endpoint tags kind="first_service". A customer that staff migrated onto the site is tagged
@@ -2669,7 +2678,10 @@ async function signupsReport() {
     };
   };
 
-  const won = [...firstPaid.entries()].map(([cid, info]) => buildRow(cid, info, true));
+  const since = dayStartTs(sinceYmd) || dayStartTs(SITE_LAUNCH);
+  const all = [...firstPaid.entries()].map(([cid, info]) => buildRow(cid, info, true));
+  const preLaunch = all.filter((r) => r.created < since);
+  const won = all.filter((r) => r.created >= since);
   // Only people who actually started the website form count as abandoned — signup_status is set
   // by the sign-up form alone, so legacy customers can never fall into this bucket.
   const ABANDONED = { incomplete: 1, abandoned_emailed: 1, abandoned_emailed_2: 1, complete: 1 };
@@ -2678,6 +2690,7 @@ async function signupsReport() {
     if (firstPaid.has(cid) || migrated.has(cid)) continue;
     const st = (c.metadata || {}).signup_status || "";
     if (!ABANDONED[st]) continue;
+    if ((c.created || 0) < since) continue;
     lost.push(buildRow(cid, { at: c.created }, false));
   }
   const rows = won.concat(lost).sort((a, b) => b.created - a.created);
@@ -2708,8 +2721,11 @@ async function signupsReport() {
       cancelled: won.filter((r) => r.status === "Cancelled").length,
       abandoned: lost.length,
       migrated: migrated.size,
+      preLaunch: preLaunch.length,
       revenue: won.reduce((a, r) => a + r.revenue, 0),
       since: firstEver,
+      from: since,
+      fromYmd: new Date(since * 1000).toISOString().slice(0, 10),
     },
   };
 }
@@ -2758,10 +2774,15 @@ function signupsPage(r) {
 ${navBar("signups")}
 <div class="wrap">
   <h1>Sign-ups from the website</h1>
-  <p class="sub"><b>New</b> customers who signed up and paid through the new website${t.since ? `, since ${esc(bizDate(t.since, ""))}` : ""}. Existing customers brought over from Workiz / old payment links are <b>not</b> counted \u2014 only genuinely new sign-ups.</p>
+  <p class="sub"><b>New</b> customers who signed up and paid through the new website, counted from <b>${esc(bizDate(t.from, ""))}</b>${t.since ? ` (first one: ${esc(bizDate(t.since, ""))})` : ""}. Existing customers brought over from Workiz / old payment links are <b>not</b> counted \u2014 only genuinely new sign-ups.</p>
   <div class="toolbar" style="gap:8px;flex-wrap:wrap">
-    <a class="btn" href="/api/admin?signups=csv">Download CSV</a>
-    <a class="btn--ghost" href="/api/admin?signups=1">Refresh</a>
+    <a class="btn" href="/api/admin?signups=csv&amp;since=${esc(t.fromYmd)}">Download CSV</a>
+    <form method="GET" action="/api/admin" style="display:flex;gap:8px;align-items:center;margin:0">
+      <input type="hidden" name="signups" value="1">
+      <label style="font-size:.82rem;color:var(--muted);font-weight:600">Counting from
+        <input name="since" type="date" value="${esc(t.fromYmd)}" style="margin-left:6px;padding:7px 10px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;font-size:.86rem"></label>
+      <button class="btn--ghost" type="submit" style="padding:8px 14px;border-radius:var(--r-sm);cursor:pointer">Apply</button>
+    </form>
   </div>
   <div class="kpis">
     <div class="kpi kpi--hero"><div class="kpi__label">New customers</div><div class="kpi__value">${t.signups}</div>
@@ -2774,6 +2795,7 @@ ${navBar("signups")}
     <div class="kpi"><div class="kpi__label">Started but never paid</div><div class="kpi__value">${t.abandoned}</div><div class="kpi__sub">abandoned carts \u2014 not counted above</div></div>
     <div class="kpi"><div class="kpi__label">Existing customers moved over</div><div class="kpi__value">${t.migrated}</div><div class="kpi__sub">migrated from Workiz \u2014 not new, excluded</div></div>
   </div>
+  ${t.preLaunch ? `<div class="daycard" style="padding:14px 18px;margin-bottom:20px"><b>${t.preLaunch}</b> record${t.preLaunch === 1 ? " was" : "s were"} left out because ${t.preLaunch === 1 ? "it predates" : "they predate"} ${esc(bizDate(t.from, ""))} \u2014 the website's sign-up form didn't exist yet, so ${t.preLaunch === 1 ? "it isn't" : "they aren't"} a website sign-up. Change the date above if the launch date is different.</div>` : ""}
 
   <div class="section-title"><h2>Where customers came from</h2><span class="muted" style="font-size:.86rem">From the "How did you hear about us?" question at sign-up</span></div>
   <div class="daycard">${r.bySource.length
@@ -3320,14 +3342,14 @@ export default async function handler(req, res) {
   // Sign-ups report — where website customers came from
   if (/[?&]signups=csv/.test(req.url || "")) {
     try {
-      const rep = await signupsReport();
+      const rep = await signupsReport(qparam("since"));
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", 'attachment; filename="cleanbins360-website-signups.csv"');
       res.statusCode = 200; return res.end(signupsCsv(rep.rows));
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the sign-ups CSV: " + (e.message || "error"))); }
   }
   if (/[?&]signups=1/.test(req.url || "")) {
-    try { res.statusCode = 200; return res.end(signupsPage(await signupsReport())); }
+    try { res.statusCode = 200; return res.end(signupsPage(await signupsReport(qparam("since")))); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the sign-ups report: " + (e.message || "error"))); }
   }
 
