@@ -13,6 +13,10 @@
       </a>
     </div>
 
+    {%- if section.settings.nicejob_id != blank -%}
+      <div class="nj-carousel"></div>
+      <script type="text/javascript" src="https://cdn.nicejob.co/js/sdk.min.js?id={{ section.settings.nicejob_id }}" defer></script>
+    {%- else -%}
     <div class="carousel" data-carousel>
       <div class="carousel__track">
         {%- for block in section.blocks -%}
@@ -37,10 +41,12 @@
         <button class="carousel__btn carousel__btn--next" aria-label="Next">&rsaquo;</button>
       {%- endif -%}
     </div>
+    {%- endif -%}
   </div>
 </section>
 
 <style>
+  .nj-carousel{min-height:260px}
   .greview-badge{display:inline-flex;align-items:center;gap:10px;margin-top:14px;padding:10px 18px;background:#fff;border:1px solid #e5e9f0;border-radius:999px;box-shadow:0 4px 14px rgba(16,42,80,.08);text-decoration:none;color:inherit;font-weight:600}
   .greview-badge__brand{font-weight:700}
   .greview-badge__score{font-weight:800}
@@ -65,6 +71,7 @@
     { "type": "text", "id": "eyebrow", "label": "Eyebrow", "default": "Reviews" },
     { "type": "text", "id": "heading", "label": "Heading", "default": "What Our Customers Say" },
     { "type": "url", "id": "reviews_url", "label": "Link to your Google reviews" },
+    { "type": "text", "id": "nicejob_id", "label": "NiceJob widget ID (live reviews)", "default": "8294c3b7-2ea4-4982-bf6f-af682d4b01ad" },
     { "type": "text", "id": "rating", "label": "Rating", "default": "5.0" },
     { "type": "text", "id": "review_count", "label": "Review count", "default": "161" }
   ],
