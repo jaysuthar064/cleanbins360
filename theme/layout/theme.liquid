@@ -27,6 +27,26 @@
 
   {{ content_for_header }}
   {{ 'theme.css' | asset_url | stylesheet_tag }}
+
+  <!-- Google tag (gtag.js) - Google Ads -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=AW-17747578865"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'AW-17747578865');
+  </script>
+
+  <!-- Google Ads conversion: Quote form submit - Contact page -->
+  <script>
+    if (window.location.search.indexOf('contact_posted=true') !== -1) {
+      gtag('event', 'conversion', {
+        'send_to': 'AW-17747578865/ygFcCOuzjZwdEPGf2o5C',
+        'value': 1.0,
+        'currency': 'USD'
+      });
+    }
+  </script>
 </head>
 
 <body class="template-{{ request.page_type | handle }}">
