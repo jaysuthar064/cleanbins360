@@ -2584,16 +2584,39 @@ const RECURRING_PLANS = { monthly: 1, bimonthly: 1, quarterly: 1, biannual: 1 };
 
 async function signupsReport() {
   const LIVE_S = { active: 1, trialing: 1, past_due: 1 };
-  // 1) every website customer
-  const customers = [];
+  // A genuinely NEW website customer is identified by their FIRST CHARGE, which the sign-up
+  // endpoint tags kind="first_service". A customer that staff migrated onto the site is tagged
+  // "migration_first", and the client's older Workiz / payment-link customers have neither.
+  // (metadata.source is NOT enough: the backfill tool stamps it on legacy customers too, which
+  // would wrongly count them as new sign-ups.)
+  const firstPaid = new Map(), migrated = new Map();
   let after = "";
+  for (let g = 0; g < 60; g++) {
+    const res = await stripe("payment_intents?limit=100" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const pi of data) {
+      if (pi.status !== "succeeded") continue;
+      const md = pi.metadata || {};
+      const kind = md.kind || "";
+      if (kind !== "first_service" && kind !== "migration_first") continue;
+      const cid = typeof pi.customer === "object" ? (pi.customer && pi.customer.id) : pi.customer;
+      if (!cid) continue;
+      const bucket = kind === "first_service" ? firstPaid : migrated;
+      const cur = bucket.get(cid);
+      if (!cur || pi.created < cur.at) bucket.set(cid, { at: pi.created, plan: md.plan || "", bins: md.bins || "" });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  // customers (name / email / "how did you hear about us")
+  const custById = new Map();
+  after = "";
   for (let g = 0; g < 40; g++) {
     const res = await stripe("customers?limit=100" + (after ? "&starting_after=" + after : ""));
     const data = res.data || [];
-    for (const c of data) if (((c.metadata || {}).source || "") === SIGNUP_SRC) customers.push(c);
+    for (const c of data) custById.set(c.id, c);
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
   }
-  // 2) their subscriptions (any status, so cancelled customers still show)
+  // subscriptions (any status, so cancelled customers still show)
   const subs = new Map();
   after = "";
   for (let g = 0; g < 40; g++) {
@@ -2607,7 +2630,7 @@ async function signupsReport() {
     }
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
   }
-  // 3) money actually collected (net of refunds) — this is what proves a sign-up converted
+  // revenue collected per customer (net of refunds)
   const paid = new Map();
   after = "";
   for (let g = 0; g < 60; g++) {
@@ -2617,35 +2640,48 @@ async function signupsReport() {
       if (ch.status !== "succeeded" || !ch.paid) continue;
       const cid = typeof ch.customer === "object" ? (ch.customer && ch.customer.id) : ch.customer;
       if (!cid) continue;
-      const cur = paid.get(cid) || { count: 0, total: 0, first: 0 };
+      const cur = paid.get(cid) || { count: 0, total: 0 };
       cur.count++; cur.total += (ch.amount || 0) - (ch.amount_refunded || 0);
-      if (!cur.first || ch.created < cur.first) cur.first = ch.created;
       paid.set(cid, cur);
     }
     if (res.has_more && data.length) after = data[data.length - 1].id; else break;
   }
 
-  const rows = customers.map((c) => {
+  const buildRow = (cid, info, converted) => {
+    const c = custById.get(cid) || {};
     const m = c.metadata || {};
-    const list = subs.get(c.id) || [];
-    const pay = paid.get(c.id) || { count: 0, total: 0, first: 0 };
-    const plan = m.plan || "";
+    const list = subs.get(cid) || [];
+    const pay = paid.get(cid) || { count: 0, total: 0 };
+    const plan = info.plan || m.plan || "";
     const hasSub = list.length > 0;
     const liveSub = list.some((x) => LIVE_S[x.status]);
-    const converted = hasSub || pay.count > 0;
-    const type = !converted ? "" : (hasSub || RECURRING_PLANS[plan]) ? "Recurring" : "One-time";
-    const status = !converted
-      ? (m.signup_status === "complete" ? "Started, never paid" : "Abandoned cart")
-      : liveSub ? "Active" : hasSub ? "Cancelled" : "One-time (completed)";
     return {
-      created: c.created || 0, name: c.name || "", email: c.email || "", phone: c.phone || "",
-      plan, bins: m.bins || "", heard: m.how_heard || "", zip: m.service_zip || "",
+      created: info.at || c.created || 0,
+      name: c.name || "", email: c.email || "", phone: c.phone || "",
+      plan, bins: info.bins || m.bins || "", heard: m.how_heard || "", zip: m.service_zip || "",
       coupon: m.coupon_code || "", referredBy: m.referred_by_code || "",
-      converted, type, status, payments: pay.count, revenue: pay.total, firstPaid: pay.first,
+      converted,
+      type: !converted ? "" : (hasSub || RECURRING_PLANS[plan]) ? "Recurring" : "One-time",
+      status: !converted
+        ? (m.signup_status === "complete" ? "Started, never paid" : "Abandoned cart")
+        : liveSub ? "Active" : hasSub ? "Cancelled" : "One-time (completed)",
+      payments: pay.count, revenue: pay.total,
     };
-  }).sort((a, b) => b.created - a.created);
+  };
 
-  const won = rows.filter((r) => r.converted);
+  const won = [...firstPaid.entries()].map(([cid, info]) => buildRow(cid, info, true));
+  // Only people who actually started the website form count as abandoned — signup_status is set
+  // by the sign-up form alone, so legacy customers can never fall into this bucket.
+  const ABANDONED = { incomplete: 1, abandoned_emailed: 1, abandoned_emailed_2: 1, complete: 1 };
+  const lost = [];
+  for (const [cid, c] of custById) {
+    if (firstPaid.has(cid) || migrated.has(cid)) continue;
+    const st = (c.metadata || {}).signup_status || "";
+    if (!ABANDONED[st]) continue;
+    lost.push(buildRow(cid, { at: c.created }, false));
+  }
+  const rows = won.concat(lost).sort((a, b) => b.created - a.created);
+
   const bySource = new Map(), byMonth = new Map();
   for (const r of won) {
     const src = r.heard || "Not answered";
@@ -2653,14 +2689,13 @@ async function signupsReport() {
     cur.total++; cur.revenue += r.revenue;
     if (r.type === "Recurring") cur.recurring++; else cur.onetime++;
     bySource.set(src, cur);
-    const d = new Date(r.created * 1000);
-    const key = d.toLocaleDateString("en-CA", { timeZone: BIZ_TZ }).slice(0, 7); // YYYY-MM
+    const key = new Date(r.created * 1000).toLocaleDateString("en-CA", { timeZone: BIZ_TZ }).slice(0, 7);
     const mo = byMonth.get(key) || { total: 0, recurring: 0, onetime: 0, revenue: 0 };
     mo.total++; mo.revenue += r.revenue;
     if (r.type === "Recurring") mo.recurring++; else mo.onetime++;
     byMonth.set(key, mo);
   }
-  const first = rows.length ? rows[rows.length - 1].created : 0;
+  const firstEver = won.length ? Math.min(...won.map((r) => r.created)) : 0;
   return {
     rows, won,
     bySource: [...bySource.entries()].sort((a, b) => b[1].total - a[1].total),
@@ -2671,9 +2706,10 @@ async function signupsReport() {
       onetime: won.filter((r) => r.type === "One-time").length,
       active: won.filter((r) => r.status === "Active").length,
       cancelled: won.filter((r) => r.status === "Cancelled").length,
-      abandoned: rows.length - won.length,
+      abandoned: lost.length,
+      migrated: migrated.size,
       revenue: won.reduce((a, r) => a + r.revenue, 0),
-      since: first,
+      since: firstEver,
     },
   };
 }
@@ -2722,7 +2758,7 @@ function signupsPage(r) {
 ${navBar("signups")}
 <div class="wrap">
   <h1>Sign-ups from the website</h1>
-  <p class="sub">Every customer who signed up through the new website${t.since ? `, since ${esc(bizDate(t.since, ""))}` : ""}. Older payment-link customers aren't included \u2014 they never came through the site.</p>
+  <p class="sub"><b>New</b> customers who signed up and paid through the new website${t.since ? `, since ${esc(bizDate(t.since, ""))}` : ""}. Existing customers brought over from Workiz / old payment links are <b>not</b> counted \u2014 only genuinely new sign-ups.</p>
   <div class="toolbar" style="gap:8px;flex-wrap:wrap">
     <a class="btn" href="/api/admin?signups=csv">Download CSV</a>
     <a class="btn--ghost" href="/api/admin?signups=1">Refresh</a>
@@ -2733,9 +2769,10 @@ ${navBar("signups")}
     <div class="kpi"><div class="kpi__label">Recurring</div><div class="kpi__value">${t.recurring}</div><div class="kpi__sub">on a repeating plan</div></div>
     <div class="kpi"><div class="kpi__label">One-time</div><div class="kpi__value">${t.onetime}</div><div class="kpi__sub">On Demand only</div></div>
   </div>
-  <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-    <div class="kpi"><div class="kpi__label">Collected from website sign-ups</div><div class="kpi__value">${money(t.revenue)}</div><div class="kpi__sub">net of refunds, all time</div></div>
-    <div class="kpi"><div class="kpi__label">Started but never paid</div><div class="kpi__value">${t.abandoned}</div><div class="kpi__sub">abandoned carts \u2014 not counted as customers</div></div>
+  <div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+    <div class="kpi"><div class="kpi__label">Collected from new sign-ups</div><div class="kpi__value">${money(t.revenue)}</div><div class="kpi__sub">net of refunds, all time</div></div>
+    <div class="kpi"><div class="kpi__label">Started but never paid</div><div class="kpi__value">${t.abandoned}</div><div class="kpi__sub">abandoned carts \u2014 not counted above</div></div>
+    <div class="kpi"><div class="kpi__label">Existing customers moved over</div><div class="kpi__value">${t.migrated}</div><div class="kpi__sub">migrated from Workiz \u2014 not new, excluded</div></div>
   </div>
 
   <div class="section-title"><h2>Where customers came from</h2><span class="muted" style="font-size:.86rem">From the "How did you hear about us?" question at sign-up</span></div>
