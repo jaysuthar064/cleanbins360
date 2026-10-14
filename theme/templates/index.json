@@ -363,6 +363,56 @@
         "cta_label": "Sign Up",
         "cta_url": "/pages/signup"
       }
+    },
+    "reviews": {
+      "type": "google-reviews",
+      "blocks": {
+        "r1": {
+          "type": "review",
+          "settings": {
+            "date": "September 10, 2026",
+            "quote": "Excellent service and bins are always carefully handled!!",
+            "name": "Syd Dee"
+          }
+        },
+        "r2": {
+          "type": "review",
+          "settings": {
+            "date": "September 10, 2026",
+            "quote": "Low lift luxury. Just when you don't think you can stand the state of your bins a minute longer, along comes the text reminding you to leave your bins out.",
+            "name": "Allyson"
+          }
+        },
+        "r3": {
+          "type": "review",
+          "settings": {
+            "date": "September 7, 2026",
+            "quote": "I LOVE my Wash Bins service!!! They are always on time, the day after trash day.",
+            "name": "Patti Nishimura"
+          }
+        },
+        "r4": {
+          "type": "review",
+          "settings": {
+            "date": "September 5, 2026",
+            "quote": "Appreciate the advance notice.",
+            "name": "Bonnie Hofmann"
+          }
+        }
+      },
+      "block_order": [
+        "r1",
+        "r2",
+        "r3",
+        "r4"
+      ],
+      "settings": {
+        "tint": true,
+        "eyebrow": "Reviews",
+        "heading": "What Our Customers Say",
+        "rating": "5.0",
+        "review_count": "161"
+      }
     }
   },
   "order": [
@@ -371,6 +421,7 @@
     "pricing",
     "services",
     "how_it_works",
+    "reviews",
     "why_clean",
     "eco",
     "why_choose",

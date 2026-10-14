@@ -1,0 +1,67 @@
+{
+  "sections": {
+    "hero": {
+      "type": "page-hero",
+      "settings": {
+        "tint": true,
+        "eyebrow": "Clean Bins 360",
+        "heading": "Other Services",
+        "text": "Beyond trash bin cleaning, we help you keep the rest of your property looking its best. Explore our pressure washing, dumpster rental, and junk removal services below. [Intro copy — Lindsay to send.]",
+        "cta_label": "Request a Free Quote",
+        "cta_url": "/pages/contact-us"
+      }
+    },
+    "cards": {
+      "type": "other-services",
+      "blocks": {
+        "pw": {
+          "type": "service",
+          "settings": {
+            "title": "Pressure Washing",
+            "tagline": "Driveways, walkways, patios and hardscapes — restored to a fresh, clean look.",
+            "asset_image": "icon-pressure-washing.jpg",
+            "link_label": "Learn More",
+            "url": "/pages/pressure-washing"
+          }
+        },
+        "dr": {
+          "type": "service",
+          "settings": {
+            "title": "Dumpster Rental",
+            "tagline": "Driveway-friendly dumpsters delivered and picked up on your schedule.",
+            "asset_image": "icon-dumpster-rental.jpg",
+            "link_label": "Learn More",
+            "url": "/pages/dumpster-rentals"
+          }
+        },
+        "jr": {
+          "type": "service",
+          "settings": {
+            "title": "Junk Removal",
+            "tagline": "Fast, hassle-free cleanouts — we load it, haul it, and sweep up.",
+            "asset_image": "icon-junk-removal.jpg",
+            "link_label": "Learn More",
+            "url": "/pages/junk-removal"
+          }
+        }
+      },
+      "block_order": ["pw", "dr", "jr"],
+      "settings": {
+        "tint": false,
+        "eyebrow": "",
+        "heading": "",
+        "text": ""
+      }
+    },
+    "cta": {
+      "type": "cta-band",
+      "settings": {
+        "heading": "Not sure what you need? Just ask.",
+        "text": "Call 818-925-BINS (818-925-2467) or send us a message and we'll help you pick the right service.",
+        "cta_label": "Request a Free Quote",
+        "cta_url": "/pages/contact-us"
+      }
+    }
+  },
+  "order": ["hero", "cards", "cta"]
+}

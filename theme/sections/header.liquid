@@ -6,9 +6,10 @@
         <button class="nav-item__toggle" aria-haspopup="true" aria-expanded="false">Services &amp; Pricing <span class="caret" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 4.75 6 8.25l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
         <div class="dropdown">
           <a href="/pages/residential-trash-bin-cleaning">Residential Trash Bin Cleaning</a>
-          <a href="/pages/pressure-washing">Pressure Washing</a>
-          <a href="/pages/dumpster-rentals">Dumpster Rental</a>
-          <a href="/pages/junk-removal">Junk Removal</a>
+          <a class="dropdown__head" href="/pages/other-services">Other Services</a>
+          <a class="dropdown__sub" href="/pages/pressure-washing">Pressure Washing</a>
+          <a class="dropdown__sub" href="/pages/dumpster-rentals">Dumpster Rental</a>
+          <a class="dropdown__sub" href="/pages/junk-removal">Junk Removal</a>
         </div>
       </div>
     </nav>
@@ -38,15 +39,22 @@
     <a href="{{ routes.root_url }}">Home</a>
     <span class="mobile-nav__label">Services &amp; Pricing</span>
     <a class="mobile-nav__sub" href="/pages/residential-trash-bin-cleaning">Residential Trash Bin Cleaning</a>
-    <a class="mobile-nav__sub" href="/pages/pressure-washing">Pressure Washing</a>
-    <a class="mobile-nav__sub" href="/pages/dumpster-rentals">Dumpster Rental</a>
-    <a class="mobile-nav__sub" href="/pages/junk-removal">Junk Removal</a>
+    <a class="mobile-nav__sub" href="/pages/other-services">Other Services</a>
+    <a class="mobile-nav__sub mobile-nav__sub2" href="/pages/pressure-washing">Pressure Washing</a>
+    <a class="mobile-nav__sub mobile-nav__sub2" href="/pages/dumpster-rentals">Dumpster Rental</a>
+    <a class="mobile-nav__sub mobile-nav__sub2" href="/pages/junk-removal">Junk Removal</a>
     <a href="/pages/faq">FAQ</a>
     <a href="/pages/contact-us">Contact Us</a>
     <a href="/pages/account">My Account</a>
     {%- if settings.phone != blank -%}<a href="{{ settings.phone_link }}">Call {{ settings.phone }}</a>{%- endif -%}
   </nav>
 </header>
+
+<style>
+  .dropdown .dropdown__head{font-weight:700}
+  .dropdown .dropdown__sub{padding-left:30px;font-size:.95em}
+  .mobile-nav .mobile-nav__sub2{padding-left:2.4em}
+</style>
 
 {% schema %}
 {
