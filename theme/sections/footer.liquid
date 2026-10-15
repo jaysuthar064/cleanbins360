@@ -40,6 +40,13 @@
       {%- endfor -%}
     </div>
 
+    {%- if section.settings.service_areas != blank -%}
+      <div class="footer-areas">
+        <h4>{{ section.settings.areas_heading }}</h4>
+        <p>{{ section.settings.service_areas }}</p>
+      </div>
+    {%- endif -%}
+
     <div class="footer-bottom">
       <span>&copy; {{ 'now' | date: '%Y' }} {{ shop.name }}. All rights reserved.</span>
       <span class="footer-social">
@@ -51,10 +58,18 @@
   </div>
 </footer>
 
+<style>
+  .footer-areas{border-top:1px solid rgba(255,255,255,.14);margin-top:28px;padding-top:20px}
+  .footer-areas h4{margin:0 0 6px}
+  .footer-areas p{margin:0;max-width:760px;opacity:.85}
+</style>
+
 {% schema %}
 {
   "name": "Footer",
   "settings": [
+    { "type": "text", "id": "areas_heading", "label": "Service areas heading", "default": "Service Areas" },
+    { "type": "textarea", "id": "service_areas", "label": "Service areas", "default": "Proudly serving Westlake Village, Agoura Hills, Oak Park, Thousand Oaks and Newbury Park \u2014 and the surrounding Conejo Valley. Not sure if we reach you? Call 818-925-BINS." },
     { "type": "textarea", "id": "tagline", "label": "Tagline", "default": "Eco-friendly trash bin cleaning & curb-appeal services for the Conejo Valley." }
   ],
   "blocks": [
