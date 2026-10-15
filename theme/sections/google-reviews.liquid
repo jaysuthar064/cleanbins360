@@ -9,7 +9,7 @@
         <span class="greview-badge__brand">Google</span>
         <span class="greview-badge__score">{{ section.settings.rating | default: '5.0' }}</span>
         <span class="greview-badge__stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</span>
-        <span class="greview-badge__count">{{ section.settings.review_count | default: '161' }} reviews</span>
+        {%- if section.settings.review_count != blank -%}<span class="greview-badge__count">{{ section.settings.review_count }} reviews</span>{%- endif -%}
       </a>
     </div>
 
@@ -73,7 +73,7 @@
     { "type": "url", "id": "reviews_url", "label": "Link to your Google reviews" },
     { "type": "text", "id": "nicejob_id", "label": "NiceJob widget ID (live reviews)", "default": "8294c3b7-2ea4-4982-bf6f-af682d4b01ad" },
     { "type": "text", "id": "rating", "label": "Rating", "default": "5.0" },
-    { "type": "text", "id": "review_count", "label": "Review count", "default": "161" }
+    { "type": "text", "id": "review_count", "label": "Review count (leave blank to hide)" }
   ],
   "blocks": [
     {
