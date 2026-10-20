@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, resolveProduct, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail, magicLinkEmail } from "../lib/email.js";
-import { genReferralCode, findPartner } from "../lib/referral.js";
+import { genReferralCode, findPartner, findReferrer, creditReferrer, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify } from "../lib/shopify.js";
 import { hashPassword, makeMagicToken } from "../lib/auth.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
@@ -91,13 +91,31 @@ export default async function handler(req, res) {
       } catch (e) { /* not a valid coupon — ignore */ }
     }
 
-    // Partner Referral Program: A partner code does not give the new customer a discount.
-    // We just stamp the code in the new customer's metadata to track signups for partner payouts.
+    // Referral codes. Neither kind discounts the new customer — client decision
+    // 2026-10-20: the reward goes entirely to the person who referred them.
+    //
+    // A code can be either:
+    //   - a PARTNER code   -> affiliate, paid out by hand, we only record the signup
+    //   - a CUSTOMER code  -> an existing customer, credited $30 automatically below
+    //
+    // Partners are checked first so an affiliate code keeps its existing meaning.
+    // The old `plan === "quarterly"` restriction is gone: the client confirmed the
+    // reward applies on any plan, with no cap on how many a customer can earn.
     let partner = null;
     const referralInput = String(b.referral_code || (couponCode ? "" : (b.coupon_code ? "" : b.promo_code)) || "").trim();
-    if (referralInput && plan === "quarterly") { // Payouts are only for quarterly plans
+    if (referralInput) {
       partner = await findPartner(referralInput);
-      if (partner) referredByCode = referralInput.toUpperCase();
+
+      if (partner) {
+        referredByCode = referralInput.toUpperCase();
+      } else {
+        referrer = await findReferrer(referralInput);
+
+        // Self-referral is not a reward, it is a discount on yourself.
+        if (referrer && existing && referrer.id === existing.id) referrer = null;
+
+        if (referrer) referredByCode = referralInput.toUpperCase();
+      }
     }
     
     // Never discount below Stripe's minimum charge, or the PaymentIntent would fail.
@@ -148,7 +166,7 @@ export default async function handler(req, res) {
         coupon_code: orNone(couponCode),                                        // Stripe promo code applied (if any)
         coupon_discount: couponCode ? String(discountCents / 100) : "",
         referral_code: myReferralCode,                                          // their OWN shareable code
-        referred_by_code: orNone(partner ? referredByCode : ""),                // which partner referred them
+        referred_by_code: orNone(referredByCode),                               // partner or customer code they signed up with
         referred_by_partner: partner ? partner.id : "",
         source: "cleanbins360-signup",
       },
@@ -193,6 +211,30 @@ export default async function handler(req, res) {
         const count = parseInt((partner.metadata && partner.metadata.referral_count) || "0", 10) + 1;
         await stripe("customers/" + partner.id, "POST", {
           metadata: { referral_count: String(count) },
+        });
+      } catch (e) { /* reward failure shouldn't fail the signup */ }
+    }
+
+    // A customer referral is paid automatically, unlike a partner payout.
+    //
+    // `referral_rewarded` on the NEW customer is the guard: this endpoint can be
+    // called again for the same signup (a retry, or the requiresAction path
+    // coming back), and without it the referrer would be credited twice.
+    if (referrer && !(customer.metadata && customer.metadata.referral_rewarded === "1")) {
+      try {
+        await creditReferrer(
+          referrer.id,
+          REFERRER_CREDIT_CENTS,
+          "Referral credit — " + (b.email || "new customer"),
+        );
+
+        const count = parseInt((referrer.metadata && referrer.metadata.referral_count) || "0", 10) + 1;
+        await stripe("customers/" + referrer.id, "POST", {
+          metadata: { referral_count: String(count) },
+        });
+
+        await stripe("customers/" + customer.id, "POST", {
+          metadata: { referral_rewarded: "1", referred_by_customer: referrer.id },
         });
       } catch (e) { /* reward failure shouldn't fail the signup */ }
     }
