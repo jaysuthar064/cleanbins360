@@ -247,6 +247,9 @@ export default async function handler(req, res) {
       const mf = { FNAME: b.first_name || "", LNAME: b.last_name || "" };
       if (b.phone) mf.PHONE = b.phone;
       if (b.service_zip) mf.ADDRESS = { addr1: b.service_address || "", city: b.service_city || "", state: STATE, zip: b.service_zip };
+      // Their referral code, so a Mailchimp campaign can merge in each customer's own
+      // code. Same tag the backfill writes, so new and existing customers match.
+      if (myReferralCode) mf[process.env.MAILCHIMP_REFCODE_TAG || "REFCODE"] = myReferralCode;
       await subscribeToMailchimp(b.email, ["Customer", planTag].filter(Boolean), mf);
     } catch (e) { /* never block signup on marketing sync */ }
 

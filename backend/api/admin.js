@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
-import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimpReady, PLAN_TAG, MANAGED_TAGS, tagDiff } from "../lib/mailchimp.js";
+import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimpReady, PLAN_TAG, MANAGED_TAGS, tagDiff, ensureMergeField, setMemberMergeField, REFCODE_TAG } from "../lib/mailchimp.js";
+import { genReferralCode } from "../lib/referral.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken } from "../lib/auth.js";
 import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
@@ -2818,6 +2819,131 @@ ${navBar("signups")}
 </body></html>`;
 }
 
+// ---- Referral codes ------------------------------------------------------------------
+// Every customer needs their own code so a Mailchimp campaign can merge it in. Customers
+// who signed up on the site get one automatically; this fills the gap for everyone older,
+// then pushes the codes into the audience's REFCODE merge field.
+//
+// Deliberately split into two steps the owner runs separately, because one writes to
+// Stripe and the other to a live marketing audience.
+async function referralAudit() {
+  const customers = [];
+  let after = "";
+  for (let g = 0; g < 40; g++) {
+    const res = await stripe("customers?limit=100" + (after ? "&starting_after=" + after : ""));
+    const data = res.data || [];
+    for (const c of data) {
+      const live = (c.metadata || {});
+      customers.push({
+        id: c.id, name: c.name || "", email: (c.email || "").trim(),
+        code: (live.referral_code || "").trim(),
+        referred: parseInt(live.referral_count || "0", 10) || 0,
+        balance: c.balance || 0,
+      });
+    }
+    if (res.has_more && data.length) after = data[data.length - 1].id; else break;
+  }
+  const withEmail = customers.filter((c) => c.email);
+  const missing = withEmail.filter((c) => !c.code);
+  const earned = customers.filter((c) => c.referred > 0)
+    .sort((a, b) => b.referred - a.referred || (a.name || "").localeCompare(b.name || ""));
+  return {
+    customers, total: customers.length, withEmail: withEmail.length,
+    haveCode: withEmail.length - missing.length, missing,
+    earned,
+    creditOutstanding: customers.reduce((a, c) => a + (c.balance < 0 ? -c.balance : 0), 0),
+    mailchimpReady: mailchimpReady(), tag: REFCODE_TAG,
+  };
+}
+
+// Give a code to every customer that hasn't got one. Metadata only — no billing touched.
+async function referralBackfill() {
+  const r = await referralAudit();
+  const taken = new Set(r.customers.map((c) => c.code).filter(Boolean));
+  const out = await pool(r.missing, 5, 40000, async (c) => {
+    let code = genReferralCode(c.name);
+    for (let i = 0; i < 6 && taken.has(code); i++) code = genReferralCode(c.name);
+    if (taken.has(code)) return { skipped: true };
+    taken.add(code);
+    await stripe("customers/" + c.id, "POST", { metadata: { referral_code: code } });
+    return { done: true };
+  });
+  let done = 0; const failed = [];
+  out.results.forEach((x, i) => { if (!x) return; if (x.ok) { if (x.value.done) done++; } else failed.push((r.missing[i] || {}).name + ": " + x.error); });
+  return { done, failed, remaining: out.remaining, considered: r.missing.length };
+}
+
+// Push the codes into Mailchimp. Only updates people already in the audience — adding
+// someone to a marketing list is a consent decision, not a backfill.
+async function referralPushMailchimp() {
+  if (!mailchimpReady()) throw new Error("Mailchimp isn't configured (MAILCHIMP_API_KEY / MAILCHIMP_LIST_ID).");
+  const field = await ensureMergeField(REFCODE_TAG, "Referral code");
+  const r = await referralAudit();
+  const targets = r.customers.filter((c) => c.email && c.code);
+  const out = await pool(targets, 4, 45000, async (c) => setMemberMergeField(c.email, REFCODE_TAG, c.code));
+  let pushed = 0, notInAudience = 0; const failed = [];
+  out.results.forEach((x, i) => {
+    if (!x) return;
+    if (!x.ok) { failed.push((targets[i] || {}).email + ": " + x.error); return; }
+    if (x.value && x.value.notInAudience) notInAudience++; else pushed++;
+  });
+  return { pushed, notInAudience, failed, remaining: out.remaining, considered: targets.length, createdField: !!field.created };
+}
+
+function referralsPage(r, msg, err) {
+  const money2 = (c) => "$" + (Math.abs(c) / 100).toFixed(2);
+  const earnedRows = r.earned.slice(0, 50).map((c) => `<tr>
+    <td data-label="Customer"><b>${esc(c.name) || "\u2014"}</b>${c.email ? `<div class="muted" style="font-size:.8rem">${esc(c.email)}</div>` : ""}</td>
+    <td data-label="Code">${c.code ? `<span class="code">${esc(c.code)}</span>` : "<span class='muted'>none</span>"}</td>
+    <td data-label="Referrals" class="num">${c.referred}</td>
+    <td data-label="Credit left" class="num">${c.balance < 0 ? money2(c.balance) : "<span class='muted'>\u2014</span>"}</td>
+  </tr>`).join("");
+  const missRows = r.missing.slice(0, 50).map((c) => `<tr>
+    <td data-label="Customer"><b>${esc(c.name) || "\u2014"}</b></td>
+    <td data-label="Email">${esc(c.email)}</td>
+  </tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Referrals \u2014 Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("referrals")}
+<div class="wrap">
+  <h1>Referral codes</h1>
+  <p class="sub">Every customer gets their own code. Someone who signs up with it earns the referring customer an account credit, applied to their next bill automatically \u2014 any leftover rolls over.</p>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+  <div class="kpis">
+    <div class="kpi kpi--hero"><div class="kpi__label">Customers with a code</div><div class="kpi__value">${r.haveCode}</div>
+      <div class="kpi__sub">of ${r.withEmail} with an email address</div></div>
+    <div class="kpi${r.missing.length ? " kpi--alert" : ""}"><div class="kpi__label">Missing a code</div><div class="kpi__value">${r.missing.length}</div><div class="kpi__sub">need backfilling</div></div>
+    <div class="kpi"><div class="kpi__label">Credit outstanding</div><div class="kpi__value">${money2(r.creditOutstanding)}</div><div class="kpi__sub">earned, not yet used</div></div>
+  </div>
+
+  <div class="daycard" style="padding:16px 18px;margin-bottom:20px">
+    <div class="daycard__h"><h2>1. Give every customer a code</h2></div>
+    <p class="muted" style="font-size:.85rem;margin:0 0 12px">Assigns a code to the <b>${r.missing.length}</b> customer(s) without one. Writes only the code \u2014 no billing, no emails.</p>
+    <form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Give a referral code to ${r.missing.length} customer(s)? Nothing is charged and no email is sent.')">
+      <input type="hidden" name="action" value="ref_backfill">
+      <button class="btn" type="submit" ${r.missing.length ? "" : "disabled style=\"opacity:.5;cursor:default\""}>Backfill ${r.missing.length} code${r.missing.length === 1 ? "" : "s"}</button>
+    </form>
+  </div>
+
+  <div class="daycard" style="padding:16px 18px;margin-bottom:20px">
+    <div class="daycard__h"><h2>2. Send the codes to Mailchimp</h2></div>
+    <p class="muted" style="font-size:.85rem;margin:0 0 12px">Creates the <b>${esc(r.tag)}</b> merge field if needed and fills it in for everyone already on the audience, so a campaign can use <code>*|${esc(r.tag)}|*</code>. It will <b>not</b> add anyone to the list.</p>
+    ${r.mailchimpReady
+      ? `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Write referral codes into Mailchimp for existing audience members? Nobody is added to the list.')">
+      <input type="hidden" name="action" value="ref_push">
+      <button class="btn" type="submit">Push codes to Mailchimp</button>
+    </form>`
+      : `<div class="err" style="margin:0">Mailchimp isn't configured, so this is unavailable.</div>`}
+  </div>
+
+  ${r.earned.length ? `<div class="section-title"><h2>Customers who have referred someone</h2></div>
+  <div class="daycard"><table><thead><tr><th>Customer</th><th>Code</th><th>Referrals</th><th>Credit left</th></tr></thead><tbody>${earnedRows}</tbody></table></div>` : ""}
+
+  ${r.missing.length ? `<div class="section-title"><h2>Missing a code</h2><span class="muted" style="font-size:.86rem">${r.missing.length > 50 ? "showing the first 50" : ""}</span></div>
+  <div class="daycard"><table><thead><tr><th>Customer</th><th>Email</th></tr></thead><tbody>${missRows}</tbody></table></div>` : ""}
+</div></body></html>`;
+}
+
 const NAV_ICON = {
   route: '<path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
   charges: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-3"/><path d="M12 15V8"/><path d="M16 15v-5"/>',
@@ -2825,6 +2951,7 @@ const NAV_ICON = {
   reprice: '<path d="M20 12l-8 8-8-8V4h8z"/><circle cx="8.5" cy="8.5" r="1.3"/>',
   pricing: '<path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"/>',
   audit: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5V3h6v1.5"/><path d="M9 12l2 2 4-4"/>',
+  referrals: '<path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><circle cx="6" cy="19" r="2.4"/><circle cx="18" cy="19" r="2.4"/><path d="M8.2 19h7.6"/>',
   signups: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
   trashday: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/><path d="M9 14l2 2 4-4"/>',
   cards: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>',
@@ -2840,7 +2967,7 @@ const NAV_GROUPS = [
   { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
   { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["trashday", "/api/admin?trashday=1", "Trash days"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
-  { title: "Marketing", items: [["signups", "/api/admin?signups=1", "Sign-ups"], ["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"]] },
+  { title: "Marketing", items: [["signups", "/api/admin?signups=1", "Sign-ups"], ["referrals", "/api/admin?referrals=1", "Referrals"], ["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"]] },
 ];
 function navBar(active) {
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAV_ICON[k] || ""}</svg>`;
@@ -3054,6 +3181,23 @@ export default async function handler(req, res) {
           if (!r.ok) throw new Error(`${r.name}: the charge didn't go through \u2014 ${r.message} Nothing else was changed.`);
           q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: charged ${money(r.amount)} to ${r.card}. That card is now used for their future renewals.`);
         }
+        else if (body.action === "ref_backfill") {
+          const r = await referralBackfill();
+          const bits = [`${r.done} customer${r.done === 1 ? "" : "s"} given a referral code`];
+          if (r.failed.length) bits.push(`${r.failed.length} failed`);
+          if (r.remaining) bits.push(`${r.remaining} not reached \u2014 run it again`);
+          q = "?referrals=1&ok=" + encodeURIComponent(bits.join(", ") + ".");
+        }
+        else if (body.action === "ref_push") {
+          const r = await referralPushMailchimp();
+          const bits = [];
+          if (r.createdField) bits.push(`created the ${REFCODE_TAG} field`);
+          bits.push(`${r.pushed} code${r.pushed === 1 ? "" : "s"} written to Mailchimp`);
+          if (r.notInAudience) bits.push(`${r.notInAudience} not on the audience (left alone)`);
+          if (r.failed.length) bits.push(`${r.failed.length} failed`);
+          if (r.remaining) bits.push(`${r.remaining} not reached \u2014 run it again`);
+          q = "?referrals=1&ok=" + encodeURIComponent(bits.join(", ") + ".");
+        }
         else if (body.action === "fp_note") {
           const r = await setFollowupNote(body.invoice, body.note);
           q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: note ${r.cleared ? "cleared" : "saved"}.`);
@@ -3163,6 +3307,7 @@ export default async function handler(req, res) {
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "trash_apply") q = "?trashday=1&err=" + encodeURIComponent(e.message || "Couldn't update trash days.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
+        else if (String(body.action || "").startsWith("ref_")) q = "?referrals=1&err=" + encodeURIComponent(e.message || "Couldn't update referral codes.");
         else if (String(body.action || "").startsWith("fp_")) q = "?failed=1&err=" + encodeURIComponent(e.message || "That charge didn't go through \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("ch_")) q = "?charges=1&err=" + encodeURIComponent(e.message || "That fix didn't go through — nothing was changed.");
         else if (String(body.action || "").startsWith("rp_")) q = "?reprice=1&err=" + encodeURIComponent(e.message || "That pricing change didn't go through — nothing was changed.");
@@ -3337,6 +3482,12 @@ export default async function handler(req, res) {
   if (/[?&]audit=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(dataAuditPage(await dataAudit(), qparam("ok"), qparam("err"), qparam("only") === "issues")); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the data audit: " + (e.message || "error"))); }
+  }
+
+  // Referral codes — give everyone a code, then push them into Mailchimp
+  if (/[?&]referrals=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(referralsPage(await referralAudit(), qparam("ok"), qparam("err"))); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load referrals: " + (e.message || "error"))); }
   }
 
   // Sign-ups report — where website customers came from

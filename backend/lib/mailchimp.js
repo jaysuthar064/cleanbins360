@@ -84,8 +84,19 @@ export async function subscribeToMailchimp(email, tags, mergeFields) {
   const hash = crypto.createHash("md5").update(clean).digest("hex");
 
   const body = { email_address: clean, status_if_new: "subscribed" };
-  if (mergeFields && Object.keys(mergeFields).length) body.merge_fields = mergeFields;
-  await mc("lists/" + LIST + "/members/" + hash, "PUT", body);
+  const hasMerge = mergeFields && Object.keys(mergeFields).length;
+  if (hasMerge) body.merge_fields = mergeFields;
+  try {
+    await mc("lists/" + LIST + "/members/" + hash, "PUT", body);
+  } catch (e) {
+    // A merge field that doesn't exist in the audience yet (e.g. REFCODE before the
+    // backfill has created it) makes Mailchimp reject the whole write — which would
+    // also cost us the tags below, and the tags drive the segments. Retry without the
+    // merge fields so the member and their tags always land.
+    if (!hasMerge) throw e;
+    delete body.merge_fields;
+    await mc("lists/" + LIST + "/members/" + hash, "PUT", body);
+  }
 
   const list = (tags || []).filter(Boolean);
   if (list.length) {
@@ -139,6 +150,38 @@ export async function getMailchimpMember(email) {
     return { status: m.status || "", tags: (m.tags || []).map((t) => t.name).filter(Boolean) };
   } catch (e) {
     if (e.status === 404) return null;
+    throw e;
+  }
+}
+
+// ---- Referral code merge field --------------------------------------------------------
+// The campaign merges each customer's own code, so the audience needs a merge field and
+// every member needs their value in it.
+
+export const REFCODE_TAG = process.env.MAILCHIMP_REFCODE_TAG || "REFCODE";
+
+// Create the merge field if the audience doesn't have it yet. Safe to call repeatedly.
+export async function ensureMergeField(tag, label) {
+  if (!mailchimpReady()) return { skipped: true };
+  const t = tag || REFCODE_TAG;
+  const res = await mc("lists/" + LIST + "/merge-fields?count=200&fields=merge_fields.tag", "GET");
+  if ((res.merge_fields || []).some((f) => f.tag === t)) return { existed: true, tag: t };
+  await mc("lists/" + LIST + "/merge-fields", "POST", { tag: t, name: label || "Referral code", type: "text", public: false });
+  return { created: true, tag: t };
+}
+
+// Write one member's merge field. PATCH deliberately: it updates someone already in the
+// audience and 404s otherwise, so a backfill never adds anyone to a marketing list.
+export async function setMemberMergeField(email, tag, value) {
+  if (!mailchimpReady()) return { skipped: true };
+  const clean = String(email || "").trim().toLowerCase();
+  if (!clean) return { skipped: true };
+  const hash = crypto.createHash("md5").update(clean).digest("hex");
+  try {
+    await mc("lists/" + LIST + "/members/" + hash, "PATCH", { merge_fields: { [tag || REFCODE_TAG]: value } });
+    return { ok: true };
+  } catch (e) {
+    if (/404/.test(String(e && e.message)) || (e && e.status === 404)) return { notInAudience: true };
     throw e;
   }
 }
