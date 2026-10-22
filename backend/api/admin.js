@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
 import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimpReady, PLAN_TAG, MANAGED_TAGS, tagDiff, ensureMergeField, setMemberMergeField, REFCODE_TAG } from "../lib/mailchimp.js";
-import { genReferralCode } from "../lib/referral.js";
+import { genReferralCode, findReferrer } from "../lib/referral.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken } from "../lib/auth.js";
 import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
@@ -520,7 +520,10 @@ async function backfillMailchimp() {
       if (c.phone) mf.PHONE = String(c.phone).replace(/\D/g, "").slice(-10);
       const zip = a.postal_code || m.service_zip;
       if (zip) mf.ADDRESS = { addr1: a.line1 || "", city: a.city || "", state: a.state || "CA", zip };
-      try { await subscribeToMailchimp(c.email, ["Customer", planTag[m.plan]].filter(Boolean), mf); wrote++; }
+      // On Demand buyers are deliberately NOT "Customer" — that tag drives the current-customer
+      // emails, and she groups one-off buyers with prospects. Same rule as lib/mailchimp.js.
+      const want = m.plan === "ondemand" ? [planTag.ondemand] : ["Customer", planTag[m.plan]];
+      try { await subscribeToMailchimp(c.email, want.filter(Boolean), mf); wrote++; }
       catch (e) { errs++; }
     }
     if (res.has_more && res.next_page) page = res.next_page; else break;
@@ -2944,6 +2947,318 @@ ${navBar("referrals")}
 </div></body></html>`;
 }
 
+// ---- Conejo Deals promotion (agreed with the client 2026-10-22/23) ------------------------
+// A third-party deals site sells a $49 On Demand clean (2 bins, $20 per extra) on THEIR site and
+// keeps that money, so no payment ever reaches Stripe. Nothing downstream fires on its own: the
+// Workiz Zap triggers on a payment tagged kind="first_service", and Mailchimp follows Stripe. So
+// the buyer phones the owner to book, she enters them here, and this one form creates the Stripe
+// record, the $50 credit, the referral code and the Mailchimp tags together.
+//
+// The Workiz job stays manual on purpose: she is agreeing a date live on the call, and our Workiz
+// credential is read-only (lib/workiz-api.js has no create).
+const DEAL_SOURCE = "conejo-deals";
+const DEAL_LABEL = "Conejo Deals";
+const DEAL_CREDIT_CENTS = 5000;        // $50 — no expiry, any service, unspent balance rolls over
+const DEAL_TARGET_SOLD = 20;           // her goal for the campaign
+const DEAL_TARGET_CONVERTED = 8;       // 8–10 of the 20 to take a plan or buy something else
+
+// Every customer record for an address, not just the first exact match. Stripe's ?email= filter
+// is exact AND case-sensitive, which is how a customer who had signed up kept getting
+// abandoned-cart emails. The same blind spot would hide the $50, so look wider before creating
+// anything: a duplicate record is what breaks the credit, the route and the Mailchimp sync.
+async function allCustomersByEmail(email) {
+  const clean = String(email || "").trim();
+  if (!clean) return [];
+  let found = [];
+  try {
+    const q = encodeURIComponent("email:'" + clean.toLowerCase().replace(/'/g, "") + "'");
+    found = (await stripe("customers/search?query=" + q + "&limit=20")).data || [];
+  } catch (e) { /* fall through to the exact-match list */ }
+  if (!found.length) {
+    try { found = (await stripe("customers?email=" + encodeURIComponent(clean) + "&limit=20")).data || []; } catch (e) { /* ignore */ }
+  }
+  return found;
+}
+
+// Add one Conejo Deals buyer. Previews first (doIt=false), writes on confirm — the same
+// two-step as the other owner tools, because the $50 is real money even though nothing is
+// charged here. Giving the credit twice is guarded twice: once on the preview, once against a
+// freshly re-read record immediately before the balance transaction.
+async function dealCustomer(body, doIt) {
+  const name = String(body.name || "").trim();
+  const email = String(body.email || "").trim().toLowerCase();
+  const phone = String(body.phone || "").trim();
+  const address = String(body.address || "").trim();
+  const day = String(body.trash_day || "").trim();
+  const bins = Math.max(1, Math.min(20, parseInt(body.bins, 10) || 0));
+  const dateStr = String(body.deal_date || "").trim();
+
+  if (!name) throw new Error("Enter the customer's name.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter a valid email address — the $50 credit is tied to it, so it has to be right.");
+  if (!phone) throw new Error("Enter a phone number — it's needed to schedule the job in Workiz.");
+  if (!address) throw new Error("Enter the service address.");
+  if (!bins) throw new Error("Enter how many bins (1–20).");
+  if (day && !DAYS.includes(day)) throw new Error("Pick a valid trash day.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw new Error("Pick the date they bought the deal.");
+
+  // Reuse an existing record rather than making a second one for the same person. Prefer the one
+  // carrying a live subscription: if they are already a paying customer, that is the account the
+  // $50 belongs on.
+  const existing = await allCustomersByEmail(email);
+  let cust = existing[0] || null, live = null;
+  for (const c of existing) {
+    const subs = await stripe("subscriptions?customer=" + c.id + "&status=all&limit=10");
+    const s = (subs.data || []).find((x) => ["active", "trialing", "past_due"].includes(x.status));
+    if (s) { cust = c; live = s; break; }
+  }
+  if (cust && (cust.metadata || {}).deal_credit_given === "1") {
+    throw new Error("This email already has the " + DEAL_LABEL + " credit (added " + ((cust.metadata || {}).deal_date || "earlier") + "). Nothing was changed.");
+  }
+
+  if (!doIt) {
+    return { name, email, phone, address, day, bins, dateStr,
+      reuse: !!cust, reuseName: cust ? (cust.name || cust.email || cust.id) : "",
+      hasLive: !!live, balance: cust ? (cust.balance || 0) : 0,
+      credit: (DEAL_CREDIT_CENTS / 100).toFixed(2), mcReady: mailchimpReady() };
+  }
+
+  // source marks them as ours so the website sign-up REUSES this record later instead of making
+  // a second one — that is what lets the $50 be found at checkout. signup_status keeps the
+  // abandoned-cart cron off them and makes the Mailchimp sync read them as an On Demand buyer,
+  // which is the prospect segment she wants them in.
+  const patch = {
+    source: "cleanbins360-signup",
+    deal_source: DEAL_SOURCE,
+    deal_date: dateStr,
+    deal_bins: String(bins),
+    deal_credit_cents: String(DEAL_CREDIT_CENTS),
+    service_address: address,
+  };
+  if (day) patch.trash_day = day;
+  // An existing RECURRING customer keeps their plan, bins and status untouched: overwriting them
+  // would drop their Customer tag onto the prospect list and misreport their billing.
+  if (!live) { patch.plan = "ondemand"; patch.bins = String(bins); patch.signup_status = "complete"; }
+
+  if (!cust) {
+    cust = await stripe("customers", "POST", { name, email, phone, metadata: patch });
+  } else {
+    // Only fill blanks — never overwrite a name or number she already has on file.
+    const fields = { metadata: patch };
+    if (!cust.name && name) fields.name = name;
+    if (!cust.phone && phone) fields.phone = phone;
+    await stripe("customers/" + cust.id, "POST", fields);
+  }
+
+  // They take part in the referral program like anyone else, so they need their own code.
+  let code = (cust.metadata || {}).referral_code || "";
+  if (!code) {
+    try {
+      code = genReferralCode(name);
+      for (let i = 0; i < 6 && (await findReferrer(code)); i++) code = genReferralCode(name);
+      await stripe("customers/" + cust.id, "POST", { metadata: { referral_code: code } });
+    } catch (e) { code = ""; }   // a missing code is worth reporting, not worth failing over
+  }
+
+  // ---- The $50. Re-read first so a double submit cannot credit twice. ----
+  const fresh = await stripe("customers/" + cust.id);
+  if ((fresh.metadata || {}).deal_credit_given === "1") {
+    throw new Error("The " + DEAL_LABEL + " credit was already on this account — it was not added again.");
+  }
+  const txn = await stripe("customers/" + cust.id + "/balance_transactions", "POST", {
+    amount: -DEAL_CREDIT_CENTS, currency: "usd", description: DEAL_LABEL + " promotion credit",
+  });
+  await stripe("customers/" + cust.id, "POST", { metadata: { deal_credit_given: "1", deal_credit_txn: txn.id } });
+
+  // ---- Mailchimp. Never fatal: the customer and their credit are already correct in Stripe. ----
+  let mcNote = "";
+  if (!mailchimpReady()) {
+    mcNote = "Mailchimp isn't configured, so tag this one by hand.";
+  } else {
+    try {
+      const parts = name.split(/\s+/);
+      // A live recurring customer only gains the Conejo Deals tag — their Customer and plan tags
+      // are left exactly as they are. ADDRESS is skipped on purpose: that merge field is a
+      // structured object in this audience, and a plain string would be rejected.
+      const tags = live ? [DEAL_LABEL] : [DEAL_LABEL, PLAN_TAG.ondemand];
+      const mf = { FNAME: parts[0] || "", LNAME: parts.slice(1).join(" ") };
+      if (phone) mf.PHONE = phone.replace(/\D/g, "").slice(-10);
+      if (code) mf[REFCODE_TAG] = code;
+      await subscribeToMailchimp(email, tags, mf);
+      mcNote = "Tagged “" + DEAL_LABEL + "” in Mailchimp.";
+    } catch (e) {
+      mcNote = "Mailchimp didn't update (" + (e.message || "error") + ") — tag this one by hand.";
+    }
+  }
+
+  return { name: cust.name || name, email, credit: (DEAL_CREDIT_CENTS / 100).toFixed(2), code, reuse: existing.length > 0, mcNote };
+}
+
+// Who came in through the deal, and what they have bought since. Conversion means a live
+// recurring plan OR any payment at all: the $49 never touches Stripe, so any charge we can see
+// is money they spent with us after the deal.
+async function dealReport() {
+  const q = encodeURIComponent("metadata['deal_source']:'" + DEAL_SOURCE + "'");
+  let custs = [];
+  try { custs = (await stripe("customers/search?query=" + q + "&limit=100")).data || []; } catch (e) { custs = []; }
+
+  const out = await pool(custs, 5, 40000, async (c) => {
+    const subs = await stripe("subscriptions?customer=" + c.id + "&status=all&limit=10");
+    const live = (subs.data || []).find((x) => ["active", "trialing", "past_due"].includes(x.status));
+    const ch = await stripe("charges?customer=" + c.id + "&limit=100");
+    const paid = (ch.data || []).filter((x) => x.status === "succeeded" && x.paid);
+    const m = c.metadata || {};
+    return {
+      id: c.id, name: c.name || c.email || c.id, email: c.email || "",
+      date: m.deal_date || "", bins: m.deal_bins || m.bins || "",
+      code: m.referral_code || "", creditGiven: m.deal_credit_given === "1" ? parseInt(m.deal_credit_cents || "0", 10) : 0,
+      balance: c.balance || 0,
+      plan: live ? (PLAN_LABEL[(live.metadata || {}).plan] || (live.metadata || {}).plan || "Recurring") : "",
+      spend: paid.reduce((a, x) => a + (x.amount || 0), 0),
+      converted: Boolean(live) || paid.length > 0,
+    };
+  });
+
+  const rows = [];
+  const failed = [];
+  out.results.forEach((x, i) => {
+    if (!x) return;
+    if (x.ok) rows.push(x.value); else failed.push(((custs[i] || {}).email || "a customer") + ": " + x.error);
+  });
+  rows.sort((a, b) => (b.date || "").localeCompare(a.date || "") || a.name.localeCompare(b.name));
+
+  const converted = rows.filter((r) => r.converted);
+  return {
+    rows, failed, remaining: out.remaining,
+    sold: rows.length,
+    converted: converted.length,
+    revenue: converted.reduce((a, r) => a + r.spend, 0),
+    creditGiven: rows.reduce((a, r) => a + r.creditGiven, 0),
+    creditLeft: rows.reduce((a, r) => a + (r.balance < 0 ? -r.balance : 0), 0),
+    targetSold: DEAL_TARGET_SOLD, targetConverted: DEAL_TARGET_CONVERTED,
+  };
+}
+
+function dealCsv(rows) {
+  const cell = (v) => {
+    const s = v == null ? "" : String(v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const head = ["Name", "Email", "Bought the deal", "Bins", "Referral code", "Credit given", "Credit left", "Converted", "Now on", "Spent with us"];
+  const body = rows.map((r) => [r.name, r.email, r.date, r.bins, r.code,
+    (r.creditGiven / 100).toFixed(2), (r.balance < 0 ? -r.balance / 100 : 0).toFixed(2),
+    r.converted ? "Yes" : "No", r.plan, (r.spend / 100).toFixed(2)].map(cell).join(","));
+  return [head.join(","), ...body].join("\n");
+}
+
+function dealPreviewPage(p) {
+  const row = (label, value) => `<li><span class="muted">${label}:</span> <b>${esc(value)}</b></li>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Confirm ${esc(DEAL_LABEL)} customer — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("deals")}
+<div class="wrap">
+  <h1>Confirm this ${esc(DEAL_LABEL)} customer</h1>
+  <div class="daycard" style="padding:24px;max-width:640px">
+    ${p.reuse ? `<div class="warn" style="margin-bottom:16px">This email is already in Stripe as <b>${esc(p.reuseName)}</b>${p.hasLive ? " <b>with a live subscription</b>" : ""}. Their existing record will be used — no duplicate is created.${p.hasLive ? " Their plan and Customer tag are left untouched." : ""}${p.balance < 0 ? " They already hold " + money(p.balance) + " of credit; the $" + esc(p.credit) + " is added on top." : ""}</div>` : ""}
+    <ul style="line-height:2;margin:0 0 18px;padding-left:20px;list-style:none">
+      ${row("Name", p.name)}
+      ${row("Email", p.email)}
+      ${row("Phone", p.phone)}
+      ${row("Address", p.address)}
+      ${row("Bins", p.bins)}
+      ${p.day ? row("Trash day", p.day) : ""}
+      ${row("Bought the deal", p.dateStr)}
+    </ul>
+    <p style="margin:0 0 6px"><b>On confirm:</b></p>
+    <ul style="line-height:1.9;margin:0 0 20px;padding-left:20px">
+      <li>${p.reuse ? "Update" : "Create"} their record and tag them as a ${esc(DEAL_LABEL)} customer</li>
+      <li><b>Add $${esc(p.credit)} credit</b> to their account — no expiry, any service, rolls over</li>
+      <li>Give them a referral code so they can earn the $30 reward</li>
+      <li>${p.mcReady ? "Add them to Mailchimp as a prospect with the " + esc(DEAL_LABEL) + " tag" : "<span class=\"muted\">Mailchimp isn't configured — tag them by hand</span>"}</li>
+      <li><b>Nothing is charged.</b> They have already paid ${esc(DEAL_LABEL)}.</li>
+    </ul>
+    <p class="muted" style="font-size:.86rem;margin:0 0 18px">Remember to create the job in Workiz yourself, with the <b>${esc(DEAL_LABEL)}</b> tag spelled the same way.</p>
+    <form method="POST" action="/api/admin" style="display:flex;gap:12px;align-items:center">
+      <input type="hidden" name="action" value="deal_create">
+      <input type="hidden" name="name" value="${esc(p.name)}">
+      <input type="hidden" name="email" value="${esc(p.email)}">
+      <input type="hidden" name="phone" value="${esc(p.phone)}">
+      <input type="hidden" name="address" value="${esc(p.address)}">
+      <input type="hidden" name="trash_day" value="${esc(p.day)}">
+      <input type="hidden" name="bins" value="${esc(p.bins)}">
+      <input type="hidden" name="deal_date" value="${esc(p.dateStr)}">
+      <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; add the $${esc(p.credit)} credit</button>
+      <a class="btn--ghost" href="/api/admin?deals=1">Cancel</a>
+    </form>
+  </div>
+</div></body></html>`;
+}
+
+function dealsPage(r, msg, err) {
+  const today = new Date().toISOString().slice(0, 10);
+  const pct = r.sold ? Math.round((r.converted / r.sold) * 100) : 0;
+  const fld = (label, input) => `<label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">${label}${input}</label>`;
+  const inp = (name, type, extra) => `<input name="${name}" type="${type}" ${extra || ""} style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">`;
+
+  const rowsHtml = r.rows.map((c) => `<tr>
+    <td data-label="Customer"><b>${esc(c.name)}</b>${c.email ? `<div class="muted" style="font-size:.8rem">${esc(c.email)}</div>` : ""}</td>
+    <td data-label="Bought">${esc(c.date) || "<span class='muted'>—</span>"}</td>
+    <td data-label="Code">${c.code ? `<span class="code">${esc(c.code)}</span>` : "<span class='muted'>none</span>"}</td>
+    <td data-label="Credit left" class="num">${c.balance < 0 ? money(c.balance) : "<span class='muted'>used up</span>"}</td>
+    <td data-label="Converted">${c.converted ? `<span class="badge badge--good">Yes</span>${c.plan ? `<div class="muted" style="font-size:.8rem">${esc(c.plan)}</div>` : ""}` : "<span class='muted'>Not yet</span>"}</td>
+    <td data-label="Spent with us" class="num">${c.spend ? money(c.spend) : "<span class='muted'>—</span>"}</td>
+  </tr>`).join("");
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(DEAL_LABEL)} — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("deals")}
+<div class="wrap">
+  <h1>${esc(DEAL_LABEL)}</h1>
+  <p class="sub">Add each buyer here while you have them on the phone. This creates their Stripe record, adds the $${(DEAL_CREDIT_CENTS / 100).toFixed(0)} credit, gives them a referral code and tags them in Mailchimp — all without charging them, since they have already paid ${esc(DEAL_LABEL)}.</p>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+
+  <div class="kpis kpis--3" style="margin-bottom:22px">
+    <div class="kpi"><div class="kpi__label">Deals sold</div><div class="kpi__value">${r.sold}</div><div class="kpi__sub">of ${r.targetSold} target</div></div>
+    <div class="kpi"><div class="kpi__label">Converted</div><div class="kpi__value">${r.converted}</div><div class="kpi__sub">of ${r.targetConverted}–10 target · ${pct}%</div></div>
+    <div class="kpi"><div class="kpi__label">Credit outstanding</div><div class="kpi__value">${moneyShort(-r.creditLeft)}</div><div class="kpi__sub">${money(r.creditGiven)} given out</div></div>
+  </div>
+
+  <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#eef5ff,#fff);border:1px solid #d5e3f7">
+    <div class="daycard__h"><h2>Add a ${esc(DEAL_LABEL)} customer</h2></div>
+    <form method="POST" action="/api/admin" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end">
+      <input type="hidden" name="action" value="deal_preview">
+      ${fld("Name", inp("name", "text", 'required placeholder="Jane Smith"'))}
+      ${fld("Email", inp("email", "email", 'required placeholder="jane@example.com"'))}
+      ${fld("Phone", inp("phone", "tel", 'required placeholder="(805) 555-0134"'))}
+      ${fld("Service address", inp("address", "text", 'required placeholder="123 Oak St, Thousand Oaks, CA 91360"'))}
+      ${fld("Bins", inp("bins", "number", 'required min="1" max="20" value="2"'))}
+      ${fld("Trash day", `<select name="trash_day" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">Not known yet</option>${DAYS.map((d) => `<option value="${d}">${d}</option>`).join("")}</select>`)}
+      ${fld("Bought the deal", inp("deal_date", "date", 'required value="' + today + '"'))}
+      <button class="btn" type="submit" style="cursor:pointer">Review</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Nothing is written until you confirm on the next screen. Create the Workiz job yourself, tagged <b>${esc(DEAL_LABEL)}</b>.</p>
+  </div>
+
+  <div class="daycard">
+    <div class="daycard__h"><h2>Everyone who came in through ${esc(DEAL_LABEL)}</h2>
+      ${r.rows.length ? `<a class="btn--ghost" href="/api/admin?deals=csv">Download CSV</a>` : ""}</div>
+    ${r.rows.length
+      ? `<table><thead><tr><th>Customer</th><th>Bought</th><th>Code</th><th>Credit left</th><th>Converted</th><th>Spent with us</th></tr></thead><tbody>${rowsHtml}</tbody></table>`
+      : `<div class="empty">Nobody added yet. Use the form above as the calls come in.</div>`}
+    ${r.failed.length ? `<div class="warn" style="margin:14px 18px">Couldn't read ${r.failed.length} record(s): ${esc(r.failed.slice(0, 3).join("; "))}</div>` : ""}
+    ${r.remaining ? `<div class="warn" style="margin:14px 18px">${r.remaining} more to check — reload to carry on.</div>` : ""}
+  </div>
+
+  <div class="daycard" style="padding:18px;margin-top:22px">
+    <div class="daycard__h"><h2>What these numbers mean</h2></div>
+    <ul class="muted" style="line-height:1.85;margin:0;padding-left:20px;font-size:.9rem">
+      <li><b>The $49 deal payments are not here.</b> ${esc(DEAL_LABEL)} collects that money, so Stripe never sees it. <b>Spent with us</b> is what they have bought from us <i>since</i> the deal.</li>
+      <li><b>Converted</b> means they are on a recurring plan, or they have paid us for something.</li>
+      <li><b>Credit left</b> is the balance on their account. It can include referral credit as well as the $${(DEAL_CREDIT_CENTS / 100).toFixed(0)}.</li>
+      <li>Only people added through this form are counted. Anyone entered straight into Stripe or only into Workiz will be missing.</li>
+    </ul>
+  </div>
+</div></body></html>`;
+}
+
 const NAV_ICON = {
   route: '<path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
   charges: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-3"/><path d="M12 15V8"/><path d="M16 15v-5"/>',
@@ -2958,6 +3273,7 @@ const NAV_ICON = {
   discounts: '<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.2"/><circle cx="17" cy="17" r="2.2"/>',
   mailchimp: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6l8.5 7 8.5-7"/>',
   promos: '<path d="M4 8V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/>',
+  deals: '<path d="M20.6 12.6L12 21.2l-8.6-8.6V4h8.6z"/><circle cx="8" cy="8" r="1.4"/><path d="M14 12l-4 4M12 10l4 4"/>',
   partners: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 19a5 5 0 0 0-2.5-4.3"/>',
   logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
   failed: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M14.5 14.5l3 3M17.5 14.5l-3 3"/>',
@@ -2967,7 +3283,7 @@ const NAV_GROUPS = [
   { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
   { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["trashday", "/api/admin?trashday=1", "Trash days"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
-  { title: "Marketing", items: [["signups", "/api/admin?signups=1", "Sign-ups"], ["referrals", "/api/admin?referrals=1", "Referrals"], ["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"]] },
+  { title: "Marketing", items: [["signups", "/api/admin?signups=1", "Sign-ups"], ["referrals", "/api/admin?referrals=1", "Referrals"], ["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"], ["deals", "/api/admin?deals=1", "Conejo Deals"]] },
 ];
 function navBar(active) {
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAV_ICON[k] || ""}</svg>`;
@@ -3116,6 +3432,11 @@ export default async function handler(req, res) {
       try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, body.charge_today, false))); }
       catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
     }
+    if (authed && body.action === "deal_preview") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      try { res.statusCode = 200; return res.end(dealPreviewPage(await dealCustomer(body, false))); }
+      catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?deals=1&err=" + encodeURIComponent(e.message || "Couldn't review that customer.")); return res.end(); }
+    }
     if (authed && body.action === "login_link") {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       try {
@@ -3131,6 +3452,13 @@ export default async function handler(req, res) {
         if (body.action === "partner_new") {
           const c = await createPartner(body);
           q = "?partners=1&ok=" + encodeURIComponent("Partner " + c + " created.");
+        }
+        else if (body.action === "deal_create") {
+          const d = await dealCustomer(body, true);
+          const bits = [(d.reuse ? "Updated " : "Added ") + d.name, "$" + d.credit + " credit applied"];
+          if (d.code) bits.push("referral code " + d.code);
+          bits.push(d.mcNote);
+          q = "?deals=1&ok=" + encodeURIComponent(bits.join(" · ") + " — now create their job in Workiz.");
         }
         else if (body.action === "promo_new") q += "&ok=" + encodeURIComponent("Code " + (await createPromo(body)) + " created.");
         else if (body.action === "promo_off") { await setPromoActive(body.id, false); q += "&ok=" + encodeURIComponent("Code turned off."); }
@@ -3307,6 +3635,7 @@ export default async function handler(req, res) {
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "trash_apply") q = "?trashday=1&err=" + encodeURIComponent(e.message || "Couldn't update trash days.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
+        else if (String(body.action || "").startsWith("deal_")) q = "?deals=1&err=" + encodeURIComponent(e.message || "Couldn't add that customer — nothing was changed.");
         else if (String(body.action || "").startsWith("ref_")) q = "?referrals=1&err=" + encodeURIComponent(e.message || "Couldn't update referral codes.");
         else if (String(body.action || "").startsWith("fp_")) q = "?failed=1&err=" + encodeURIComponent(e.message || "That charge didn't go through \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("ch_")) q = "?charges=1&err=" + encodeURIComponent(e.message || "That fix didn't go through — nothing was changed.");
@@ -3482,6 +3811,20 @@ export default async function handler(req, res) {
   if (/[?&]audit=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(dataAuditPage(await dataAudit(), qparam("ok"), qparam("err"), qparam("only") === "issues")); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the data audit: " + (e.message || "error"))); }
+  }
+
+  // Conejo Deals — add a buyer, and track how many convert
+  if (/[?&]deals=csv/.test(req.url || "")) {
+    try {
+      const csv = dealCsv((await dealReport()).rows);
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="conejo-deals.csv"');
+      res.statusCode = 200; return res.end(csv);
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the CSV: " + (e.message || "error"))); }
+  }
+  if (/[?&]deals=1/.test(req.url || "")) {
+    try { res.statusCode = 200; return res.end(dealsPage(await dealReport(), qparam("ok"), qparam("err"))); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the Conejo Deals page: " + (e.message || "error"))); }
   }
 
   // Referral codes — give everyone a code, then push them into Mailchimp
