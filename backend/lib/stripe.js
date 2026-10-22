@@ -138,8 +138,20 @@ export async function resolveProduct(plan) {
 
 export async function findCustomerByEmail(email) {
   if (!email) return null;
-  const list = await stripe("customers?email=" + encodeURIComponent(email) + "&limit=1");
-  return (list.data && list.data[0]) || null;
+  const clean = String(email).trim();
+  // Exact, case-sensitive match first, so this never changes an answer it already gave.
+  const list = await stripe("customers?email=" + encodeURIComponent(clean) + "&limit=1");
+  if (list.data && list.data[0]) return list.data[0];
+  // ONLY when that finds nothing, look again case-insensitively. Stripe's ?email= filter is
+  // exact and case-sensitive, so a second record under a different capitalisation was invisible
+  // here - that is how a customer who had signed up kept receiving abandoned-cart emails, and
+  // the same blind spot would hide account credit from checkout. Prefer one of our own records.
+  try {
+    const q = encodeURIComponent("email:'" + clean.toLowerCase().replace(/'/g, "") + "'");
+    const found = (await stripe("customers/search?query=" + q + "&limit=20")).data || [];
+    if (!found.length) return null;
+    return found.find((c) => ((c.metadata || {}).source || "") === "cleanbins360-signup") || found[0];
+  } catch (e) { return null; }   // search is a bonus, never a new failure mode
 }
 
 export function cors(res) {

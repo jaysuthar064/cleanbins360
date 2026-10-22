@@ -79,6 +79,14 @@ export default async function handler(req, res) {
     let referrer = null, referredByCode = "";
 
     const couponInput = String(b.coupon_code || b.promo_code || "").trim();
+    // Promotional credit (the Conejo Deals $50) cannot be combined with another discount -
+    // the client's rule. Refused outright with a clear reason rather than silently ignored, so
+    // nobody is left wondering why their code did nothing. Referral codes are unaffected: they
+    // give the new customer nothing off, they only reward the referrer.
+    const holdsDealCredit = Boolean(existing && (existing.metadata || {}).deal_source && (existing.balance || 0) < 0);
+    if (couponInput && holdsDealCredit) {
+      return res.status(400).json({ error: "Your account already has promotional credit, and it comes off automatically - so a promo code can't be used as well. Remove the code to continue." });
+    }
     if (couponInput) {
       try {
         const pc = await stripe("promotion_codes?code=" + encodeURIComponent(couponInput) + "&active=true&limit=1", "GET", undefined, { "Stripe-Version": "2023-10-16" });
@@ -180,19 +188,35 @@ export default async function handler(req, res) {
       customer = await stripe("customers", "POST", { ...fields, payment_method: pm, invoice_settings: { default_payment_method: pm } });
     }
 
+    // ---- Account credit (the Conejo Deals $50, a referral reward, goodwill) ----
+    // Stripe applies a credit balance to INVOICES by itself, but the first service is a direct
+    // PaymentIntent, so without this the customer is charged in full while their credit sits
+    // untouched - exactly what would happen on a $45 monthly with $50 of credit on the account.
+    // Take it off the charge here, then write the same amount back as a balance transaction so
+    // the account and the payment agree.
+    //
+    // Stripe will not take a payment under $0.50, so if the credit covers all but a few cents the
+    // charge is floored there and the remainder stays on the account for next time.
+    let creditUsed = 0;
+    if (!scheduled && (customer.balance || 0) < 0) {
+      creditUsed = Math.min(Math.abs(customer.balance), Math.max(0, firstAmount - MIN_CHARGE_CENTS));
+    }
+    const chargeAmount = firstAmount - creditUsed;
+
     // 2) Charge the FIRST service today (discount applied if referred).
     //    Scheduled/migration sign-ups SKIP this: the card is saved, first charge lands on start_date.
     let pi = null;
     if (!scheduled) {
       pi = await stripe("payment_intents", "POST", {
-        amount: firstAmount, currency: "usd", customer: customer.id,
+        amount: chargeAmount, currency: "usd", customer: customer.id,
         payment_method: pm, confirm: true, off_session: false,
         automatic_payment_methods: { enabled: true, allow_redirects: "never" },
         receipt_email: b.email,
         description: `First bin cleaning service (${plan}, ${bins} bins)`,
         // The Workiz Zap creates a lead ONLY when kind === "first_service". Migrations of existing
         // customers must NOT create a lead, so their first charge is tagged differently.
-        metadata: { plan, bins: String(bins), kind: b.migrate ? "migration_first" : "first_service" },
+        metadata: { plan, bins: String(bins), kind: b.migrate ? "migration_first" : "first_service",
+          credit_applied: creditUsed ? String(creditUsed / 100) : "" },
       });
 
       if (pi.status === "requires_action") {
@@ -200,6 +224,19 @@ export default async function handler(req, res) {
       }
       if (pi.status !== "succeeded") {
         return res.status(402).json({ error: "First payment could not be completed.", status: pi.status });
+      }
+
+      // Draw the credit down only AFTER the charge has succeeded. Doing it first would mean a
+      // failed charge had to put the credit back, and a failure there would lose the customer's
+      // money. This way the worst case is a discount given without the credit being drawn down -
+      // our cost, never a customer charged wrongly.
+      if (creditUsed > 0) {
+        try {
+          await stripe("customers/" + customer.id + "/balance_transactions", "POST", {
+            amount: creditUsed, currency: "usd",
+            description: "Credit applied to first service (" + plan + ", " + bins + " bins)",
+          });
+        } catch (e) { /* the charge already reflects it; leave the balance for staff to reconcile */ }
       }
     }
 
@@ -287,7 +324,8 @@ export default async function handler(req, res) {
         to: b.email, subject: "Welcome to Clean Bins 360 🎉",
         html: welcomeEmail({ name: b.first_name, planName: PLAN_NAMES.ondemand, bins, price: firstAmount / 100, isSubscription: false, manageUrl, ...emailExtras }),
       });
-      return res.status(200).json({ ok: true, customerId: customer.id, paymentIntentId: pi ? pi.id : null, subscription: null, referralCode: myReferralCode });
+      return res.status(200).json({ ok: true, customerId: customer.id, paymentIntentId: pi ? pi.id : null, subscription: null, referralCode: myReferralCode,
+        creditApplied: creditUsed / 100, chargedToday: chargeAmount / 100 });
     }
 
     // 4) Recurring subscription. Normal sign-up anchors to the 1st of the service month.
@@ -324,6 +362,8 @@ export default async function handler(req, res) {
       ok: true,
       customerId: customer.id,
       paymentIntentId: pi ? pi.id : null,
+      creditApplied: creditUsed / 100,
+      chargedToday: chargeAmount / 100,
       subscriptionId: subscription.id,
       nextBilling: nextTs,
       nextBillingLabel: nextLabel,
