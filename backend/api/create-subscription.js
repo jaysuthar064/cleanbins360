@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { stripe, priceCents, getPricing, anchorTimestamp, intervalCount, resolveProduct, findCustomerByEmail, cors } from "../lib/stripe.js";
 import { sendEmail, welcomeEmail, magicLinkEmail } from "../lib/email.js";
 import { genReferralCode, findPartner, findReferrer, creditReferrer, REFERRER_CREDIT_CENTS } from "../lib/referral.js";
+import { findNeighborhoodPromo, neighborhoodPriceCents, neighborhoodPlans } from "../lib/promos.js";
 import { findOrCreateShopifyCustomer, linkStripeOnShopify } from "../lib/shopify.js";
 import { hashPassword, makeMagicToken } from "../lib/auth.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
@@ -48,7 +49,22 @@ export default async function handler(req, res) {
     }
 
     const pricing = await getPricing();
-    const amount = priceCents(plan, bins, pricing); // server-side price (don't trust client)
+    let amount = priceCents(plan, bins, pricing); // server-side price (don't trust client)
+
+    // ---- Neighbourhood promo (e.g. OAKFOREST) ----
+    // A standing price for that estate, not a discount off list - so it REPLACES the price rather
+    // than reducing it, and it applies to every service, not just the first. Checked before the
+    // coupon lookup so the same code is never also treated as a Stripe coupon.
+    const hood = findNeighborhoodPromo(b.coupon_code || b.promo_code);
+    if (hood) {
+      const hoodAmount = neighborhoodPriceCents(hood, plan, bins, pricing);
+      if (hoodAmount == null) {
+        const names = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Twice a Year" };
+        const allowed = neighborhoodPlans(hood).map((x) => names[x] || x).join(" or ");
+        return res.status(400).json({ error: "The " + hood.code + " code applies to the " + allowed + " plan only. Please choose one of those to use it." });
+      }
+      amount = hoodAmount;
+    }
 
     // ---- Migration / scheduled start (phone sign-up only) ----
     // When staff sign up an EXISTING customer over the phone, they can set a start date:
@@ -84,10 +100,10 @@ export default async function handler(req, res) {
     // nobody is left wondering why their code did nothing. Referral codes are unaffected: they
     // give the new customer nothing off, they only reward the referrer.
     const holdsDealCredit = Boolean(existing && (existing.metadata || {}).deal_source && (existing.balance || 0) < 0);
-    if (couponInput && holdsDealCredit) {
+    if (couponInput && !hood && holdsDealCredit) {
       return res.status(400).json({ error: "Your account already has promotional credit, and it comes off automatically - so a promo code can't be used as well. Remove the code to continue." });
     }
-    if (couponInput) {
+    if (couponInput && !hood) {
       try {
         const pc = await stripe("promotion_codes?code=" + encodeURIComponent(couponInput) + "&active=true&limit=1", "GET", undefined, { "Stripe-Version": "2023-10-16" });
         const promo = pc.data && pc.data[0];
@@ -172,6 +188,7 @@ export default async function handler(req, res) {
         billing_same: b.billing_same === false ? "no" : "yes",
         billing_address: b.billing_same === false ? oneLineAddr(b.billing_address, b.billing_city, b.billing_zip) : "",
         coupon_code: orNone(couponCode),                                        // Stripe promo code applied (if any)
+        promo_neighborhood: hood ? hood.code : "",                              // standing neighbourhood price (e.g. OAKFOREST)
         coupon_discount: couponCode ? String(discountCents / 100) : "",
         referral_code: myReferralCode,                                          // their OWN shareable code
         referred_by_code: orNone(referredByCode),                               // partner or customer code they signed up with
@@ -343,7 +360,10 @@ export default async function handler(req, res) {
       ...(scheduled ? { trial_end: scheduledTs } : { billing_cycle_anchor: anchorTimestamp(plan) }),
       proration_behavior: "none",
       default_payment_method: pm,
-      metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
+      metadata: { plan, bins: String(bins), source: "cleanbins360-signup",
+        // special_price:"keep" is what the reprice and bin tools check before touching a price,
+        // so a neighbourhood rate is never overwritten by a bulk price change.
+        ...(hood ? { promo_neighborhood: hood.code, special_price: "keep", special_note: hood.label + " promo (" + hood.code + ")" } : {}) },
     });
 
     const nextTs = scheduled ? scheduledTs : subscription.billing_cycle_anchor;

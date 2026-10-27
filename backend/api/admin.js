@@ -2961,6 +2961,7 @@ const DEAL_LABEL = "Conejo Deals";
 const DEAL_CREDIT_CENTS = 5000;        // $50 — no expiry, any service, unspent balance rolls over
 const DEAL_TARGET_SOLD = 20;           // her goal for the campaign
 const DEAL_TARGET_CONVERTED = 8;       // 8–10 of the 20 to take a plan or buy something else
+const EMPTIED_BY = ["Before 8am", "8am–11am", "11am–2pm", "2pm–5pm", "After 5pm"];
 
 // Every customer record for an address, not just the first exact match. Stripe's ?email= filter
 // is exact AND case-sensitive, which is how a customer who had signed up kept getting
@@ -2992,6 +2993,10 @@ async function dealCustomer(body, doIt) {
   const day = String(body.trash_day || "").trim();
   const bins = Math.max(1, Math.min(20, parseInt(body.bins, 10) || 0));
   const dateStr = String(body.deal_date || "").trim();
+  const cert = String(body.certificate || "").trim();
+  const emptied = String(body.emptied_by || "").trim();
+  const gate = String(body.gate_code || "").trim();
+  const notes = String(body.instructions || "").trim();
 
   if (!name) throw new Error("Enter the customer's name.");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter a valid email address — the $50 credit is tied to it, so it has to be right.");
@@ -3000,6 +3005,19 @@ async function dealCustomer(body, doIt) {
   if (!bins) throw new Error("Enter how many bins (1–20).");
   if (day && !DAYS.includes(day)) throw new Error("Pick a valid trash day.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw new Error("Pick the date they bought the deal.");
+  if (emptied && !EMPTIED_BY.includes(emptied)) throw new Error("Pick a valid “bins emptied by” time.");
+
+  // One certificate, one redemption. The client's rule is that the deal is only honoured if it
+  // was actually bought, and the certificate number is the proof - so the same number must not
+  // quietly buy a second $50.
+  if (cert) {
+    const q = encodeURIComponent("metadata['deal_certificate']:'" + cert.replace(/'/g, "") + "'");
+    let clash = [];
+    try { clash = (await stripe("customers/search?query=" + q + "&limit=1")).data || []; } catch (e) { /* search is a bonus */ }
+    if (clash.length && clash[0].email !== email) {
+      throw new Error("Certificate " + cert + " is already recorded against " + (clash[0].name || clash[0].email || "another customer") + ". Nothing was changed.");
+    }
+  }
 
   // Reuse an existing record rather than making a second one for the same person. Prefer the one
   // carrying a live subscription: if they are already a paying customer, that is the account the
@@ -3016,7 +3034,7 @@ async function dealCustomer(body, doIt) {
   }
 
   if (!doIt) {
-    return { name, email, phone, address, day, bins, dateStr,
+    return { name, email, phone, address, day, bins, dateStr, cert, emptied, gate, notes,
       reuse: !!cust, reuseName: cust ? (cust.name || cust.email || cust.id) : "",
       hasLive: !!live, balance: cust ? (cust.balance || 0) : 0,
       credit: (DEAL_CREDIT_CENTS / 100).toFixed(2), mcReady: mailchimpReady() };
@@ -3035,6 +3053,10 @@ async function dealCustomer(body, doIt) {
     service_address: address,
   };
   if (day) patch.trash_day = day;
+  if (cert) patch.deal_certificate = cert;
+  if (emptied) patch.emptied_by = emptied;
+  if (gate) patch.gate_code = gate;
+  if (notes) patch.instructions = notes;
   // An existing RECURRING customer keeps their plan, bins and status untouched: overwriting them
   // would drop their Customer tag onto the prospect list and misreport their billing.
   if (!live) { patch.plan = "ondemand"; patch.bins = String(bins); patch.signup_status = "complete"; }
@@ -3109,7 +3131,7 @@ async function dealReport() {
     const m = c.metadata || {};
     return {
       id: c.id, name: c.name || c.email || c.id, email: c.email || "",
-      date: m.deal_date || "", bins: m.deal_bins || m.bins || "",
+      date: m.deal_date || "", bins: m.deal_bins || m.bins || "", cert: m.deal_certificate || "",
       code: m.referral_code || "", creditGiven: m.deal_credit_given === "1" ? parseInt(m.deal_credit_cents || "0", 10) : 0,
       balance: c.balance || 0,
       plan: live ? (PLAN_LABEL[(live.metadata || {}).plan] || (live.metadata || {}).plan || "Recurring") : "",
@@ -3143,8 +3165,8 @@ function dealCsv(rows) {
     const s = v == null ? "" : String(v);
     return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
-  const head = ["Name", "Email", "Bought the deal", "Bins", "Referral code", "Credit given", "Credit left", "Converted", "Now on", "Spent with us"];
-  const body = rows.map((r) => [r.name, r.email, r.date, r.bins, r.code,
+  const head = ["Name", "Email", "Certificate", "Bought the deal", "Bins", "Referral code", "Credit given", "Credit left", "Converted", "Now on", "Spent with us"];
+  const body = rows.map((r) => [r.name, r.email, r.cert, r.date, r.bins, r.code,
     (r.creditGiven / 100).toFixed(2), (r.balance < 0 ? -r.balance / 100 : 0).toFixed(2),
     r.converted ? "Yes" : "No", r.plan, (r.spend / 100).toFixed(2)].map(cell).join(","));
   return [head.join(","), ...body].join("\n");
@@ -3166,7 +3188,12 @@ ${navBar("deals")}
       ${row("Bins", p.bins)}
       ${p.day ? row("Trash day", p.day) : ""}
       ${row("Bought the deal", p.dateStr)}
+      ${p.cert ? row("Certificate no.", p.cert) : ""}
+      ${p.emptied ? row("Bins emptied by", p.emptied) : ""}
+      ${p.gate ? row("Gate / access", p.gate) : ""}
+      ${p.notes ? row("Notes", p.notes) : ""}
     </ul>
+    ${p.cert ? "" : `<div class="warn" style="margin:0 0 18px">No certificate number recorded. You won't be able to check this against Conejo Deals later, and nothing stops the same purchase being claimed twice.</div>`}
     <p style="margin:0 0 6px"><b>On confirm:</b></p>
     <ul style="line-height:1.9;margin:0 0 20px;padding-left:20px">
       <li>${p.reuse ? "Update" : "Create"} their record and tag them as a ${esc(DEAL_LABEL)} customer</li>
@@ -3185,6 +3212,10 @@ ${navBar("deals")}
       <input type="hidden" name="trash_day" value="${esc(p.day)}">
       <input type="hidden" name="bins" value="${esc(p.bins)}">
       <input type="hidden" name="deal_date" value="${esc(p.dateStr)}">
+      <input type="hidden" name="certificate" value="${esc(p.cert)}">
+      <input type="hidden" name="emptied_by" value="${esc(p.emptied)}">
+      <input type="hidden" name="gate_code" value="${esc(p.gate)}">
+      <input type="hidden" name="instructions" value="${esc(p.notes)}">
       <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; add the $${esc(p.credit)} credit</button>
       <a class="btn--ghost" href="/api/admin?deals=1">Cancel</a>
     </form>
@@ -3200,7 +3231,7 @@ function dealsPage(r, msg, err) {
 
   const rowsHtml = r.rows.map((c) => `<tr>
     <td data-label="Customer"><b>${esc(c.name)}</b>${c.email ? `<div class="muted" style="font-size:.8rem">${esc(c.email)}</div>` : ""}</td>
-    <td data-label="Bought">${esc(c.date) || "<span class='muted'>—</span>"}</td>
+    <td data-label="Bought">${esc(c.date) || "<span class='muted'>—</span>"}${c.cert ? `<div class="muted" style="font-size:.8rem">cert ${esc(c.cert)}</div>` : `<div class="muted" style="font-size:.8rem">no certificate</div>`}</td>
     <td data-label="Code">${c.code ? `<span class="code">${esc(c.code)}</span>` : "<span class='muted'>none</span>"}</td>
     <td data-label="Credit left" class="num">${c.balance < 0 ? money(c.balance) : "<span class='muted'>used up</span>"}</td>
     <td data-label="Converted">${c.converted ? `<span class="badge badge--good">Yes</span>${c.plan ? `<div class="muted" style="font-size:.8rem">${esc(c.plan)}</div>` : ""}` : "<span class='muted'>Not yet</span>"}</td>
@@ -3232,6 +3263,10 @@ ${navBar("deals")}
       ${fld("Bins", inp("bins", "number", 'required min="1" max="20" value="2"'))}
       ${fld("Trash day", `<select name="trash_day" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">Not known yet</option>${DAYS.map((d) => `<option value="${d}">${d}</option>`).join("")}</select>`)}
       ${fld("Bought the deal", inp("deal_date", "date", 'required value="' + today + '"'))}
+      ${fld("Certificate no.", inp("certificate", "text", 'placeholder="from Conejo Deals"'))}
+      ${fld("Bins emptied by", `<select name="emptied_by" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">Not known yet</option>${EMPTIED_BY.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select>`)}
+      ${fld("Gate / access code", inp("gate_code", "text", 'placeholder="optional"'))}
+      ${fld("Special instructions", inp("instructions", "text", 'placeholder="optional"'))}
       <button class="btn" type="submit" style="cursor:pointer">Review</button>
     </form>
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Nothing is written until you confirm on the next screen. Create the Workiz job yourself, tagged <b>${esc(DEAL_LABEL)}</b>.</p>
