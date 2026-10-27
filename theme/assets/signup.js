@@ -22,7 +22,18 @@
   function plan() { var r = form.querySelector('input[name="plan"]:checked'); return r ? r.value : 'quarterly'; }
   function bins() { return parseInt(document.getElementById('bin-count').value, 10) || 2; }
 
+  // ---- Neighbourhood promo (e.g. OAKFOREST) ----
+  // A standing PRICE for that estate, not money off: it replaces the plan price, covers a set
+  // number of bins, and charges the normal additional-bin rate above that. The backend works the
+  // same way (lib/promos.js), so what is shown here is what is charged.
+  var hood = null;   // { code, label, includedBins, prices: { quarterly: 50, biannual: 80 } }
+  function hoodPrice(planKey, n) {
+    if (!hood || !hood.prices || hood.prices[planKey] == null) return null;
+    return hood.prices[planKey] + Math.max(0, n - hood.includedBins) * PRICES[planKey].add;
+  }
   function priceFor(planKey, n) {
+    var h = hoodPrice(planKey, n);
+    if (h != null) return h;
     var p = PRICES[planKey];
     if (planKey === 'ondemand') return p.base + Math.max(0, Math.max(n, 2) - 2) * p.add; // first 2 bins flat, then per-bin
     return n <= 2 ? p.base : p.base + (n - 2) * p.add;
@@ -31,6 +42,7 @@
   // ---- Coupon code (client-created Stripe promotion codes; separate from referrals) ----
   var coupon = null; // { percent_off, amount_off(cents), code } from /api/config?promo=
   function couponOff(price) {
+    if (hood) return 0;      // the promo already IS their price; nothing further comes off
     if (!coupon) return 0;
     if (coupon.percent_off) return Math.round(price * coupon.percent_off) / 100;
     if (coupon.amount_off) return Math.min(price, coupon.amount_off / 100);
@@ -70,6 +82,30 @@
     return monthName(new Date(+p[0], +p[1] - 1, +p[2])) + ' ' + (+p[2]) + ', ' + p[0];
   }
 
+  // Minimum number of services for each plan - a year's worth in every case. Customers have
+  // been asking to leave part-way through, so it is stated plainly before they commit.
+  var COMMIT = { monthly: 12, bimonthly: 6, quarterly: 4, biannual: 2, ondemand: 0 };
+  function refreshCommitment() {
+    var box = root.querySelector('[data-commitment-box]');
+    var el = root.querySelector('[data-commitment]');
+    if (!box || !el) return;
+    var pk = plan(), nSvc = COMMIT[pk] || 0;
+    if (!nSvc) {
+      box.hidden = false;
+      el.textContent = 'On Demand is a one-time cleaning with no commitment. You are free to book again whenever you like.';
+      return;
+    }
+    box.hidden = false;
+    // Wording deliberately matches /pages/terms ("may be cancelled after the minimum
+    // commitment"). It does NOT claim unfinished services are payable - the Terms do not say
+    // that, and the checkout must not promise something the Terms cannot back up.
+    el.textContent = 'By choosing ' + PRICES[pk].name + ' you are committing to a minimum of '
+      + nSvc + ' service' + (nSvc > 1 ? 's' : '') + ' — about 12 months of cleaning. '
+      + 'Your plan can be cancelled once those ' + nSvc + ' service' + (nSvc > 1 ? 's are' : ' is')
+      + ' complete. If you would rather not commit, choose On Demand instead — it is a '
+      + 'one-time clean you can book whenever you like.';
+  }
+
   function refreshSummary() {
     var pk = plan(), n = bins(), charge = chargeToday(pk, n);
     var sched = scheduledStart();
@@ -92,6 +128,7 @@
       explain = 'You’ll be charged $' + charge + ' today for your first service. Your next ' + PRICES[pk].cadence + ' service falls in ' + label + ', and that service will be billed on ' + monthName(next) + ' 1st, ' + next.getFullYear() + '. All future charges occur on the 1st of the month your service takes place.';
     }
     root.querySelector('[data-sum-note]').textContent = note;
+    refreshCommitment();
     var ex = root.querySelector('[data-billing-explain]'); if (ex) ex.textContent = explain;
   }
 
@@ -110,12 +147,13 @@
       ['Emptied by', fd.get('emptied_by') || '']
     ];
     if (off > 0) rows.push(['Coupon' + (coupon && coupon.code ? ' (' + coupon.code + ')' : ''), '−$' + (Math.round(off * 100) / 100)]);
+    if (hood) rows.push([(hood.label || 'Neighbourhood') + ' price (' + hood.code + ')', '$' + price + ' per service']);
     var _sched = scheduledStart();
-    rows.push(_sched ? ['Charged today', '$0 — first charge ' + prettyDate(_sched)] : ['Today’s charge', '$' + chargeToday(pk, n)]);
+    var totalRow = _sched ? ['Charged today', '$0 — first charge ' + prettyDate(_sched)] : ['Today’s charge', '$' + chargeToday(pk, n)];
     var el = root.querySelector('[data-review]');
     if (el) el.innerHTML = rows.map(function (r) {
       return '<div class="summary-row"><span>' + r[0] + '</span><strong>' + (r[1] || '—') + '</strong></div>';
-    }).join('');
+    }).join('') + '<div class="summary-row summary-row--total"><span>' + totalRow[0] + '</span><strong>' + totalRow[1] + '</strong></div>';
   }
 
   // ---- Service-area ZIP check (dropdown of in-area ZIPs) ----
@@ -134,16 +172,6 @@
       }
     });
   }
-  // A real, in-area ZIP is selected (not blank, not the "other / outside area" option). Staff
-  // phone sign-ups can still proceed out of area; the public form cannot.
-  function serviceAreaOk() { return !zipInput || (!!zipInput.value && zipInput.value !== 'other'); }
-  function flagOutOfArea() {
-    if (zipMsg) {
-      zipMsg.textContent = 'Sorry — that’s outside our current service area. Please call 818-925-BINS; we’re always expanding!';
-      zipMsg.className = 'zip-msg zip-msg--warn';
-    }
-    if (zipInput) { try { zipInput.focus(); zipInput.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }
-  }
 
   // ---- Billing address toggle ----
   var billingSame = document.getElementById('billing-same');
@@ -159,7 +187,7 @@
   if (promoApply && promoInput) {
     promoApply.addEventListener('click', function () {
       var code = (promoInput.value || '').trim();
-      coupon = null;
+      coupon = null; hood = null;
       if (!code) { if (promoMsg) { promoMsg.textContent = ''; promoMsg.className = 'promo-msg'; } refreshSummary(); return; }
       if (!BACKEND) return;
       promoApply.disabled = true; promoApply.textContent = '…';
@@ -167,7 +195,17 @@
         .then(function (r) { return r.json(); })
         .then(function (d) {
           promoApply.disabled = false; promoApply.textContent = 'Apply';
-          if (d && d.valid) {
+          if (d && d.valid && d.neighborhood) {
+            // A standing price for that estate - applies to every service, not just the first.
+            hood = { code: d.code, label: d.label, includedBins: d.included_bins, prices: d.prices };
+            var covered = hoodPrice(plan(), bins());
+            if (promoMsg) {
+              promoMsg.className = 'promo-msg promo-msg--ok';
+              promoMsg.textContent = covered == null
+                ? (d.label || 'That') + ' pricing applies to the ' + (d.plan_names || 'Quarterly or Twice a Year') + ' plan — choose one of those to use it.'
+                : (d.label || 'Neighbourhood') + ' pricing applied — $' + covered + ' per service, every service.';
+            }
+          } else if (d && d.valid) {
             coupon = { percent_off: d.percent_off, amount_off: d.amount_off, code: d.code };
             if (promoMsg) { promoMsg.className = 'promo-msg promo-msg--ok'; promoMsg.textContent = 'Coupon applied — $' + couponOff(priceFor(plan(), bins())) + ' off your first service.'; }
           } else if (promoMsg) {
@@ -191,6 +229,20 @@
   var migrateMode = /[?&]migrate=1/.test(location.search);
   var phoneMode = /[?&]phone=1/.test(location.search) || migrateMode;
   if (phoneMode) {
+    // Staff may sign up a customer just outside the service area as an exception. The ZIP field
+    // is a dropdown of in-area codes plus "not listed", so on a phone sign-up it becomes a plain
+    // text box - otherwise the ZIP would be saved as the word "other" and flow through to the
+    // address, the route and Mailchimp.
+    var zipSel = document.getElementById('service-zip');
+    if (zipSel && zipSel.tagName === 'SELECT') {
+      var zipText = document.createElement('input');
+      zipText.type = 'text'; zipText.name = 'service_zip'; zipText.id = 'service-zip';
+      zipText.required = true; zipText.setAttribute('inputmode', 'numeric');
+      zipText.setAttribute('pattern', '[0-9]{5}'); zipText.placeholder = '5-digit ZIP';
+      zipSel.parentNode.replaceChild(zipText, zipSel);
+      var zm = root.querySelector('[data-zip-msg]');
+      if (zm) { zm.textContent = 'Phone sign-up — any ZIP is accepted, including outside the usual service area.'; zm.className = 'zip-msg'; }
+    }
     var pwInput = document.getElementById('password-input');
     var pwNote = document.getElementById('phone-signup-note');
     var pwField = document.getElementById('password-field');
@@ -376,8 +428,6 @@
     for (var k = 0; k < req.length; k++) {
       if (!req[k].checkValidity()) { req[k].reportValidity(); return false; }
     }
-    // Don't let a public sign-up move past the address step when it's out of area.
-    if (!phoneMode && steps[i].querySelector('#service-zip') && !serviceAreaOk()) { flagOutOfArea(); return false; }
     return true;
   }
   // Each "Continue" pushes a history entry, so the BROWSER Back button (and the in-form Back)
@@ -520,8 +570,12 @@
     var msg = (data && data.scheduled && data.nextBillingLabel)
       ? 'The card is saved and <strong>nothing was charged today</strong>. The first charge is scheduled for <strong>' + data.nextBillingLabel + '</strong>, then billing continues on that date.'
       : 'Thanks for signing up with Clean Bins 360. A confirmation is on its way to your email, and we’ll schedule your first service shortly.';
+    var creditNote = (data && data.creditApplied > 0)
+      ? '<p><strong>$' + data.creditApplied + ' of account credit was applied</strong>, so you were charged $'
+        + data.chargedToday + ' today instead of the full amount.</p>'
+      : '';
     box.innerHTML = '<div class="signup__done"><h2>You’re all set! 🎉</h2>' +
-      '<p>' + msg + '</p>' +
+      '<p>' + msg + '</p>' + creditNote +
       '<a class="btn btn--primary" href="/">Back to Home</a></div>';
     window.scrollTo({ top: root.offsetTop - 80, behavior: 'smooth' });
   }
@@ -558,7 +612,6 @@
     e.preventDefault();
     var agree = document.getElementById('agree');
     if (agree && !agree.checked) { agree.reportValidity(); return; }
-    if (!phoneMode && !serviceAreaOk()) { flagOutOfArea(); setStatus('That address is outside our current service area, so we can’t complete the sign-up. Please call 818-925-BINS.', 'error'); return; }
     if (!stripe || !cardElement) { setStatus('Payment is not configured yet. Add your Stripe key + backend URL in theme settings.', 'error'); return; }
     if (!cardComplete) { setStatus('Please enter your card details.', 'error'); return; }
     var fd = new FormData(form);
