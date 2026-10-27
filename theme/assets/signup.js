@@ -139,7 +139,7 @@
         if (hoodPrice(pk, n) == null) {
           msgEl.className = 'promo-msg promo-msg--warn';
           msgEl.textContent = (hood.label || 'That') + ' pricing applies to the '
-            + (hood.planNames || 'Quarterly or Twice a Year') + ' plan only — this plan is at the usual price.';
+            + (hood.planNames || 'Quarterly or Twice a Year') + ' plan only — this plan is at the usual price. Questions? Call (818) 925-2467.';
         } else {
           msgEl.className = 'promo-msg promo-msg--ok';
           msgEl.textContent = (hood.label || 'Neighbourhood') + ' pricing applied — $'
@@ -165,7 +165,7 @@
       ['Emptied by', fd.get('emptied_by') || '']
     ];
     if (off > 0) rows.push(['Coupon' + (coupon && coupon.code ? ' (' + coupon.code + ')' : ''), '−$' + (Math.round(off * 100) / 100)]);
-    if (hood) rows.push([(hood.label || 'Neighbourhood') + ' price (' + hood.code + ')', '$' + price + ' per service']);
+    if (hood && hoodPrice(pk, n) != null) rows.push([(hood.label || 'Neighbourhood') + ' price (' + hood.code + ')', '$' + price + ' per service']);
     var _sched = scheduledStart();
     var totalRow = _sched ? ['Charged today', '$0 — first charge ' + prettyDate(_sched)] : ['Today’s charge', '$' + chargeToday(pk, n)];
     var el = root.querySelector('[data-review]');
@@ -177,19 +177,27 @@
   // ---- Service-area ZIP check (dropdown of in-area ZIPs) ----
   var zipInput = document.getElementById('service-zip');
   var zipMsg = root.querySelector('[data-zip-msg]');
-  if (zipInput) {
-    zipInput.addEventListener('change', function () {
-      var v = zipInput.value;
-      if (!v) { zipMsg.textContent = ''; zipMsg.className = 'zip-msg'; return; }
-      if (v === 'other') {
-        zipMsg.textContent = 'Sorry, that’s outside our current service area. Call 818-925-BINS — we’re always expanding!';
-        zipMsg.className = 'zip-msg zip-msg--warn';
-      } else {
-        zipMsg.textContent = '✓ Great — we service your area!';
-        zipMsg.className = 'zip-msg zip-msg--ok';
-      }
-    });
+  function zipCheck() {
+    if (!zipInput || !zipMsg) return;
+    var v = String(zipInput.value || '').trim();
+    if (!v) { zipMsg.textContent = ''; zipMsg.className = 'zip-msg'; return; }
+    if (phoneMode) {
+      // Staff may sign up outside the usual area, so say what is true rather than claiming
+      // every ZIP is covered.
+      var known = ZIPS.indexOf(v) > -1;
+      zipMsg.textContent = known ? '✓ In the usual service area.' : 'Outside the usual service area — allowed on a phone sign-up.';
+      zipMsg.className = 'zip-msg ' + (known ? 'zip-msg--ok' : 'zip-msg--warn');
+      return;
+    }
+    if (v === 'other') {
+      zipMsg.textContent = 'Sorry, that’s outside our current service area. Call 818-925-BINS — we’re always expanding!';
+      zipMsg.className = 'zip-msg zip-msg--warn';
+    } else {
+      zipMsg.textContent = '✓ Great — we service your area!';
+      zipMsg.className = 'zip-msg zip-msg--ok';
+    }
   }
+  if (zipInput) zipInput.addEventListener('change', zipCheck);
 
   // ---- Billing address toggle ----
   var billingSame = document.getElementById('billing-same');
@@ -258,6 +266,9 @@
       zipText.required = true; zipText.setAttribute('inputmode', 'numeric');
       zipText.setAttribute('pattern', '[0-9]{5}'); zipText.placeholder = '5-digit ZIP';
       zipSel.parentNode.replaceChild(zipText, zipSel);
+      zipInput = zipText;              // the old reference now points at a detached element
+      zipText.addEventListener('change', zipCheck);
+      zipText.addEventListener('input', zipCheck);
       var zm = root.querySelector('[data-zip-msg]');
       if (zm) { zm.textContent = 'Phone sign-up — any ZIP is accepted, including outside the usual service area.'; zm.className = 'zip-msg'; }
     }
@@ -350,7 +361,7 @@
       if (cityInput && city) cityInput.value = city.longText;
       if (zip && zipInput) {
         var z = zip.longText;
-        zipInput.value = ZIPS.indexOf(z) > -1 ? z : 'other';
+        zipInput.value = (phoneMode || ZIPS.indexOf(z) > -1) ? z : 'other';
         zipInput.dispatchEvent(new Event('change')); // run our service-area check
       }
     }

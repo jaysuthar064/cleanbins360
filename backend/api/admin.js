@@ -2,10 +2,11 @@ import crypto from "node:crypto";
 import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anchorTimestamp, resolveProduct } from "../lib/stripe.js";
 import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimpReady, PLAN_TAG, MANAGED_TAGS, tagDiff, ensureMergeField, setMemberMergeField, REFCODE_TAG } from "../lib/mailchimp.js";
 import { genReferralCode, findReferrer } from "../lib/referral.js";
+import { NEIGHBORHOOD_PROMOS, findNeighborhoodPromo, neighborhoodPriceCents } from "../lib/promos.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken } from "../lib/auth.js";
 import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
-import { siteUrl } from "../lib/site.js";
+import { siteUrl, SITE_ORIGIN } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
 import { workizConfigured, workizByEmail } from "../lib/workiz-api.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
@@ -3115,6 +3116,48 @@ async function dealCustomer(body, doIt) {
   return { name: cust.name || name, email, credit: (DEAL_CREDIT_CENTS / 100).toFixed(2), code, reuse: existing.length > 0, mcNote };
 }
 
+// Fill in (or correct) the details of someone already added. The $50 is NOT re-applied: this
+// only ever writes the service fields, so it is safe to use as often as needed.
+async function dealUpdate(body) {
+  const id = String(body.id || "").trim();
+  if (!/^cus_[A-Za-z0-9]+$/.test(id)) throw new Error("Invalid customer reference.");
+  const cust = await stripe("customers/" + id);
+  if (!cust || cust.deleted) throw new Error("That customer no longer exists.");
+  if (((cust.metadata || {}).deal_source || "") !== DEAL_SOURCE) throw new Error("That customer did not come in through " + DEAL_LABEL + ".");
+
+  const patch = {};
+  const put = (key, val) => { const v = String(val == null ? "" : val).trim(); if (v) patch[key] = v; };
+  put("service_address", body.address);
+  put("gate_code", body.gate_code);
+  put("instructions", body.instructions);
+  put("deal_certificate", body.certificate);
+  const day = String(body.trash_day || "").trim();
+  if (day) { if (!DAYS.includes(day)) throw new Error("Pick a valid trash day."); patch.trash_day = day; }
+  const emptied = String(body.emptied_by || "").trim();
+  if (emptied) { if (!EMPTIED_BY.includes(emptied)) throw new Error("Pick a valid “bins emptied by” time."); patch.emptied_by = emptied; }
+  const bins = parseInt(body.bins, 10);
+  if (Number.isFinite(bins) && bins > 0) { patch.deal_bins = String(Math.min(20, bins)); patch.bins = String(Math.min(20, bins)); }
+
+  // A certificate stays unique to one customer, same rule as when they were added.
+  if (patch.deal_certificate) {
+    const q = encodeURIComponent("metadata['deal_certificate']:'" + patch.deal_certificate.replace(/'/g, "") + "'");
+    let clash = [];
+    try { clash = (await stripe("customers/search?query=" + q + "&limit=2")).data || []; } catch (e) { /* search is a bonus */ }
+    const other = clash.find((x) => x.id !== id);
+    if (other) throw new Error("Certificate " + patch.deal_certificate + " is already recorded against " + (other.name || other.email || "another customer") + ".");
+  }
+
+  const fields = {};
+  if (Object.keys(patch).length) fields.metadata = patch;
+  const phone = String(body.phone || "").trim();
+  if (phone) fields.phone = phone;
+  const name = String(body.name || "").trim();
+  if (name) fields.name = name;
+  if (!Object.keys(fields).length) throw new Error("Nothing to save — fill in at least one field.");
+  await stripe("customers/" + id, "POST", fields);
+  return { name: name || cust.name || cust.email || id };
+}
+
 // Who came in through the deal, and what they have bought since. Conversion means a live
 // recurring plan OR any payment at all: the $49 never touches Stripe, so any charge we can see
 // is money they spent with us after the deal.
@@ -3132,6 +3175,8 @@ async function dealReport() {
     return {
       id: c.id, name: c.name || c.email || c.id, email: c.email || "",
       date: m.deal_date || "", bins: m.deal_bins || m.bins || "", cert: m.deal_certificate || "",
+      phone: c.phone || "", address: m.service_address || "", trashDay: m.trash_day || "",
+      emptiedBy: m.emptied_by || "", gate: m.gate_code || "", notes: m.instructions || "",
       code: m.referral_code || "", creditGiven: m.deal_credit_given === "1" ? parseInt(m.deal_credit_cents || "0", 10) : 0,
       balance: c.balance || 0,
       plan: live ? (PLAN_LABEL[(live.metadata || {}).plan] || (live.metadata || {}).plan || "Recurring") : "",
@@ -3223,6 +3268,37 @@ ${navBar("deals")}
 </div></body></html>`;
 }
 
+function dealEditPage(c, msg, err) {
+  const fld = (label, input) => `<label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">${label}${input}</label>`;
+  const inp = (name, type, value, extra) => `<input name="${name}" type="${type}" value="${esc(value || "")}" ${extra || ""} style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">`;
+  const sel = (name, options, chosen, blank) => `<select name="${name}" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">${blank}</option>${options.map((o) => `<option value="${esc(o)}"${o === chosen ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Edit ${esc(c.name)} — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("deals")}
+<div class="wrap">
+  <h1>${esc(c.name)}</h1>
+  <p class="sub">Fill in anything that wasn't taken at the time. Saving here <b>never</b> re-applies the $50 — that has already been given.</p>
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+  <div class="daycard" style="padding:18px;max-width:900px">
+    <form method="POST" action="/api/admin" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;align-items:end">
+      <input type="hidden" name="action" value="deal_update">
+      <input type="hidden" name="id" value="${esc(c.id)}">
+      ${fld("Name", inp("name", "text", c.name))}
+      ${fld("Phone", inp("phone", "tel", c.phone))}
+      ${fld("Service address", inp("address", "text", c.address))}
+      ${fld("Bins", inp("bins", "number", c.bins, 'min="1" max="20"'))}
+      ${fld("Trash day", sel("trash_day", DAYS, c.trashDay, "Not known yet"))}
+      ${fld("Bins emptied by", sel("emptied_by", EMPTIED_BY, c.emptiedBy, "Not known yet"))}
+      ${fld("Gate / access code", inp("gate_code", "text", c.gate))}
+      ${fld("Special instructions", inp("instructions", "text", c.notes))}
+      ${fld("Certificate no.", inp("certificate", "text", c.cert))}
+      <button class="btn" type="submit" style="cursor:pointer">Save</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:14px 0 0">Email: <b>${esc(c.email)}</b> · bought the deal ${esc(c.date) || "—"} · <a href="/api/admin?deals=1">back to the list</a></p>
+  </div>
+</div></body></html>`;
+}
+
 function dealsPage(r, msg, err) {
   const today = new Date().toISOString().slice(0, 10);
   const pct = r.sold ? Math.round((r.converted / r.sold) * 100) : 0;
@@ -3236,7 +3312,15 @@ function dealsPage(r, msg, err) {
     <td data-label="Credit left" class="num">${c.balance < 0 ? money(c.balance) : "<span class='muted'>used up</span>"}</td>
     <td data-label="Converted">${c.converted ? `<span class="badge badge--good">Yes</span>${c.plan ? `<div class="muted" style="font-size:.8rem">${esc(c.plan)}</div>` : ""}` : "<span class='muted'>Not yet</span>"}</td>
     <td data-label="Spent with us" class="num">${c.spend ? money(c.spend) : "<span class='muted'>—</span>"}</td>
-  </tr>`).join("");
+  </tr>
+  <tr class="deal-detail"><td colspan="6" style="padding-top:0">
+    <div style="background:#f8fafc;border:1px solid #eef1f6;border-radius:9px;padding:12px 14px;font-size:.86rem;line-height:1.7">
+      ${[["Phone", c.phone], ["Address", c.address], ["Bins", c.bins], ["Trash day", c.trashDay],
+         ["Emptied by", c.emptiedBy], ["Gate / access", c.gate], ["Notes", c.notes]]
+        .map(([k, v]) => `<span style="display:inline-block;margin-right:18px"><span class="muted">${k}:</span> <b>${v ? esc(String(v)) : "—"}</b></span>`).join("")}
+      <a class="btn--ghost" style="padding:5px 11px;border-radius:8px;font-size:.8rem;margin-left:4px" href="/api/admin?deals=1&edit=${esc(c.id)}">Edit / fill in</a>
+    </div>
+  </td></tr>`).join("");
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(DEAL_LABEL)} — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
 ${navBar("deals")}
@@ -3292,6 +3376,115 @@ ${navBar("deals")}
     </ul>
   </div>
 </div></body></html>`;
+}
+
+// ---- Move an existing customer onto a neighbourhood promo (e.g. OAKFOREST) ----------------
+// New sign-ups get the promo price by entering the code at checkout. Customers who were already
+// on a plan need their subscription repriced, which is what this does: no charge today, the new
+// rate simply applies from their next renewal, and their bin count is corrected at the same time
+// (the neighbourhood rate covers 3 bins, and several of them are only having 2 cleaned).
+//
+// It goes through applyItemVerified, the same guarded path the pricing tools use: Stripe is asked
+// to preview the change first, and it is abandoned if the preview does not come back with exactly
+// the expected amount, quantity and date.
+async function promoMove(email, code, nBins, doIt) {
+  const promo = findNeighborhoodPromo(code);
+  if (!promo) throw new Error("Unknown promo code.");
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+
+  const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
+  const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
+  if (!sub) throw new Error("That customer has no active subscription, so there is no price to change. Sign them up with the code instead.");
+  if (sub.items.data.length !== 1 || sub.schedule) throw new Error("This subscription is set up unusually — change it in Stripe directly.");
+
+  const item = sub.items.data[0];
+  const months = item.price.recurring && item.price.recurring.interval_count;
+  const plan = PLAN_BY_MONTHS[months];
+  if (!plan) throw new Error("This tool only works for monthly, every-2-months, quarterly and twice-a-year subscriptions.");
+
+  const bins = Math.max(1, Math.min(20, parseInt(nBins, 10) || 0));
+  if (!bins) throw new Error("Enter how many bins (1–20).");
+
+  const amount = neighborhoodPriceCents(promo, plan, bins, await getPricing());
+  if (amount == null) {
+    const names = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Twice a Year" };
+    throw new Error((cust.name || email) + " is on " + (names[plan] || plan) + ", which the " + promo.code + " promo doesn't cover. Switch their plan first, or leave them as they are.");
+  }
+
+  const nowCents = itemTotalCents(item);
+  const nextTs = sub.current_period_end || item.current_period_end;
+  const nextLabel = nextTs ? new Date(nextTs * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : "their next renewal";
+
+  if (!doIt) {
+    return { name: cust.name || cust.email || email, email: cust.email || email, code: promo.code, label: promo.label,
+      plan, planLabel: PLAN_LABEL[plan] || plan, binsNow: item.quantity || 1, bins,
+      nowCents, amount, nextLabel, already: (sub.metadata || {}).promo_neighborhood === promo.code };
+  }
+
+  await applyItemVerified(sub, binPricedItem(item.id, productIdOf(item.price), months, bins, amount), {
+    expectCents: amount, expectQty: bins, who: cust.name || email,
+    metadata: { plan, bins: String(bins), promo_neighborhood: promo.code,
+      special_price: "keep", special_note: promo.label + " promo (" + promo.code + ")" },
+  });
+  await stripe("customers/" + cust.id, "POST", { metadata: { bins: String(bins), promo_neighborhood: promo.code } });
+  return { name: cust.name || email, amount: (amount / 100).toFixed(2), bins, nextLabel };
+}
+
+function promoMovePage(p) {
+  const money2 = (c) => "$" + (Math.abs(c || 0) / 100).toFixed(2);
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Confirm promo price — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+${navBar("promos")}
+<div class="wrap">
+  <h1>Move ${esc(p.name)} onto the ${esc(p.label)} price</h1>
+  <div class="daycard" style="padding:24px;max-width:620px">
+    ${p.already ? `<div class="warn" style="margin-bottom:16px">They are already on the ${esc(p.code)} price. This will simply re-apply it.</div>` : ""}
+    <ul style="line-height:2;margin:0 0 18px;padding-left:20px">
+      <li>Plan stays <b>${esc(p.planLabel)}</b></li>
+      <li>Bins <b>${p.binsNow}</b> &rarr; <b>${p.bins}</b></li>
+      <li>Price per service <b>${money2(p.nowCents)}</b> &rarr; <b>${money2(p.amount)}</b></li>
+      <li><b>Nothing is charged today.</b> The new price applies from <b>${esc(p.nextLabel)}</b>.</li>
+    </ul>
+    <p class="muted" style="font-size:.86rem;margin:0 0 18px">Their subscription is marked as a special price, so no bulk price change will overwrite it.</p>
+    <form method="POST" action="/api/admin" style="display:flex;gap:12px;align-items:center">
+      <input type="hidden" name="action" value="promo_move_confirm">
+      <input type="hidden" name="email" value="${esc(p.email)}">
+      <input type="hidden" name="code" value="${esc(p.code)}">
+      <input type="hidden" name="bins" value="${esc(p.bins)}">
+      <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; apply</button>
+      <a class="btn--ghost" href="/api/admin?promos=1">Cancel</a>
+    </form>
+  </div>
+</div></body></html>`;
+}
+
+// The neighbourhood promos, shown on the Promo codes page so they are visible rather than buried
+// in the code, together with the tool for moving an existing customer onto one.
+function neighborhoodCard() {
+  const names = { monthly: "Monthly", bimonthly: "Bi-Monthly", quarterly: "Quarterly", biannual: "Twice a Year" };
+  const rows = Object.entries(NEIGHBORHOOD_PROMOS).map(([code, p]) => `<tr>
+    <td data-label="Code"><span class="code">${esc(code)}</span></td>
+    <td data-label="Neighbourhood"><b>${esc(p.label)}</b></td>
+    <td data-label="Price">${Object.entries(p.prices).map(([k, v]) => `${esc(names[k] || k)} <b>$${(v / 100).toFixed(0)}</b>`).join(" · ")} <span class="muted">per service, up to ${p.includedBins} bins</span></td>
+  </tr>`).join("");
+  const codeOptions = Object.keys(NEIGHBORHOOD_PROMOS).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  return `<div class="daycard" style="margin-bottom:22px">
+    <div class="daycard__h"><h2>Neighbourhood pricing</h2></div>
+    <table><thead><tr><th>Code</th><th>Neighbourhood</th><th>Price</th></tr></thead><tbody>${rows}</tbody></table>
+    <div style="padding:18px;border-top:1px solid #eef1f6">
+      <p class="muted" style="font-size:.86rem;margin:0 0 12px">These are a <b>standing price</b>, not money off — they apply to every service, so a new customer simply enters the code at checkout. Use this to move an <b>existing</b> customer onto the price. Nothing is charged today; the new rate starts at their next renewal.</p>
+      <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+        <input type="hidden" name="action" value="promo_move">
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+          <input name="email" type="email" required placeholder="them@example.com" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"></label>
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Promo
+          <select name="code" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">${codeOptions}</select></label>
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Bins
+          <input name="bins" type="number" min="1" max="20" value="3" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:90px"></label>
+        <button class="btn" type="submit" style="cursor:pointer">Review change</button>
+      </form>
+    </div>
+  </div>`;
 }
 
 const NAV_ICON = {
@@ -3407,6 +3600,8 @@ ${navBar("promos")}
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
   ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
 
+  ${neighborhoodCard()}
+
   <div class="daycard" style="padding:20px">
     <div class="daycard__h"><h2>Create a new code</h2></div>
     <form method="POST" action="/api/admin">
@@ -3467,6 +3662,11 @@ export default async function handler(req, res) {
       try { res.statusCode = 200; return res.end(schedulePreviewPage(await schedulePlan(body.email, body.plan, body.bins, body.start, body.price, body.charge_today, false))); }
       catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?err=" + encodeURIComponent(e.message || "Couldn't preview.")); return res.end(); }
     }
+    if (authed && body.action === "promo_move") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      try { res.statusCode = 200; return res.end(promoMovePage(await promoMove(body.email, body.code, body.bins, false))); }
+      catch (e) { res.statusCode = 302; res.setHeader("Location", "/api/admin?promos=1&err=" + encodeURIComponent(e.message || "Couldn't review that change.")); return res.end(); }
+    }
     if (authed && body.action === "deal_preview") {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       try { res.statusCode = 200; return res.end(dealPreviewPage(await dealCustomer(body, false))); }
@@ -3487,6 +3687,14 @@ export default async function handler(req, res) {
         if (body.action === "partner_new") {
           const c = await createPartner(body);
           q = "?partners=1&ok=" + encodeURIComponent("Partner " + c + " created.");
+        }
+        else if (body.action === "promo_move_confirm") {
+          const r = await promoMove(body.email, body.code, body.bins, true);
+          q = "?promos=1&ok=" + encodeURIComponent(r.name + " moved to $" + r.amount + " per service for " + r.bins + " bins — from " + r.nextLabel + ". Nothing was charged today.");
+        }
+        else if (body.action === "deal_update") {
+          const d = await dealUpdate(body);
+          q = "?deals=1&ok=" + encodeURIComponent(d.name + "’s details saved.");
         }
         else if (body.action === "deal_create") {
           const d = await dealCustomer(body, true);
@@ -3670,6 +3878,7 @@ export default async function handler(req, res) {
         else if (body.action === "charge_align") q = "?upcoming=offcycle&err=" + encodeURIComponent(e.message || "Couldn't charge & align this customer.");
         else if (body.action === "trash_apply") q = "?trashday=1&err=" + encodeURIComponent(e.message || "Couldn't update trash days.");
         else if (body.action === "workiz_apply") q = "?workiz=1&err=" + encodeURIComponent(e.message || "Workiz import failed.");
+        else if (String(body.action || "").startsWith("promo_move")) q = "?promos=1&err=" + encodeURIComponent(e.message || "That change didn't go through — nothing was altered.");
         else if (String(body.action || "").startsWith("deal_")) q = "?deals=1&err=" + encodeURIComponent(e.message || "Couldn't add that customer — nothing was changed.");
         else if (String(body.action || "").startsWith("ref_")) q = "?referrals=1&err=" + encodeURIComponent(e.message || "Couldn't update referral codes.");
         else if (String(body.action || "").startsWith("fp_")) q = "?failed=1&err=" + encodeURIComponent(e.message || "That charge didn't go through \u2014 nothing was changed.");
@@ -3857,6 +4066,14 @@ export default async function handler(req, res) {
       res.statusCode = 200; return res.end(csv);
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the CSV: " + (e.message || "error"))); }
   }
+  if (/[?&]deals=1/.test(req.url || "") && /[?&]edit=cus_/.test(req.url || "")) {
+    try {
+      const want = qparam("edit");
+      const row = (await dealReport()).rows.find((x) => x.id === want);
+      if (!row) { res.statusCode = 302; res.setHeader("Location", "/api/admin?deals=1&err=" + encodeURIComponent("That customer isn't on the list.")); return res.end(); }
+      res.statusCode = 200; return res.end(dealEditPage(row, qparam("ok"), qparam("err")));
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't open that customer: " + (e.message || "error"))); }
+  }
   if (/[?&]deals=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(dealsPage(await dealReport(), qparam("ok"), qparam("err"))); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the Conejo Deals page: " + (e.message || "error"))); }
@@ -3925,8 +4142,9 @@ export default async function handler(req, res) {
     try { partners = await fetchPartners(); }
     catch (e) { err = err || ("Couldn't load partners: " + (e.message || "error")); }
     res.statusCode = 200;
-    const base = "https://" + (req.headers.host || "cleanbins360.vercel.app");
-    return res.end(partnersPage(partners, base, q("ok"), err));
+    // The storefront, NOT the API host: /pages/signup is a Shopify page, so building this from
+    // req.headers.host produced cleanbins360.vercel.app/pages/signup, which 404s.
+    return res.end(partnersPage(partners, SITE_ORIGIN, q("ok"), err));
   }
 
   // the payments summary loads alongside the route, and never holds the page up for long
