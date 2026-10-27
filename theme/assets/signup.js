@@ -129,6 +129,24 @@
     }
     root.querySelector('[data-sum-note]').textContent = note;
     refreshCommitment();
+
+    // If they applied a neighbourhood code and then switched to a plan it does not cover, say so
+    // here and now. Otherwise the form would quietly show list price and the sign-up would only
+    // be refused at the payment step, which is a poor place to find out.
+    if (hood) {
+      var msgEl = document.getElementById('coupon-msg');
+      if (msgEl) {
+        if (hoodPrice(pk, n) == null) {
+          msgEl.className = 'promo-msg promo-msg--warn';
+          msgEl.textContent = (hood.label || 'That') + ' pricing applies to the '
+            + (hood.planNames || 'Quarterly or Twice a Year') + ' plan only — this plan is at the usual price.';
+        } else {
+          msgEl.className = 'promo-msg promo-msg--ok';
+          msgEl.textContent = (hood.label || 'Neighbourhood') + ' pricing applied — $'
+            + hoodPrice(pk, n) + ' per service, every service.';
+        }
+      }
+    }
     var ex = root.querySelector('[data-billing-explain]'); if (ex) ex.textContent = explain;
   }
 
@@ -197,7 +215,7 @@
           promoApply.disabled = false; promoApply.textContent = 'Apply';
           if (d && d.valid && d.neighborhood) {
             // A standing price for that estate - applies to every service, not just the first.
-            hood = { code: d.code, label: d.label, includedBins: d.included_bins, prices: d.prices };
+            hood = { code: d.code, label: d.label, includedBins: d.included_bins, prices: d.prices, planNames: d.plan_names };
             var covered = hoodPrice(plan(), bins());
             if (promoMsg) {
               promoMsg.className = 'promo-msg promo-msg--ok';
