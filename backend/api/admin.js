@@ -3528,12 +3528,18 @@ let MAPS_KEY = null;
 async function mapsKey() {
   if (MAPS_KEY !== null) return MAPS_KEY;
   MAPS_KEY = "";
+  // Read it from the public sign-up page rather than the Shopify Admin API. The key is already
+  // in that page's source - it has to be, the browser uses it - so this needs no extra API
+  // permission and cannot be broken by the Admin token's scopes. An env var overrides it.
+  const fromEnv = String(process.env.GOOGLE_MAPS_KEY || "").trim();
+  if (fromEnv) { MAPS_KEY = fromEnv; return MAPS_KEY; }
   try {
-    const id = await liveThemeId();
-    const a = await shopifyAdmin("themes/" + id + "/assets.json?asset%5Bkey%5D=templates/page.signup.json");
-    const v = a && a.asset && a.asset.value;
-    const m = v && v.match(/"google_maps_key"\s*:\s*"([^"]+)"/);
-    if (m) MAPS_KEY = m[1];
+    const r = await fetch(siteUrl("/pages/signup"), { headers: { "User-Agent": "cleanbins360-admin" } });
+    if (r.ok) {
+      const html = await r.text();
+      const m = html.match(/maps\.googleapis\.com\/maps\/api\/js\?key=([A-Za-z0-9_\-]+)/);
+      if (m) MAPS_KEY = m[1];
+    }
   } catch (e) { /* a convenience, never a reason to fail the page */ }
   return MAPS_KEY;
 }
