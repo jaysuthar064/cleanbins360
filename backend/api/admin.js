@@ -3113,7 +3113,34 @@ async function dealCustomer(body, doIt) {
     }
   }
 
-  return { name: cust.name || name, email, credit: (DEAL_CREDIT_CENTS / 100).toFixed(2), code, reuse: existing.length > 0, mcNote };
+  // ---- Hand the new customer to Zapier, so it can create the Workiz job ----
+  // Nothing reaches Workiz on its own for these: the Workiz Zap fires on a Stripe payment, and
+  // the deal was paid on the third party's site. A Zapier "Catch Hook" closes that gap. Set
+  // ZAPIER_DEAL_HOOK_URL in Vercel to the hook address and this starts working; leave it unset
+  // and the tool behaves exactly as before. Never fatal - the customer and the $50 are already
+  // correct in Stripe, so a webhook problem must not fail the whole thing.
+  let zapNote = "";
+  const hook = String(process.env.ZAPIER_DEAL_HOOK_URL || "").trim();
+  if (/^https:\/\/hooks\.zapier\.com\//.test(hook)) {
+    try {
+      const nameParts = name.split(/\s+/);
+      const r = await fetch(hook, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: DEAL_LABEL, first_name: nameParts[0] || "", last_name: nameParts.slice(1).join(" "),
+          name, email, phone, service_address: address, bins: String(bins),
+          trash_day: day || "", emptied_by: emptied || "", gate_code: gate || "",
+          instructions: notes || "", certificate: cert || "", deal_date: dateStr,
+          referral_code: code || "", stripe_customer_id: cust.id,
+        }),
+      });
+      zapNote = r.ok ? "Sent to Workiz via Zapier." : "Zapier didn't accept it (" + r.status + ") — add the Workiz job by hand.";
+    } catch (e) {
+      zapNote = "Couldn't reach Zapier — add the Workiz job by hand.";
+    }
+  }
+
+  return { name: cust.name || name, email, credit: (DEAL_CREDIT_CENTS / 100).toFixed(2), code, reuse: existing.length > 0, mcNote, zapNote };
 }
 
 // Fill in (or correct) the details of someone already added. The $50 is NOT re-applied: this
@@ -3353,7 +3380,7 @@ ${navBar("deals")}
       ${fld("Special instructions", inp("instructions", "text", 'placeholder="optional"'))}
       <button class="btn" type="submit" style="cursor:pointer">Review</button>
     </form>
-    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Nothing is written until you confirm on the next screen. Create the Workiz job yourself, tagged <b>${esc(DEAL_LABEL)}</b>.</p>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Nothing is written until you confirm on the next screen. ${/^https:\/\/hooks\.zapier\.com\//.test(String(process.env.ZAPIER_DEAL_HOOK_URL || "")) ? `The Workiz job is created for you by Zapier.` : `Create the Workiz job yourself, tagged <b>${esc(DEAL_LABEL)}</b>.`}</p>
   </div>
 
   <div class="daycard">
@@ -3701,6 +3728,7 @@ export default async function handler(req, res) {
           const bits = [(d.reuse ? "Updated " : "Added ") + d.name, "$" + d.credit + " credit applied"];
           if (d.code) bits.push("referral code " + d.code);
           bits.push(d.mcNote);
+          if (d.zapNote) bits.push(d.zapNote);
           q = "?deals=1&ok=" + encodeURIComponent(bits.join(" · ") + " — now create their job in Workiz.");
         }
         else if (body.action === "promo_new") q += "&ok=" + encodeURIComponent("Code " + (await createPromo(body)) + " created.");
