@@ -3295,7 +3295,7 @@ ${navBar("deals")}
 </div></body></html>`;
 }
 
-function dealEditPage(c, msg, err) {
+function dealEditPage(c, msg, err, gkey) {
   const fld = (label, input) => `<label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">${label}${input}</label>`;
   const inp = (name, type, value, extra) => `<input name="${name}" type="${type}" value="${esc(value || "")}" ${extra || ""} style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">`;
   const sel = (name, options, chosen, blank) => `<select name="${name}" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">${blank}</option>${options.map((o) => `<option value="${esc(o)}"${o === chosen ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
@@ -3312,7 +3312,7 @@ ${navBar("deals")}
       <input type="hidden" name="id" value="${esc(c.id)}">
       ${fld("Name", inp("name", "text", c.name))}
       ${fld("Phone", inp("phone", "tel", c.phone))}
-      ${fld("Service address", inp("address", "text", c.address))}
+      ${fld("Service address", `<span class="addrwrap" style="display:block"><input name="address" id="deal-address" type="text" value="${esc(c.address || '')}" placeholder="Start typing the address…" autocomplete="off" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:100%"></span>`)}
       ${fld("Bins", inp("bins", "number", c.bins, 'min="1" max="20"'))}
       ${fld("Trash day", sel("trash_day", DAYS, c.trashDay, "Not known yet"))}
       ${fld("Bins emptied by", sel("emptied_by", EMPTIED_BY, c.emptiedBy, "Not known yet"))}
@@ -3321,12 +3321,13 @@ ${navBar("deals")}
       ${fld("Certificate no.", inp("certificate", "text", c.cert))}
       <button class="btn" type="submit" style="cursor:pointer">Save</button>
     </form>
+    ${addrAutocomplete(gkey, "deal-address")}
     <p class="muted" style="font-size:.82rem;margin:14px 0 0">Email: <b>${esc(c.email)}</b> · bought the deal ${esc(c.date) || "—"} · <a href="/api/admin?deals=1">back to the list</a></p>
   </div>
 </div></body></html>`;
 }
 
-function dealsPage(r, msg, err) {
+function dealsPage(r, msg, err, gkey) {
   const today = new Date().toISOString().slice(0, 10);
   const pct = r.sold ? Math.round((r.converted / r.sold) * 100) : 0;
   const fld = (label, input) => `<label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">${label}${input}</label>`;
@@ -3370,7 +3371,7 @@ ${navBar("deals")}
       ${fld("Name", inp("name", "text", 'required placeholder="Jane Smith"'))}
       ${fld("Email", inp("email", "email", 'required placeholder="jane@example.com"'))}
       ${fld("Phone", inp("phone", "tel", 'required placeholder="(805) 555-0134"'))}
-      ${fld("Service address", inp("address", "text", 'required placeholder="123 Oak St, Thousand Oaks, CA 91360"'))}
+      ${fld("Service address", `<span class="addrwrap" style="display:block"><input name="address" id="deal-address" type="text" required placeholder="Start typing the address…" autocomplete="off" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:100%"></span>`)}
       ${fld("Bins", inp("bins", "number", 'required min="1" max="20" value="2"'))}
       ${fld("Trash day", `<select name="trash_day" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">Not known yet</option>${DAYS.map((d) => `<option value="${d}">${d}</option>`).join("")}</select>`)}
       ${fld("Bought the deal", inp("deal_date", "date", 'required value="' + today + '"'))}
@@ -3380,6 +3381,7 @@ ${navBar("deals")}
       ${fld("Special instructions", inp("instructions", "text", 'placeholder="optional"'))}
       <button class="btn" type="submit" style="cursor:pointer">Review</button>
     </form>
+    ${addrAutocomplete(gkey, "deal-address")}
     <p class="muted" style="font-size:.82rem;margin:12px 0 0">Nothing is written until you confirm on the next screen. ${/^https:\/\/hooks\.zapier\.com\//.test(String(process.env.ZAPIER_DEAL_HOOK_URL || "")) ? `The Workiz job is created for you by Zapier.` : `Create the Workiz job yourself, tagged <b>${esc(DEAL_LABEL)}</b>.`}</p>
   </div>
 
@@ -3512,6 +3514,104 @@ function neighborhoodCard() {
       </form>
     </div>
   </div>`;
+}
+
+// ---- Address type-ahead on the owner's own forms ------------------------------------------
+// The same Google Places lookup the website uses, so an address can be picked rather than typed
+// out while she has a customer on the phone. The key lives in the published theme's sign-up
+// template (a section setting, not an env var), so it is read from there once and kept for the
+// life of the instance.
+//
+// Entirely optional: with no key, or if Places fails to load, the field is just a normal text
+// box and everything else works exactly as before.
+let MAPS_KEY = null;
+async function mapsKey() {
+  if (MAPS_KEY !== null) return MAPS_KEY;
+  MAPS_KEY = "";
+  try {
+    const id = await liveThemeId();
+    const a = await shopifyAdmin("themes/" + id + "/assets.json?asset%5Bkey%5D=templates/page.signup.json");
+    const v = a && a.asset && a.asset.value;
+    const m = v && v.match(/"google_maps_key"\s*:\s*"([^"]+)"/);
+    if (m) MAPS_KEY = m[1];
+  } catch (e) { /* a convenience, never a reason to fail the page */ }
+  return MAPS_KEY;
+}
+
+// Markup + script that turns one input into an address picker. Fills the whole one-line address,
+// which is the shape the rest of the dashboard, the route and Workiz expect.
+function addrAutocomplete(key, inputId) {
+  if (!key) return "";
+  return `<style>
+  .addrwrap{position:relative}
+  .addrsug{position:absolute;left:0;right:0;top:100%;z-index:40;background:#fff;border:1px solid #dbe4f0;border-top:none;
+    border-radius:0 0 9px 9px;box-shadow:0 10px 24px rgba(15,23,42,.10);max-height:250px;overflow:auto}
+  .addrsug__i{padding:10px 12px;cursor:pointer;font-size:.9rem;border-bottom:1px solid #f2f5f9}
+  .addrsug__i:last-child{border-bottom:none}
+  .addrsug__i:hover,.addrsug__i.is-on{background:#eef3ff}
+</style>
+<script>
+window.cbAdminPlaces = function () {
+  var P = window.google && google.maps && google.maps.places;
+  if (!(P && P.AutocompleteSuggestion && P.AutocompleteSessionToken)) return;
+  var input = document.getElementById(${JSON.stringify(inputId)});
+  if (!input || input.dataset.cbWired) return;
+  input.dataset.cbWired = "1";
+  var wrap = input.parentNode;
+  if (wrap && wrap.classList) wrap.classList.add("addrwrap");
+  var box = document.createElement("div");
+  box.className = "addrsug"; box.hidden = true;
+  wrap.appendChild(box);
+
+  var token = new P.AutocompleteSessionToken(), items = [], active = -1, timer = null;
+  function close() { box.hidden = true; box.innerHTML = ""; items = []; active = -1; }
+  function choose(i) {
+    var s = items[i];
+    if (!s || !s.placePrediction) return;
+    var place = s.placePrediction.toPlace();
+    place.fetchFields({ fields: ["formattedAddress"] }).then(function () {
+      if (place.formattedAddress) input.value = String(place.formattedAddress).replace(/,\\s*USA$/, "");
+      close();
+      input.focus();
+    }).catch(close);
+  }
+  function render(list) {
+    items = list || [];
+    if (!items.length) { close(); return; }
+    box.innerHTML = "";
+    items.forEach(function (s, i) {
+      var el = document.createElement("div");
+      el.className = "addrsug__i";
+      el.textContent = (s.placePrediction && s.placePrediction.text) ? s.placePrediction.text.toString() : "";
+      el.addEventListener("mousedown", function (e) { e.preventDefault(); choose(i); });
+      box.appendChild(el);
+    });
+    box.hidden = false;
+  }
+  input.setAttribute("autocomplete", "off");
+  input.addEventListener("input", function () {
+    var v = input.value.trim();
+    if (timer) clearTimeout(timer);
+    if (v.length < 3) { close(); return; }
+    timer = setTimeout(function () {
+      P.AutocompleteSuggestion.fetchAutocompleteSuggestions({ input: v, sessionToken: token, includedRegionCodes: ["us"] })
+        .then(function (r) { render(r.suggestions); })
+        .catch(function () { close(); });
+    }, 220);
+  });
+  input.addEventListener("keydown", function (e) {
+    if (box.hidden) return;
+    var n = box.querySelectorAll(".addrsug__i");
+    if (e.key === "ArrowDown") { e.preventDefault(); active = Math.min(n.length - 1, active + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); active = Math.max(0, active - 1); }
+    else if (e.key === "Enter") { if (active > -1) { e.preventDefault(); choose(active); } return; }
+    else if (e.key === "Escape") { close(); return; }
+    n.forEach(function (el, i) { el.classList.toggle("is-on", i === active); });
+  });
+  document.addEventListener("click", function (e) { if (e.target !== input && !box.contains(e.target)) close(); });
+};
+</script>
+<script async src="https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&libraries=places&loading=async&callback=cbAdminPlaces"></script>`;
 }
 
 const NAV_ICON = {
@@ -4099,11 +4199,11 @@ export default async function handler(req, res) {
       const want = qparam("edit");
       const row = (await dealReport()).rows.find((x) => x.id === want);
       if (!row) { res.statusCode = 302; res.setHeader("Location", "/api/admin?deals=1&err=" + encodeURIComponent("That customer isn't on the list.")); return res.end(); }
-      res.statusCode = 200; return res.end(dealEditPage(row, qparam("ok"), qparam("err")));
+      res.statusCode = 200; return res.end(dealEditPage(row, qparam("ok"), qparam("err"), await mapsKey()));
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't open that customer: " + (e.message || "error"))); }
   }
   if (/[?&]deals=1/.test(req.url || "")) {
-    try { res.statusCode = 200; return res.end(dealsPage(await dealReport(), qparam("ok"), qparam("err"))); }
+    try { res.statusCode = 200; return res.end(dealsPage(await dealReport(), qparam("ok"), qparam("err"), await mapsKey())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the Conejo Deals page: " + (e.message || "error"))); }
   }
 
