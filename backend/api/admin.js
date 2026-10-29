@@ -42,6 +42,38 @@ function esc(s) {
 }
 function zipOf(addr) { const m = String(addr || "").match(/(\d{5})(?!.*\d{5})/); return m ? m[1] : ""; }
 
+// Workiz's Zapier action takes street, city, state and postal code as SEPARATE fields, so the
+// one-line address we store gets split here rather than in a Zapier Formatter step (which would
+// cost an extra task on every customer). Deliberately cautious: anything it can't work out comes
+// back empty, and the full one-line address is always sent alongside these, so a mapping built on
+// the full line keeps working either way.
+const US_STATES = ("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT " +
+  "NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC").split(" ");
+function addressParts(addr) {
+  let s = String(addr || "").trim().replace(/,\s*(usa|united states)\.?$/i, "").trim();
+
+  const zipM = s.match(/\b(\d{5})(?:-\d{4})?\s*$/);
+  const zip = zipM ? zipM[1] : "";
+  if (zipM) s = s.slice(0, zipM.index).replace(/[,\s]+$/, "");
+
+  // Only look for a state once we know there is structure to read, otherwise a street suffix
+  // gets mistaken for one - "123 Oak Ct" would otherwise come out as Connecticut.
+  let state = "";
+  if (zip || s.indexOf(",") > -1) {
+    const stM = s.match(/[,\s]([A-Za-z]{2})\s*$/);
+    if (stM && US_STATES.indexOf(stM[1].toUpperCase()) > -1) {
+      state = stM[1].toUpperCase();
+      s = s.slice(0, stM.index).replace(/[,\s]+$/, "");
+    }
+  }
+
+  const bits = s.split(",").map((x) => x.trim()).filter(Boolean);
+  let city = "";
+  if (bits.length > 1) city = bits.pop();
+  else if (bits.length === 1 && (state || zip) && !/^\d/.test(bits[0])) city = bits.pop();
+  return { street: bits.join(", "), city, state, zip };
+}
+
 // ---- Promo codes -----------------------------------------------------------
 // Newer Stripe API versions omit the coupon object from promotion_codes, so every
 // promotion_codes call is pinned to a version that still returns it inline.
@@ -3124,11 +3156,17 @@ async function dealCustomer(body, doIt) {
   if (/^https:\/\/hooks\.zapier\.com\//.test(hook)) {
     try {
       const nameParts = name.split(/\s+/);
+      const parts = addressParts(address);
       const r = await fetch(hook, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           source: DEAL_LABEL, first_name: nameParts[0] || "", last_name: nameParts.slice(1).join(" "),
           name, email, phone, service_address: address, bins: String(bins),
+          // Split out for Workiz, which wants these as separate fields. The state falls back to
+          // "CA" to match what the public sign-up already sends - the whole service area is
+          // California - so the Workiz field is never left blank.
+          service_street: parts.street, service_city: parts.city,
+          service_state: parts.state || "CA", service_zip: parts.zip,
           trash_day: day || "", emptied_by: emptied || "", gate_code: gate || "",
           instructions: notes || "", certificate: cert || "", deal_date: dateStr,
           referral_code: code || "", stripe_customer_id: cust.id,
