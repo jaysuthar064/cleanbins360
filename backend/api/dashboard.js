@@ -4,6 +4,10 @@ import { siteUrl } from "../lib/site.js";
 
 const LOGO = "https://cleanbins360.com/cdn/shop/files/logo_be226887-4946-4d75-ab23-bac0652da0d2.png?v=1784917664&width=260";
 const PLAN_NAMES = { monthly: "Monthly Cleaning", bimonthly: "Bi-Monthly Cleaning", quarterly: "Quarterly Cleaning", biannual: "Bi-Annual Cleaning", ondemand: "On Demand Cleaning" };
+// Optional details are stored as the literal "None" so Stripe keeps the key and Zapier can
+// map it into Workiz. That placeholder is for us, not for the customer - they see a dash.
+const shown = (v) => (v && v !== "None" ? v : "—");
+
 const oneLineAddr = (a) => a ? [a.line1, [a.city, a.state, a.postal_code].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
 const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—";
 const money = (cents) => cents == null ? "—" : "$" + (cents / 100).toFixed(2);
@@ -220,9 +224,9 @@ th:last-child,td:last-child{padding-right:0}
         <h3>Service details</h3>
         <div class="kv"><span>Service address</span><b>${esc(m.service_address || oneLineAddr(c.address) || "—")}</b></div>
         ${m.billing_same === "no" && m.billing_address ? `<div class="kv"><span>Billing address</span><b>${esc(m.billing_address)}</b></div>` : ""}
-        <div class="kv"><span>Trash day</span><b>${esc(m.trash_day || "—")}</b></div>
-        <div class="kv"><span>Bins emptied by</span><b>${esc(m.emptied_by || "—")}</b></div>
-        <div class="kv"><span>Gate code</span><b>${esc(m.gate_code || "—")}</b></div>
+        <div class="kv"><span>Trash day</span><b>${esc(shown(m.trash_day))}</b></div>
+        <div class="kv"><span>Bins emptied by</span><b>${esc(shown(m.emptied_by))}</b></div>
+        <div class="kv"><span>Gate code</span><b>${esc(shown(m.gate_code))}</b></div>
         <div class="kv"><span>Phone</span><b>${esc(c.phone || "—")}</b></div>
       </div>
     </div>

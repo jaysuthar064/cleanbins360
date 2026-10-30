@@ -178,7 +178,8 @@ export default async function handler(req, res) {
         first_name: b.first_name || "",   // kept separate so Workiz gets a real first/last name
         last_name: b.last_name || "",
         trash_day: b.trash_day || "",
-        emptied_by: b.emptied_by || "",
+        emptied_by: orNone(b.emptied_by),   // optional, so "None" like gate_code/instructions:
+                                           // an empty string makes Stripe drop the key entirely
         how_heard: b.how_heard || "",
         gate_code: orNone(b.gate_code),
         instructions: orNone(b.instructions),
@@ -187,8 +188,14 @@ export default async function handler(req, res) {
         service_address: oneLineAddr(b.service_address, b.service_city, b.service_zip),
         billing_same: b.billing_same === false ? "no" : "yes",
         billing_address: b.billing_same === false ? oneLineAddr(b.billing_address, b.billing_city, b.billing_zip) : "",
-        coupon_code: orNone(couponCode),                                        // Stripe promo code applied (if any)
-        promo_neighborhood: hood ? hood.code : "",                              // standing neighbourhood price (e.g. OAKFOREST)
+        // Whatever code the customer actually typed in the promo box, so Workiz and the sign-ups
+        // report show it. A neighbourhood code like OAKFOREST is a standing PRICE rather than a
+        // Stripe coupon, so it never reached couponCode and the job read "COUPON : None" even
+        // though the code had been used and honoured.
+        coupon_code: orNone(couponCode || (hood ? hood.code : "")),
+        // The precise, machine-readable field. orNone because Stripe DELETES a key whose value is
+        // an empty string, and a key that is sometimes absent cannot be mapped in Zapier at all.
+        promo_neighborhood: orNone(hood ? hood.code : ""),                       // standing neighbourhood price (e.g. OAKFOREST)
         coupon_discount: couponCode ? String(discountCents / 100) : "",
         referral_code: myReferralCode,                                          // their OWN shareable code
         referred_by_code: orNone(referredByCode),                               // partner or customer code they signed up with
