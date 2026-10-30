@@ -427,10 +427,25 @@ export async function recreateVerified(sub, { customerId, anchorTs, pm, metadata
     if (!ours.length) throw new Error("Couldn't read this subscription's current price from Stripe — move it in Stripe directly.");
     expect = ours.reduce((s, l) => s + (l.amount || 0), 0);
   }
-  const created = await stripe("subscriptions", "POST", {
-    customer: customerId, items: [plan.newItem], billing_cycle_anchor: anchorTs,
+  // Stripe refuses a billing_cycle_anchor more than one natural billing period out:
+  // "billing_cycle_anchor cannot be later than next natural billing date". That bites whenever the
+  // new date is further away than one interval - a quarterly customer signed up in October whose
+  // first service is in November, so whose next charge belongs in February, is past the January
+  // limit. A trial until that date reaches exactly the same place: nothing charged now, the first
+  // FULL charge on the date, and the cycle anchored there from then on. It is the same mechanism
+  // schedulePlan already uses for a dated start, and every live-subscription check in this
+  // codebase counts "trialing" as live, so nothing downstream loses sight of the customer.
+  const base = {
+    customer: customerId, items: [plan.newItem],
     proration_behavior: "none", default_payment_method: pm, metadata: metadata || {},
-  });
+  };
+  let created;
+  try {
+    created = await stripe("subscriptions", "POST", { ...base, billing_cycle_anchor: anchorTs });
+  } catch (e) {
+    if (!/billing_cycle_anchor cannot be later/i.test(e.message || "")) throw e;
+    created = await stripe("subscriptions", "POST", { ...base, trial_end: anchorTs });
+  }
   try {
     const inv = await stripe("invoices/create_preview", "POST", { subscription: created.id });
     const problems = previewProblems(inv, { itemId: created.items.data[0].id, expectCents: expect, expectQty: plan.qty, expectStart: anchorTs });
