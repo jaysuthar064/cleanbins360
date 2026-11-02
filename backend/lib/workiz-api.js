@@ -24,7 +24,10 @@ async function workizGet(path, params = {}) {
 async function fetchAll(path, params, { max = 20, records = 100 } = {}) {
   const out = [];
   for (let page = 0; page < max; page++) {
-    const json = await workizGet(path, { ...params, offset: page * records, records });
+    // Workiz's `offset` is a PAGE NUMBER, not a record offset: offset=1 returns records
+    // 101-200. Sending page * records asked for page 100, which comes back empty, so every
+    // caller silently saw only the first 100 records and stopped. `records` caps at 100.
+    const json = await workizGet(path, { ...params, offset: page, records });
     const data = json.data || [];
     out.push(...data);
     if (!json.has_more || !data.length) break;
