@@ -11,7 +11,8 @@ import { WORKIZ } from "../lib/workiz-data.js";
 import { workizConfigured, workizByEmail } from "../lib/workiz-api.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
-  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote } from "../lib/billing.js";
+  chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote,
+  customerNotes, addCustomerNote, clearCustomerNotes } from "../lib/billing.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -3676,9 +3677,10 @@ const NAV_ICON = {
   partners: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 19a5 5 0 0 0-2.5-4.3"/>',
   logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
   failed: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M14.5 14.5l3 3M17.5 14.5l-3 3"/>',
+  notes: '<path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
 };
 const NAV_GROUPS = [
-  { title: "", items: [["route", "/api/admin", "Route"]] },
+  { title: "", items: [["route", "/api/admin", "Route"], ["notes", "/api/admin?notes=1", "Customer notes"]] },
   { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
   { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["trashday", "/api/admin?trashday=1", "Trash days"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
@@ -3702,6 +3704,70 @@ function navBar(active) {
 function sync(){var m=r.classList.contains("side-min");b.setAttribute("aria-expanded",m?"false":"true");b.title=m?"Expand sidebar":"Collapse sidebar";b.querySelector("span").textContent=m?"Expand":"Collapse";}
 sync();b.addEventListener("click",function(){var m=r.classList.toggle("side-min");try{localStorage.setItem("cb-side",m?"min":"full")}catch(e){}sync();});})();</script>
 </aside>`;
+}
+
+// Private office notes on one customer. Looked up by email, because the dashboard has no
+// per-customer page: the lookup is a plain GET so the page can be bookmarked and refreshed.
+function notesPage(c, email, msg, err) {
+  const dayLabel = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "")
+    ? new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+    : "";
+  const entries = (c && c.notes) || [];
+  const log = entries.map((n) => `<li style="padding:10px 0;border-bottom:1px solid var(--line,#e8eef7);list-style:none">
+      <div class="muted" style="font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;font-weight:600">${esc(dayLabel(n.day) || "no date")}</div>
+      <div style="margin-top:2px;overflow-wrap:anywhere">${esc(n.text)}</div></li>`).join("");
+
+  const who = c
+    ? `<div class="daycard" style="padding:18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>${esc(c.name || c.email || email)}</h2><span class="pill">${entries.length} note${entries.length === 1 ? "" : "s"}</span></div>
+    ${c.name && c.email ? `<p class="muted" style="font-size:.85rem;margin:0 0 14px">${esc(c.email)}</p>` : ""}
+
+    <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:0 0 6px">
+      <input type="hidden" name="action" value="note_add">
+      <input type="hidden" name="email" value="${esc(c.email || email)}">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600;flex:1;min-width:260px">Add a note
+        <input name="note" type="text" maxlength="300" required placeholder="Called today, upgraded 2 bins to 3" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Save note</button>
+    </form>
+    <p class="muted" style="font-size:.8rem;margin:0 0 16px">Today's date is added for you. Up to 300 characters each.</p>
+
+    ${entries.length
+      ? `<ul style="margin:0;padding:0">${log}</ul>
+    <form method="POST" action="/api/admin" style="margin:16px 0 0"
+      onsubmit="return confirm('Delete every note for this customer? This cannot be undone.')">
+      <input type="hidden" name="action" value="note_clear">
+      <input type="hidden" name="email" value="${esc(c.email || email)}">
+      <button class="btn--ghost" style="padding:8px 13px;border-radius:8px;cursor:pointer">Clear all notes</button>
+    </form>`
+      : `<div class="empty">No notes yet for this customer.</div>`}
+  </div>`
+    : (email ? `<div class="err">No customer found with that email.</div>` : "");
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Customer notes — Clean Bins 360</title><style>${PAGE_CSS}
+  .ok{background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px}
+  </style></head><body>
+${navBar("notes")}
+<div class="wrap">
+  <h1>Customer notes</h1>
+  <p class="sub">A dated record of calls and changes, kept on the customer's file. <b>Private to you</b> — the customer never sees it, and it is not sent to Workiz or the driver.</p>
+
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Find a customer</h2></div>
+    <form method="GET" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <input type="hidden" name="notes" value="1">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
+        <input name="email" type="email" required value="${esc(email)}" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:260px"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Open notes</button>
+    </form>
+  </div>
+
+  ${who}
+
+  <p class="muted" style="font-size:.84rem">Not to be confused with the <b>Notes</b> box under &ldquo;Update a customer's details&rdquo; on the Route page — that one prints on the driver's route sheet and goes into Workiz. These notes stay here.</p>
+</div></body></html>`;
 }
 
 function pricingPage(p, msg, err) {
@@ -3945,6 +4011,15 @@ export default async function handler(req, res) {
           const r = await setFollowupNote(body.invoice, body.note);
           q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: note ${r.cleared ? "cleared" : "saved"}.`);
         }
+        else if (body.action === "note_add") {
+          const r = await addCustomerNote(body.email, body.note);
+          const rolled = r.dropped ? ` The ${r.dropped} oldest note${r.dropped === 1 ? " was" : "s were"} dropped to make room.` : "";
+          q = "?notes=1&email=" + encodeURIComponent(String(body.email || "")) + "&ok=" + encodeURIComponent(`${r.name}: note saved.${rolled}`);
+        }
+        else if (body.action === "note_clear") {
+          const r = await clearCustomerNotes(body.email);
+          q = "?notes=1&email=" + encodeURIComponent(String(body.email || "")) + "&ok=" + encodeURIComponent(`${r.name}: all ${r.had} note${r.had === 1 ? "" : "s"} deleted.`);
+        }
         else if (body.action === "fp_draft") {
           const r = await chargeDraftNow(body.invoice, Number(body.expect));
           if (!r.ok) throw new Error(`${r.name}: the charge didn't go through \u2014 ${r.message}`);
@@ -4053,6 +4128,7 @@ export default async function handler(req, res) {
         else if (String(body.action || "").startsWith("promo_move")) q = "?promos=1&err=" + encodeURIComponent(e.message || "That change didn't go through — nothing was altered.");
         else if (String(body.action || "").startsWith("deal_")) q = "?deals=1&err=" + encodeURIComponent(e.message || "Couldn't add that customer — nothing was changed.");
         else if (String(body.action || "").startsWith("ref_")) q = "?referrals=1&err=" + encodeURIComponent(e.message || "Couldn't update referral codes.");
+        else if (String(body.action || "").startsWith("note_")) q = "?notes=1&email=" + encodeURIComponent(String(body.email || "")) + "&err=" + encodeURIComponent(e.message || "Couldn't save that note \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("fp_")) q = "?failed=1&err=" + encodeURIComponent(e.message || "That charge didn't go through \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("ch_")) q = "?charges=1&err=" + encodeURIComponent(e.message || "That fix didn't go through — nothing was changed.");
         else if (String(body.action || "").startsWith("rp_")) q = "?reprice=1&err=" + encodeURIComponent(e.message || "That pricing change didn't go through — nothing was changed.");
@@ -4154,6 +4230,15 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // Customer notes — the office's own record of calls and changes
+  if (/[?&]notes=1/.test(req.url || "")) {
+    try {
+      const email = qparam("email");
+      const c = email ? await customerNotes(email) : null;
+      res.statusCode = 200; return res.end(notesPage(c, email, qparam("ok"), qparam("err")));
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load customer notes: " + (e.message || "error"))); }
   }
 
   // Failed payments

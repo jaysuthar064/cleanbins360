@@ -10,7 +10,7 @@
 //     against invoices/create_preview before AND after, and put back on any mismatch.
 //   * proration_behavior is always "none", so a price change never charges or credits now.
 //   * A subscription is never cancelled before its replacement exists and is verified.
-import { stripe } from "./stripe.js";
+import { stripe, findCustomerByEmail } from "./stripe.js";
 import { WORKIZ } from "./workiz-data.js";
 
 // ---- The October 2026 price list (cents), exactly as published on the site ----
@@ -668,6 +668,101 @@ export async function setFollowupNote(invoiceId, note) {
   const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
   await stripe(`invoices/${invoiceId}`, "POST", { metadata: { followup_note: text, followup_at: text ? day : "" } });
   return { name, cleared: !text };
+}
+
+// ---- Office notes: a dated log on a customer, for record keeping -----------------------
+//
+// "Called 11/5, upgraded 2 bins to 3." Metadata on the CUSTOMER only: these functions never
+// touch a subscription, a price, a plan or a bin count.
+//
+// Deliberately NOT the `instructions` key. That one is the route note - it prints on the
+// driver's sheet and is pushed into the Workiz job. These are for the office, and neither the
+// customer nor the crew ever sees them.
+//
+// Stripe allows 500 characters per metadata value, so the log is packed across a fixed set of
+// keys, newest entry first, and the oldest entries roll off once all of them are full. One
+// entry per line, with an ISO date in front; the note text has its whitespace collapsed first,
+// which is what makes a newline safe to split on.
+export const NOTE_KEYS = ["office_notes", "office_notes2", "office_notes3"];
+const NOTE_VALUE_MAX = 500;   // Stripe's limit for one metadata value
+const NOTE_ENTRY_MAX = 300;   // one note, the same bound as the failed-payment note
+
+// Oldest-last list of { day, text }. An entry written before this tool existed, or edited by
+// hand in Stripe without a date, still comes back - just with no day against it.
+export function readNotes(meta) {
+  return NOTE_KEYS
+    .map((k) => String((meta || {})[k] || ""))
+    .join("\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const m = l.match(/^(\d{4}-\d{2}-\d{2})\s+(.*)$/);
+      return m ? { day: m[1], text: m[2] } : { day: "", text: l };
+    });
+}
+
+// Pack a newest-first list back into the keys. Greedy: fill one key, move to the next, and
+// drop whatever still will not fit (the oldest). Unused keys are set to "" - Stripe deletes a
+// metadata key whose value is an empty string, so a cleared log leaves nothing behind.
+export function packNotes(entries) {
+  const lines = (entries || [])
+    .map((e) => ((e.day ? e.day + " " : "") + String(e.text || "")).replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const patch = {};
+  let i = 0;
+  for (const key of NOTE_KEYS) {
+    let buf = "";
+    while (i < lines.length) {
+      const line = lines[i].slice(0, NOTE_VALUE_MAX);
+      const next = buf ? buf + "\n" + line : line;
+      if (next.length > NOTE_VALUE_MAX) break;
+      buf = next;
+      i++;
+    }
+    patch[key] = buf;
+  }
+  return { patch, kept: i, dropped: lines.length - i };
+}
+
+// Read one customer's log. Returns null when the email matches nobody, so the page can say so
+// rather than pretending the customer exists with no notes.
+export async function customerNotes(email) {
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) return null;
+  return {
+    id: cust.id,
+    name: cust.name || "",
+    email: cust.email || "",
+    notes: readNotes(cust.metadata),
+  };
+}
+
+// Add one dated entry to the top of the log.
+export async function addCustomerNote(email, note) {
+  const text = String(note || "").replace(/\s+/g, " ").trim();
+  if (!text) throw new Error("Type the note first — nothing was saved.");
+  if (text.length > NOTE_ENTRY_MAX) {
+    throw new Error(`Keep a note under ${NOTE_ENTRY_MAX} characters (that one is ${text.length}). Nothing was saved.`);
+  }
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  const { patch, kept, dropped } = packNotes([{ day, text }].concat(readNotes(cust.metadata)));
+  await stripe("customers/" + cust.id, "POST", { metadata: patch });
+  return { name: cust.name || cust.email || email, kept, dropped };
+}
+
+// Wipe the whole log for one customer.
+export async function clearCustomerNotes(email) {
+  const cust = await findCustomerByEmail(String(email || "").trim());
+  if (!cust) throw new Error("No customer found with that email.");
+  const had = readNotes(cust.metadata).length;
+  if (!had) throw new Error("That customer has no notes to clear.");
+  const patch = {};
+  for (const k of NOTE_KEYS) patch[k] = "";
+  await stripe("customers/" + cust.id, "POST", { metadata: patch });
+  return { name: cust.name || cust.email || email, had };
 }
 
 // Charge an unpaid renewal now with a card the customer has on file. The card is only made the
