@@ -41,7 +41,11 @@ export default async function handler(req, res) {
     // Hard stop for out-of-area sign-ups (the public form's ZIP dropdown only warned; this is the
     // authoritative gate, so it can't be bypassed). Staff phone sign-ups may override (b.phone_signup).
     // The ZIP list mirrors the theme's "Service-area ZIP codes" setting; override with SERVICE_ZIPS.
-    const SERVICE_ZIPS = String(process.env.SERVICE_ZIPS || "91301,91320,91360,91361,91362,91377")
+    // Added 2026-11-11: 91302 (Calabasas / Hidden Hills), 93021 (Moorpark), 93012 (Santa Rosa
+    // Valley, which shares its ZIP with much of Camarillo) and 93065 (west Simi Valley - Simi's
+    // other ZIP, 93063, is the east side and is deliberately NOT served yet).
+    // If SERVICE_ZIPS is set in Vercel it wins over this default and must be updated too.
+    const SERVICE_ZIPS = String(process.env.SERVICE_ZIPS || "91301,91302,91320,91360,91361,91362,91377,93012,93021,93065")
       .split(",").map((z) => z.trim()).filter(Boolean);
     const inArea = SERVICE_ZIPS.includes(String(b.service_zip || "").trim());
     if (!b.phone_signup && !inArea) {

@@ -47,6 +47,38 @@
       });
     }
   </script>
+  {%- comment -%}
+    Tells Google which places this business serves. Without it the service area is only
+    stated in prose, which search engines read far less reliably.
+  {%- endcomment -%}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "HomeAndConstructionBusiness",
+    "name": {{ shop.name | json }},
+    "url": {{ shop.url | json }},
+    "image": {% if settings.logo != blank %}{{ settings.logo | image_url: width: 600 | prepend: 'https:' | json }}{% else %}{{ 'logo.png' | asset_url | prepend: 'https:' | json }}{% endif %},
+    "telephone": "+1-818-925-2467",
+    "priceRange": "$$",
+    "address": {
+      "@type": "PostalAddress",
+      "addressRegion": "CA",
+      "addressCountry": "US"
+    },
+    "areaServed": [
+      { "@type": "City", "name": "Westlake Village", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "91361" } },
+      { "@type": "City", "name": "Agoura Hills", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "91301" } },
+      { "@type": "City", "name": "Oak Park", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "91377" } },
+      { "@type": "City", "name": "Thousand Oaks", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "91360" } },
+      { "@type": "City", "name": "Newbury Park", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "91320" } },
+      { "@type": "City", "name": "Calabasas", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "91302" } },
+      { "@type": "City", "name": "Hidden Hills", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "91302" } },
+      { "@type": "City", "name": "Moorpark", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "93021" } },
+      { "@type": "Place", "name": "Santa Rosa Valley", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "93012" } },
+      { "@type": "City", "name": "Simi Valley", "address": { "@type": "PostalAddress", "addressRegion": "CA", "postalCode": "93065" } }
+    ]
+  }
+  </script>
 </head>
 
 <body class="template-{{ request.page_type | handle }}">
@@ -64,7 +96,6 @@
 
   <script src="{{ 'lenis.min.js' | asset_url }}" defer></script>
   <script src="{{ 'theme.js' | asset_url }}" defer></script>
-
   {% render 'cb360-ads-conversions' %}
 </body>
 </html>
