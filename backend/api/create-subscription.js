@@ -8,6 +8,7 @@ import { hashPassword, makeMagicToken } from "../lib/auth.js";
 import { subscribeToMailchimp } from "../lib/mailchimp.js";
 import { siteUrl } from "../lib/site.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
+import { parseZipCityRules, areaDecision, verifyLocality, mapsKey } from "../lib/geo.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", bimonthly: "Bi-Monthly Cleaning", quarterly: "Quarterly Cleaning", biannual: "Bi-Annual Cleaning", ondemand: "On Demand Cleaning" };
 
@@ -47,9 +48,32 @@ export default async function handler(req, res) {
     // If SERVICE_ZIPS is set in Vercel it wins over this default and must be updated too.
     const SERVICE_ZIPS = String(process.env.SERVICE_ZIPS || "91301,91302,91320,91360,91361,91362,91377,93012,93021,93065")
       .split(",").map((z) => z.trim()).filter(Boolean);
-    const inArea = SERVICE_ZIPS.includes(String(b.service_zip || "").trim());
-    if (!b.phone_signup && !inArea) {
-      return res.status(400).json({ error: "Sorry — that address is outside our current service area. Please call 818-925-BINS; we're always expanding!" });
+    // 93012 is the exception: it is Camarillo's ZIP and only its Santa Rosa Valley part is
+    // served, so for that ZIP the city has to agree as well. Mirrors the theme's
+    // "Part-served ZIP codes" setting; override with SERVICE_ZIP_CITIES.
+    const ZIP_CITY_RULES = parseZipCityRules(process.env.SERVICE_ZIP_CITIES || "93012:Santa Rosa Valley");
+    const zipNow = String(b.service_zip || "").trim();
+    const areaArgs = { zip: zipNow, city: b.service_city, zips: SERVICE_ZIPS, rules: ZIP_CITY_RULES };
+    let decision = areaDecision(areaArgs);
+
+    // For a part-served ZIP, don't take the browser's word for the city - it is an editable
+    // text box, so the form-side check alone could be typed around. Ask Google instead, and
+    // only believe it when it corroborates the submitted ZIP. A lookup that fails, times out
+    // or answers about another town returns nothing and leaves the submitted city standing,
+    // so Google being unreachable can never block a sign-up.
+    if (!b.phone_signup && decision.ok && ZIP_CITY_RULES[zipNow]) {
+      const verifiedCity = await verifyLocality({
+        address: b.service_address, city: b.service_city, zip: zipNow, key: await mapsKey(),
+      });
+      if (verifiedCity) decision = areaDecision({ ...areaArgs, verifiedCity });
+    }
+
+    if (!b.phone_signup && !decision.ok) {
+      return res.status(400).json({
+        error: decision.reason === "city-mismatch"
+          ? `We only cover the ${decision.need} part of ${zipNow}, and that address looks like it's in ${decision.got}. Please call 818-925-BINS — we're always expanding!`
+          : "Sorry — that address is outside our current service area. Please call 818-925-BINS; we're always expanding!",
+      });
     }
 
     const pricing = await getPricing();

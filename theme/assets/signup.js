@@ -11,6 +11,19 @@
 
   // ---- Config from data attributes ----
   var ZIPS = (root.dataset.zips || '').split(',').map(function (z) { return z.trim(); });
+  // ZIPs we only cover part of, as ZIP:city. 93012 is Camarillo's ZIP and only its Santa Rosa
+  // Valley part is served, so for that ZIP the city has to agree as well. The server checks
+  // the same rule against Google rather than trusting this, because the City box is editable.
+  var ZIP_CITIES = (function (spec) {
+    var out = {};
+    (spec || '').split(',').forEach(function (part) {
+      var i = part.indexOf(':');
+      if (i < 0) return;
+      var z = part.slice(0, i).trim(), c = part.slice(i + 1).trim();
+      if (/^\d{5}$/.test(z) && c) out[z] = c;
+    });
+    return out;
+  })(root.dataset.zipCities);
   var PRICES = {
     monthly: { base: +root.dataset.monthlyBase, add: +root.dataset.monthlyAdditional, name: 'Monthly Cleaning', cadence: 'monthly', months: 1 },
     bimonthly: { base: +root.dataset.bimonthlyBase, add: +root.dataset.bimonthlyAdditional, name: 'Bi-Monthly Cleaning', cadence: 'every 2 months', months: 2 },
@@ -177,6 +190,23 @@
   // ---- Service-area ZIP check (dropdown of in-area ZIPs) ----
   var zipInput = document.getElementById('service-zip');
   var zipMsg = root.querySelector('[data-zip-msg]');
+  var cityField = form ? form.querySelector('input[name="service_city"]') : null;
+
+  // Does the typed city satisfy a part-served ZIP's rule? Kept deliberately forgiving, and the
+  // same shape as cityMatches() in backend/lib/geo.js: postal forms abbreviate ("Santa Rosa
+  // Vly") and people drop the last word, and none of that should cost someone their sign-up.
+  // A blank city is allowed through - the required-field check and the server both catch it.
+  function cityOk(got, need) {
+    var norm = function (s) {
+      return String(s || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    };
+    var g = norm(got), w = norm(need);
+    if (!g || !w) return true;
+    if (g === w) return true;
+    var stem = w.split(' ').slice(0, 2).join(' ');
+    return stem.length > 3 && g.indexOf(stem) === 0;
+  }
+
   function zipCheck() {
     if (!zipInput || !zipMsg) return;
     var v = String(zipInput.value || '').trim();
@@ -192,27 +222,57 @@
     if (v === 'other') {
       zipMsg.textContent = 'Sorry, that’s outside our current service area. Call 818-925-BINS — we’re always expanding!';
       zipMsg.className = 'zip-msg zip-msg--warn';
-    } else {
-      zipMsg.textContent = '✓ Great — we service your area!';
-      zipMsg.className = 'zip-msg zip-msg--ok';
+      return;
     }
+    var need = ZIP_CITIES[v];
+    if (need) {
+      // Only part of this ZIP is covered, so say which part rather than a bare yes or no.
+      var city = cityField ? cityField.value : '';
+      if (!String(city || '').trim()) {
+        zipMsg.textContent = 'We cover the ' + need + ' part of ' + v + ' — please fill in your city.';
+        zipMsg.className = 'zip-msg zip-msg--warn';
+      } else if (cityOk(city, need)) {
+        zipMsg.textContent = '✓ Great — we service ' + need + '!';
+        zipMsg.className = 'zip-msg zip-msg--ok';
+      } else {
+        zipMsg.textContent = 'We only cover the ' + need + ' part of ' + v + '. Call 818-925-BINS — we’re always expanding!';
+        zipMsg.className = 'zip-msg zip-msg--warn';
+      }
+      return;
+    }
+    zipMsg.textContent = '✓ Great — we service your area!';
+    zipMsg.className = 'zip-msg zip-msg--ok';
   }
   if (zipInput) zipInput.addEventListener('change', zipCheck);
+  // The city decides a part-served ZIP, so the message has to follow the city box too.
+  if (cityField) cityField.addEventListener('input', zipCheck);
 
-  // A real, in-area ZIP is chosen - not blank, and not the "my ZIP isn't listed" option. Staff
-  // phone sign-ups may go ahead out of area; the public form may not. The server enforces the
-  // same rule, so the two always agree; this is here so nobody fills in the whole form and is
-  // only turned away at the payment step.
+  // A real, in-area ZIP is chosen - not blank, and not the "my ZIP isn't listed" option - and,
+  // for a ZIP we only cover part of, the city agrees as well. Staff phone sign-ups may go ahead
+  // out of area; the public form may not. The server enforces the same rule, so the two always
+  // agree; this is here so nobody fills in the whole form and is only turned away at the
+  // payment step.
   function serviceAreaOk() {
     if (phoneMode) return true;
-    return !zipInput || (!!zipInput.value && zipInput.value !== 'other');
+    if (!zipInput) return true;
+    var v = String(zipInput.value || '').trim();
+    if (!v || v === 'other') return false;
+    var need = ZIP_CITIES[v];
+    if (!need) return true;
+    return cityOk(cityField ? cityField.value : '', need);
   }
   function flagOutOfArea() {
+    var v = zipInput ? String(zipInput.value || '').trim() : '';
+    var need = ZIP_CITIES[v];
     if (zipMsg) {
-      zipMsg.textContent = 'Sorry — that’s outside our current service area. Please call 818-925-BINS; we’re always expanding!';
+      zipMsg.textContent = need
+        ? 'We only cover the ' + need + ' part of ' + v + '. Please call 818-925-BINS; we’re always expanding!'
+        : 'Sorry — that’s outside our current service area. Please call 818-925-BINS; we’re always expanding!';
       zipMsg.className = 'zip-msg zip-msg--warn';
     }
-    if (zipInput) { try { zipInput.focus(); zipInput.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }
+    // Point at whichever box is actually wrong, so the fix is obvious.
+    var focusOn = (need && cityField) ? cityField : zipInput;
+    if (focusOn) { try { focusOn.focus(); focusOn.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }
   }
 
   // ---- Billing address toggle ----
@@ -661,7 +721,11 @@
     if (agree && !agree.checked) { agree.reportValidity(); return; }
     if (!serviceAreaOk()) {
       flagOutOfArea();
-      setStatus('That address is outside our current service area, so we can’t complete the sign-up. Please call 818-925-BINS.', 'error');
+      var zNow = zipInput ? String(zipInput.value || '').trim() : '';
+      var needNow = ZIP_CITIES[zNow];
+      setStatus(needNow
+        ? 'We only cover the ' + needNow + ' part of ' + zNow + ', so we can’t complete the sign-up. Please call 818-925-BINS.'
+        : 'That address is outside our current service area, so we can’t complete the sign-up. Please call 818-925-BINS.', 'error');
       return;
     }
     if (!stripe || !cardElement) { setStatus('Payment is not configured yet. Add your Stripe key + backend URL in theme settings.', 'error'); return; }

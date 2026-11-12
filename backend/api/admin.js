@@ -13,6 +13,7 @@ import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCe
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
   chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote,
   customerNotes, addCustomerNote, clearCustomerNotes } from "../lib/billing.js";
+import { mapsKey } from "../lib/geo.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -3563,25 +3564,10 @@ function neighborhoodCard() {
 //
 // Entirely optional: with no key, or if Places fails to load, the field is just a normal text
 // box and everything else works exactly as before.
-let MAPS_KEY = null;
-async function mapsKey() {
-  if (MAPS_KEY !== null) return MAPS_KEY;
-  MAPS_KEY = "";
-  // Read it from the public sign-up page rather than the Shopify Admin API. The key is already
-  // in that page's source - it has to be, the browser uses it - so this needs no extra API
-  // permission and cannot be broken by the Admin token's scopes. An env var overrides it.
-  const fromEnv = String(process.env.GOOGLE_MAPS_KEY || "").trim();
-  if (fromEnv) { MAPS_KEY = fromEnv; return MAPS_KEY; }
-  try {
-    const r = await fetch(siteUrl("/pages/signup"), { headers: { "User-Agent": "cleanbins360-admin" } });
-    if (r.ok) {
-      const html = await r.text();
-      const m = html.match(/maps\.googleapis\.com\/maps\/api\/js\?key=([A-Za-z0-9_\-]+)/);
-      if (m) MAPS_KEY = m[1];
-    }
-  } catch (e) { /* a convenience, never a reason to fail the page */ }
-  return MAPS_KEY;
-}
+//
+// mapsKey() itself lives in lib/geo.js, because the sign-up endpoint needs the same key to
+// check which locality a part-served ZIP's address actually sits in. One copy, so the two
+// cannot disagree about where the key comes from.
 
 // Markup + script that turns one input into an address picker. Fills the whole one-line address,
 // which is the shape the rest of the dashboard, the route and Workiz expect.

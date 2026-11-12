@@ -1,9 +1,11 @@
 {%- liquid
   assign zips = section.settings.service_zips | default: '91301,91302,91320,91360,91361,91362,91377,93012,93021,93065'
+  assign zipcities = section.settings.zip_city_rules | default: '93012:Santa Rosa Valley'
 -%}
 <section class="signup"
   data-signup
   data-zips="{{ zips | escape }}"
+  data-zip-cities="{{ zipcities | escape }}"
   data-monthly-base="{{ settings.monthly_base | default: 45 }}"
   data-quarterly-base="{{ settings.quarterly_base | default: 65 }}"
   data-monthly-additional="{{ settings.monthly_additional | default: 20 }}"
@@ -282,6 +284,7 @@
     { "type": "text", "id": "google_maps_key", "label": "Google Maps API key (address autocomplete)", "info": "Optional. Enables type-ahead address completion on the service address. Get one from Google Cloud → Places API." },
     { "type": "header", "content": "Service area" },
     { "type": "text", "id": "service_zips", "label": "Service-area ZIP codes (comma-separated)", "default": "91301,91302,91320,91360,91361,91362,91377,93012,93021,93065" },
+    { "type": "text", "id": "zip_city_rules", "label": "Part-served ZIP codes (ZIP:city)", "default": "93012:Santa Rosa Valley", "info": "For a ZIP we only cover part of. 93012 is Camarillo's ZIP and we only serve Santa Rosa Valley within it, so the city has to match too. Comma-separate more than one." },
     { "type": "paragraph", "content": "Prices are set in Theme settings → Pricing (one place, updates everywhere)." }
   ],
   "presets": [{ "name": "Signup flow" }]
