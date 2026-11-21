@@ -30,6 +30,13 @@ function readToken(token) {
 export function makeMagicToken(customerId, nonce, ttlSec = 900) { return makeToken({ t: "magic", cid: customerId, n: nonce }, ttlSec); }
 export function verifyMagicToken(token) { const d = readToken(token); return d && d.t === "magic" ? d : null; }
 
+// Estimate link token. The customer opens this WITHOUT logging in - they may not have an
+// account yet - so it carries the invoice it is for and nothing else, and it only ever grants
+// sight of that one estimate. Default life is a little longer than the 15-day expiry so the
+// link never dies before the estimate it points at.
+export function makeEstimateToken(invoiceId, ttlSec = 60 * 60 * 24 * 20) { return makeToken({ t: "est", inv: invoiceId }, ttlSec); }
+export function verifyEstimateToken(token) { const d = readToken(token); return d && d.t === "est" && d.inv ? d : null; }
+
 // Session cookie token
 export function makeSession(customerId, ttlSec = 7200) { return makeToken({ t: "sess", cid: customerId }, ttlSec); }
 export function verifySession(val) { const d = readToken(val); return d && d.t === "sess" ? d : null; }

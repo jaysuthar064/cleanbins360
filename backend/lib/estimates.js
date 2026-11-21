@@ -1,0 +1,326 @@
+// Estimates for one-off work (pressure washing, junk removal, dumpster rentals).
+//
+// WHY THIS IS BUILT ON INVOICES, NOT STRIPE QUOTES
+// Stripe's quote tool refuses one-off line items on the client's plan - it wants Invoicing
+// Plus. Invoices have no such restriction. More importantly, Stripe account credit only ever
+// applies to INVOICES, which is the whole reason the Conejo Deals $50 needed custom code at
+// website checkout. Building estimates on invoices means those credits apply by themselves,
+// and Stripe provides the hosted payment page and the PDF for free.
+//
+// HOW AN ESTIMATE IS STORED
+// A Stripe DRAFT invoice. A draft charges nobody, can be edited, and can be deleted outright,
+// which is exactly the shape of an estimate. Approving it finalises the draft - at which point
+// it becomes a real invoice and Stripe applies any credit. There is no second database, and
+// everything the owner sees in Stripe is the same object the customer approved.
+import { stripe, findCustomerByEmail } from "./stripe.js";
+
+export const ESTIMATE_FLAG = "cb_estimate";          // metadata marker on every estimate invoice
+export const COLLECT_MODES = ["full", "deposit", "on_completion"];
+export const DEFAULT_EXPIRY_DAYS = 15;               // the client's choice, 2026-11-19
+
+// ---------------------------------------------------------------------------------------
+// Pure helpers. No I/O, so the arithmetic that decides what a customer is charged can be
+// tested exhaustively without touching Stripe.
+// ---------------------------------------------------------------------------------------
+
+// One line per item: "description | qty | unit price". Qty defaults to 1, and the price may be
+// written with or without a dollar sign. Blank lines are skipped so a stray newline in the
+// textarea is not an error.
+export function parseItems(text) {
+  const out = [];
+  const errors = [];
+  const lines = String(text || "").split(/\r?\n/);
+  lines.forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line) return;
+    const bits = line.split("|").map((b) => b.trim());
+    const desc = bits[0];
+    if (!desc) { errors.push("Line " + (i + 1) + ": no description."); return; }
+    let qty = 1, priceStr = bits[1];
+    if (bits.length >= 3) { qty = Number(bits[1]); priceStr = bits[2]; }
+    if (!Number.isFinite(qty) || qty < 1 || qty !== Math.floor(qty)) {
+      errors.push("Line " + (i + 1) + ": quantity must be a whole number of 1 or more.");
+      return;
+    }
+    const cleaned = String(priceStr == null ? "" : priceStr).replace(/[$,\s]/g, "");
+    const price = Number(cleaned);
+    if (!cleaned || !Number.isFinite(price) || price < 0) {
+      errors.push("Line " + (i + 1) + ': needs a price, e.g. "Backyard | 250".');
+      return;
+    }
+    // Round to the cent rather than trusting floating point: 19.99 * 100 is 1998.9999...
+    out.push({ description: desc, quantity: qty, unitCents: Math.round(price * 100) });
+  });
+  if (!out.length && !errors.length) errors.push("Add at least one line.");
+  return { items: out, errors };
+}
+
+export function itemsTotalCents(items) {
+  return (items || []).reduce((sum, i) => sum + (i.unitCents * i.quantity), 0);
+}
+
+// What the customer sees: the job total, the credit sitting on their account, and the net.
+// Stripe stores credit as a NEGATIVE customer balance, so it is flipped here.
+export function estimateTotals({ items, customerBalance, collect, depositCents }) {
+  const total = itemsTotalCents(items);
+  const credit = Math.max(0, -Number(customerBalance || 0));
+  const creditApplied = Math.min(credit, total);
+  const net = total - creditApplied;
+  let dueNow = net;                                   // "full"
+  if (collect === "on_completion") dueNow = 0;
+  else if (collect === "deposit") dueNow = Math.min(net, Math.max(0, Math.round(depositCents || 0)));
+  return {
+    totalCents: total,
+    creditAvailableCents: credit,
+    creditAppliedCents: creditApplied,
+    netCents: net,
+    dueNowCents: dueNow,
+    dueLaterCents: Math.max(0, net - dueNow),
+    creditLeftOverCents: Math.max(0, credit - creditApplied),
+  };
+}
+
+// Stripe will not take a payment under 50c. A deposit below that cannot be collected, and
+// silently rounding it up would charge more than the owner typed.
+export const MIN_CHARGE_CENTS = 50;
+
+export function validateEstimate({ items, collect, depositCents }) {
+  const errors = [];
+  if (!items || !items.length) errors.push("Add at least one line.");
+  if (COLLECT_MODES.indexOf(collect) < 0) errors.push("Choose how payment is collected.");
+  const total = itemsTotalCents(items || []);
+  if (total <= 0) errors.push("The total must be more than zero.");
+  if (collect === "deposit") {
+    const d = Math.round(depositCents || 0);
+    if (d < MIN_CHARGE_CENTS) errors.push("A deposit must be at least $0.50.");
+    if (d >= total) errors.push("A deposit has to be less than the total - use “pay in full” instead.");
+  }
+  return errors;
+}
+
+export function expiryTimestamp(days) {
+  const n = Number(days);
+  const d = Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_EXPIRY_DAYS;
+  return Math.floor(Date.now() / 1000) + d * 86400;
+}
+
+// An estimate is only still open if it was sent, has not been answered, and has not run out.
+export function estimateState(meta, invoiceStatus, nowSec) {
+  const m = meta || {};
+  const now = nowSec || Math.floor(Date.now() / 1000);
+  if (invoiceStatus === "paid") return "paid";
+  if (invoiceStatus === "void") return "void";
+  if (m.estimate_status === "declined") return "declined";
+  if (m.estimate_status === "approved") return invoiceStatus === "open" ? "awaiting payment" : "approved";
+  const exp = Number(m.estimate_expires || 0);
+  if (exp && exp < now) return "expired";
+  return "sent";
+}
+
+// ---------------------------------------------------------------------------------------
+// Stripe operations.
+// ---------------------------------------------------------------------------------------
+
+// Build the estimate as a draft invoice. Nothing is charged and no email goes out: Stripe only
+// sends an invoice once it is finalised, which is what approval does.
+export async function createEstimate(input) {
+  const email = String(input.email || "").trim();
+  if (!email) throw new Error("Enter the customer's email.");
+  const { items, errors: parseErrors } = parseItems(input.itemsText);
+  const collect = String(input.collect || "full");
+  const depositCents = Math.round(Number(input.depositDollars || 0) * 100);
+  const errors = parseErrors.concat(validateEstimate({ items, collect, depositCents }));
+  if (errors.length) throw new Error(errors.join(" "));
+
+  const serviceType = String(input.serviceType || "").trim();
+  if (!serviceType) throw new Error("Pick the type of work.");
+
+  let cust = await findCustomerByEmail(email);
+  if (!cust) {
+    cust = await stripe("customers", "POST", {
+      email,
+      name: String(input.name || "").trim() || undefined,
+      metadata: { source: "cleanbins360-signup", signup_status: "estimate" },
+    });
+  }
+
+  const expires = expiryTimestamp(input.expiryDays);
+
+  // The invoice is created FIRST and every line is attached to it by id. The alternative -
+  // leaving items "pending" on the customer for a new invoice to sweep up - does not work on
+  // this API version anyway, and would be the wrong thing regardless: a sweep collects every
+  // pending item the customer happens to have, so an unrelated charge could silently land on
+  // an estimate.
+  const inv = await stripe("invoices", "POST", {
+    customer: cust.id,
+    collection_method: "send_invoice",
+    days_until_due: 30,
+    auto_advance: false,                 // never finalise itself; approval does that
+    description: String(input.memo || "").trim() || undefined,
+    metadata: {
+      [ESTIMATE_FLAG]: "1",
+      estimate_status: "sent",
+      estimate_service: serviceType,
+      estimate_collect: collect,
+      estimate_deposit_cents: collect === "deposit" ? String(depositCents) : "",
+      estimate_expires: String(expires),
+      estimate_created: String(Math.floor(Date.now() / 1000)),
+    },
+  });
+
+  for (const it of items) {
+    // This API version rejects `unit_amount` on an invoice item and wants
+    // `unit_amount_decimal` (a string) with the quantity beside it. Checked against Stripe
+    // rather than assumed: `amount` is accepted too but carries no quantity, and the customer
+    // should see "2 x $75" rather than a bare $150.
+    await stripe("invoiceitems", "POST", {
+      customer: cust.id,
+      invoice: inv.id,
+      description: it.description,
+      quantity: it.quantity,
+      unit_amount_decimal: String(it.unitCents),
+      currency: "usd",
+    });
+  }
+
+  // Re-read so the caller gets the real total rather than the empty shell.
+  const withItems = await stripe("invoices/" + inv.id);
+  return { invoice: withItems, customer: cust, items, expires };
+}
+
+// Read one estimate and work out what the customer should be shown. The customer is re-read so
+// the credit figure is current rather than whatever it was when the estimate was written.
+export async function readEstimate(invoiceId) {
+  const inv = await stripe("invoices/" + invoiceId);
+  if (!inv || inv.deleted) return null;
+  const m = inv.metadata || {};
+  if (m[ESTIMATE_FLAG] !== "1") return null;          // not one of ours; never expose it
+  const custId = typeof inv.customer === "object" ? inv.customer.id : inv.customer;
+  const cust = await stripe("customers/" + custId);
+  const items = (inv.lines && inv.lines.data ? inv.lines.data : []).map((l) => ({
+    description: l.description || "",
+    quantity: l.quantity || 1,
+    unitCents: l.quantity ? Math.round((l.amount || 0) / l.quantity) : (l.amount || 0),
+    amountCents: l.amount || 0,
+  }));
+  const collect = m.estimate_collect || "full";
+  const totals = estimateTotals({
+    items: items.map((i) => ({ unitCents: i.unitCents, quantity: i.quantity })),
+    customerBalance: cust.balance,
+    collect,
+    depositCents: Number(m.estimate_deposit_cents || 0),
+  });
+  return {
+    id: inv.id,
+    status: inv.status,
+    state: estimateState(m, inv.status, null),
+    service: m.estimate_service || "",
+    collect,
+    memo: inv.description || "",
+    expires: Number(m.estimate_expires || 0),
+    approvedAt: Number(m.estimate_approved_at || 0),
+    hostedUrl: inv.hosted_invoice_url || "",
+    pdfUrl: inv.invoice_pdf || "",
+    customer: { id: cust.id, email: cust.email || "", name: cust.name || "", balance: cust.balance || 0 },
+    items,
+    totals,
+  };
+}
+
+// The customer said yes.
+//
+//   full          - finalise the invoice; Stripe applies their credit and takes payment on its
+//                   own hosted page.
+//   on_completion - leave it as a draft. The work happens, then the owner sends it.
+//   deposit       - finalise a SEPARATE deposit invoice now, and put a matching negative line
+//                   on the main draft so the final bill already shows the deposit paid. Two
+//                   invoices is how a deposit is normally done, and it keeps each payment its
+//                   own record.
+export async function approveEstimate(invoiceId) {
+  const est = await readEstimate(invoiceId);
+  if (!est) throw new Error("That estimate could not be found.");
+  if (est.state === "declined") throw new Error("This estimate was already declined.");
+  if (est.state === "expired") throw new Error("This estimate has expired. Please ask us for a new one.");
+  if (est.approvedAt) throw new Error("This estimate was already approved.");
+
+  const now = Math.floor(Date.now() / 1000);
+  const mark = { estimate_status: "approved", estimate_approved_at: String(now) };
+
+  if (est.collect === "on_completion") {
+    await stripe("invoices/" + invoiceId, "POST", { metadata: mark });
+    return { ...est, approved: true, payNow: false, payUrl: "" };
+  }
+
+  if (est.collect === "deposit") {
+    const deposit = est.totals.dueNowCents;
+    // Invoice first, then the line attached to it by id - same reason as createEstimate.
+    const dep = await stripe("invoices", "POST", {
+      customer: est.customer.id, collection_method: "send_invoice", days_until_due: 7,
+      auto_advance: false,
+      metadata: { [ESTIMATE_FLAG]: "1", estimate_status: "approved", estimate_role: "deposit",
+        estimate_parent: invoiceId, estimate_service: est.service },
+    });
+    await stripe("invoiceitems", "POST", {
+      customer: est.customer.id, invoice: dep.id, currency: "usd", amount: deposit,
+      description: "Deposit - " + (est.service || "service"),
+    });
+    const finalDep = await stripe("invoices/" + dep.id + "/finalize", "POST", { auto_advance: "false" });
+    // Show the deposit on the final bill so the customer is never asked for it twice.
+    await stripe("invoiceitems", "POST", {
+      customer: est.customer.id, currency: "usd", amount: -deposit,
+      description: "Less deposit paid", invoice: invoiceId,
+    });
+    await stripe("invoices/" + invoiceId, "POST", {
+      metadata: { ...mark, estimate_deposit_invoice: dep.id },
+    });
+    return { ...est, approved: true, payNow: true, payUrl: finalDep.hosted_invoice_url || "", depositInvoice: dep.id };
+  }
+
+  const finalised = await stripe("invoices/" + invoiceId + "/finalize", "POST", { auto_advance: "false" });
+  await stripe("invoices/" + invoiceId, "POST", { metadata: mark });
+  return { ...est, approved: true, payNow: true, payUrl: finalised.hosted_invoice_url || "", status: finalised.status };
+}
+
+export async function declineEstimate(invoiceId, reason) {
+  const est = await readEstimate(invoiceId);
+  if (!est) throw new Error("That estimate could not be found.");
+  if (est.approvedAt) throw new Error("This estimate was already approved.");
+  await stripe("invoices/" + invoiceId, "POST", {
+    metadata: {
+      estimate_status: "declined",
+      estimate_declined_at: String(Math.floor(Date.now() / 1000)),
+      estimate_decline_reason: String(reason || "").replace(/\s+/g, " ").trim().slice(0, 300) || "None",
+    },
+  });
+  return { ...est, declined: true };
+}
+
+// Every estimate, newest first, for the owner's list.
+export async function listEstimates(limit = 100) {
+  const out = [];
+  let startingAfter = "";
+  for (let page = 0; page < 5 && out.length < limit; page++) {
+    const r = await stripe("invoices?limit=100" + (startingAfter ? "&starting_after=" + startingAfter : ""));
+    const data = r.data || [];
+    for (const inv of data) {
+      const m = inv.metadata || {};
+      if (m[ESTIMATE_FLAG] !== "1") continue;
+      if (m.estimate_role === "deposit") continue;     // shown against its parent, not on its own
+      out.push({
+        id: inv.id,
+        name: (inv.customer_name || "") || (inv.customer_email || ""),
+        email: inv.customer_email || "",
+        service: m.estimate_service || "",
+        collect: m.estimate_collect || "full",
+        totalCents: inv.total != null ? inv.total : inv.amount_due,
+        state: estimateState(m, inv.status, null),
+        created: inv.created,
+        expires: Number(m.estimate_expires || 0),
+        hostedUrl: inv.hosted_invoice_url || "",
+      });
+    }
+    if (!r.has_more || !data.length) break;
+    startingAfter = data[data.length - 1].id;
+  }
+  return out.slice(0, limit);
+}
