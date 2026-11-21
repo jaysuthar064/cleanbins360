@@ -1,6 +1,7 @@
 import { stripe } from "../lib/stripe.js";
-import { verifySession, getCookie, hashPassword } from "../lib/auth.js";
+import { verifySession, getCookie, hashPassword, verifyEstimateToken } from "../lib/auth.js";
 import { siteUrl } from "../lib/site.js";
+import { readEstimate, approveEstimate, declineEstimate } from "../lib/estimates.js";
 
 const LOGO = "https://cleanbins360.com/cdn/shop/files/logo_be226887-4946-4d75-ab23-bac0652da0d2.png?v=1784917664&width=260";
 const PLAN_NAMES = { monthly: "Monthly Cleaning", bimonthly: "Bi-Monthly Cleaning", quarterly: "Quarterly Cleaning", biannual: "Bi-Annual Cleaning", ondemand: "On Demand Cleaning" };
@@ -22,6 +23,63 @@ const badge = (status) => {
 export default async function handler(req, res) {
   const sess = verifySession(getCookie(req, "cb_session"));
   const toLogin = () => { res.statusCode = 302; res.setHeader("Location", siteUrl("/pages/account")); return res.end(); };
+
+  // ---- Estimate link ----------------------------------------------------------------
+  // Reached with a signed token in the URL instead of a session, because the person being
+  // quoted may have no account at all. The token names one invoice and grants sight of that
+  // invoice only. Handled before the login check for that reason, and folded in here rather
+  // than given its own file: backend/api is at Vercel's twelve-function limit.
+  const tokMatch = (req.url || "").match(/[?&]estimate=([^&#]+)/);
+  if (tokMatch) {
+    let claim = null;
+    try { claim = verifyEstimateToken(decodeURIComponent(tokMatch[1])); } catch (e) { claim = null; }
+    if (!claim) {
+      res.statusCode = 200;
+      return res.end(estimateNotice("This link has expired",
+        "Estimate links are only good for a short while. Please ask us for a fresh one — call 818-925-BINS and we'll send it straight over."));
+    }
+
+    let est;
+    try { est = await readEstimate(claim.inv); } catch (e) { est = null; }
+    if (!est) {
+      res.statusCode = 200;
+      return res.end(estimateNotice("We couldn't find that estimate",
+        "It may have been withdrawn. Please call 818-925-BINS and we'll sort it out."));
+    }
+
+    if (req.method === "POST") {
+      let body = req.body;
+      if (typeof body === "string") { try { body = Object.fromEntries(new URLSearchParams(body)); } catch { body = {}; } }
+      body = body || {};
+      const want = String(body.decision || "");
+      try {
+        if (want === "decline") {
+          await declineEstimate(claim.inv, body.reason);
+          res.statusCode = 200;
+          return res.end(estimateNotice("Thanks for letting us know",
+            "We've noted that you don't want to go ahead. If you change your mind, just give us a call on 818-925-BINS."));
+        }
+        if (want === "approve") {
+          const done = await approveEstimate(claim.inv);
+          // Pay-in-full and deposit both end up on Stripe's own hosted invoice page, which is
+          // where the card is taken. Nothing to pay yet means there is nowhere to send them.
+          if (done.payNow && done.payUrl) {
+            res.statusCode = 302; res.setHeader("Location", done.payUrl); return res.end();
+          }
+          res.statusCode = 200;
+          return res.end(estimateNotice("Thank you — that's approved",
+            "We'll be in touch to book you in. You'll get the invoice once the work is done, and any account credit comes off then."));
+        }
+      } catch (e) {
+        res.statusCode = 200;
+        return res.end(estimatePage(est, String(e.message || "That didn't go through.")));
+      }
+    }
+
+    res.statusCode = 200;
+    return res.end(estimatePage(est, ""));
+  }
+
   if (!sess) return toLogin();
 
   // Set/create a password for the logged-in customer (folded in here to stay under the function
@@ -258,4 +316,132 @@ th:last-child,td:last-child{padding-right:0}
   </div>
   <p class="foot">Clean Bins 360 · Conejo Valley, CA</p>
 </div></body></html>`);
+}
+
+// ---- Estimate pages ---------------------------------------------------------------------
+// Shown to someone who may never have logged in, so they carry their own styling rather than
+// relying on the account page's. Kept deliberately plain: a price, what it covers, and one
+// obvious thing to do next.
+const EST_CSS = `
+:root{--blue:#133cd1;--blue-d:#0f2fa6;--ink:#10121a;--soft:#6b7280;--bd:#eaeef4;--bg:#fbfcfe;--card:#fff}
+*{box-sizing:border-box}body{margin:0;font-family:Poppins,system-ui,Arial,sans-serif;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
+a{color:var(--blue)}
+.bar{background:#fff;border-bottom:1px solid var(--bd)}
+.bar__in{max-width:720px;margin:0 auto;padding:14px 22px}
+.bar__in img{height:34px;display:block}
+.wrap{max-width:720px;margin:0 auto;padding:34px 22px 64px}
+.eyebrow{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--soft);font-weight:600;margin-bottom:6px}
+h1{font-size:1.6rem;margin:0 0 6px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:26px;margin-bottom:20px;box-shadow:0 1px 2px rgba(16,18,26,.04)}
+.muted{color:var(--soft)}
+table{width:100%;border-collapse:collapse;margin:4px 0 0}
+th{text-align:left;font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);padding:0 0 10px;font-weight:600}
+td{padding:11px 0;border-top:1px solid var(--bd);vertical-align:top}
+.ta-r{text-align:right;white-space:nowrap}
+.sum{display:flex;justify-content:space-between;gap:16px;padding:7px 0;font-size:.95rem}
+.sum--big{font-size:1.25rem;font-weight:700;border-top:1px solid var(--bd);margin-top:8px;padding-top:14px}
+.sum--credit{color:#12683a}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--blue);color:#fff;font-weight:600;padding:14px 26px;border-radius:10px;border:none;cursor:pointer;font-family:inherit;font-size:1rem;width:100%}
+.btn:hover{background:var(--blue-d)}
+.btn--quiet{background:none;color:var(--soft);font-weight:500;font-size:.9rem;padding:10px;width:auto;border:none;cursor:pointer;font-family:inherit;text-decoration:underline}
+.note{background:#eef5ff;border:1px solid #d5e3f7;border-radius:11px;padding:13px 16px;font-size:.9rem;margin-bottom:20px}
+.err{background:#fdecec;border:1px solid #f3c9c3;color:#8d2f22;border-radius:11px;padding:13px 16px;font-size:.92rem;margin-bottom:20px}
+.state{display:inline-block;font-size:.76rem;font-weight:600;padding:4px 12px;border-radius:999px;background:#eef0f3;color:#5b6470}
+.foot{text-align:center;color:var(--soft);font-size:.82rem;margin-top:30px}
+textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--bd);border-radius:9px;margin:8px 0}
+`;
+
+function estShell(title, inner) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>${esc(title)} — Clean Bins 360</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>${EST_CSS}</style></head><body>
+<div class="bar"><div class="bar__in"><img src="${LOGO}" alt="Clean Bins 360"></div></div>
+<div class="wrap">${inner}
+  <p class="foot">Clean Bins 360 · Conejo Valley, CA · 818-925-BINS</p>
+</div></body></html>`;
+}
+
+function estimateNotice(title, text) {
+  return estShell(title, `<div class="card"><h1>${esc(title)}</h1>
+    <p class="muted" style="margin:10px 0 0">${esc(text)}</p></div>`);
+}
+
+function estimatePage(est, err) {
+  const t = est.totals;
+  const open = est.state === "sent";
+  const rows = est.items.map((i) => `<tr>
+    <td>${esc(i.description)}${i.quantity > 1 ? `<div class="muted" style="font-size:.85rem">${i.quantity} × ${esc(money(i.unitCents))}</div>` : ""}</td>
+    <td class="ta-r">${esc(money(i.amountCents))}</td></tr>`).join("");
+
+  // What they are actually agreeing to pay, and when.
+  const terms = {
+    full: "Approving this takes payment of " + money(t.netCents) + " now.",
+    deposit: "Approving this takes a deposit of " + money(t.dueNowCents) + " now. The remaining "
+      + money(t.dueLaterCents) + " is invoiced once the work is finished.",
+    on_completion: "Nothing is taken now. We'll invoice you " + money(t.netCents) + " once the work is finished.",
+  }[est.collect] || "";
+
+  const statusLine = {
+    approved: "You approved this. We'll be in touch to book you in.",
+    "awaiting payment": "Approved — the invoice is waiting to be paid.",
+    paid: "Paid in full. Thank you.",
+    declined: "You let us know you didn't want to go ahead.",
+    expired: "This estimate has expired. Call 818-925-BINS and we'll send a fresh one.",
+    void: "This estimate was withdrawn.",
+  }[est.state] || "";
+
+  return estShell("Your estimate", `
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  <div class="eyebrow">Estimate</div>
+  <h1>${esc(est.service || "Your estimate")}</h1>
+  <p class="muted" style="margin:0 0 20px">For ${esc(est.customer.name || est.customer.email)}${
+    est.expires && open ? " · valid until " + esc(fmtDate(est.expires)) : ""}</p>
+
+  ${est.memo ? `<div class="note">${esc(est.memo)}</div>` : ""}
+  ${statusLine ? `<div class="note"><span class="state">${esc(est.state)}</span> &nbsp;${esc(statusLine)}</div>` : ""}
+
+  <div class="card">
+    <table><thead><tr><th>What's included</th><th class="ta-r">Price</th></tr></thead>
+      <tbody>${rows}</tbody></table>
+
+    <div style="margin-top:18px">
+      <div class="sum"><span class="muted">Total</span><span>${esc(money(t.totalCents))}</span></div>
+      ${t.creditAppliedCents > 0
+        ? `<div class="sum sum--credit"><span>Your account credit</span><span>−${esc(money(t.creditAppliedCents))}</span></div>`
+        : ""}
+      <div class="sum sum--big"><span>${est.collect === "deposit" && open ? "Due today" : "Amount due"}</span><span>${
+        esc(money(est.collect === "deposit" ? t.dueNowCents : t.netCents))}</span></div>
+      ${est.collect === "deposit" && open && t.dueLaterCents > 0
+        ? `<div class="sum"><span class="muted">After the work is done</span><span class="muted">${esc(money(t.dueLaterCents))}</span></div>`
+        : ""}
+      ${t.creditLeftOverCents > 0
+        ? `<div class="sum"><span class="muted">Credit left on your account</span><span class="muted">${esc(money(t.creditLeftOverCents))}</span></div>`
+        : ""}
+    </div>
+  </div>
+
+  ${open ? `<div class="card">
+    <p style="margin:0 0 16px">${esc(terms)}</p>
+    <form method="POST">
+      <input type="hidden" name="decision" value="approve">
+      <button class="btn" type="submit">Approve this estimate</button>
+    </form>
+    <details style="margin-top:14px">
+      <summary class="btn--quiet" style="display:inline-block">No thanks</summary>
+      <form method="POST" style="margin-top:10px">
+        <input type="hidden" name="decision" value="decline">
+        <textarea name="reason" rows="2" maxlength="300" placeholder="Anything you'd like us to know? (optional)"></textarea>
+        <button class="btn--quiet" type="submit">Decline this estimate</button>
+      </form>
+    </details>
+  </div>` : ""}
+
+  ${est.hostedUrl && (est.state === "awaiting payment" || est.state === "paid")
+    ? `<div class="card"><a class="btn" href="${esc(est.hostedUrl)}">View your invoice</a></div>` : ""}
+
+  <p class="muted" style="font-size:.86rem">Questions? Call us on 818-925-BINS.</p>`);
 }
