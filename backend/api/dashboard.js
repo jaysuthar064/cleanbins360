@@ -349,6 +349,17 @@ td{padding:11px 0;border-top:1px solid var(--bd);vertical-align:top}
 .state{display:inline-block;font-size:.76rem;font-weight:600;padding:4px 12px;border-radius:999px;background:#eef0f3;color:#5b6470}
 .foot{text-align:center;color:var(--soft);font-size:.82rem;margin-top:30px}
 textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--bd);border-radius:9px;margin:8px 0}
+.printlink{background:none;border:none;color:var(--soft);font:inherit;font-size:.86rem;text-decoration:underline;cursor:pointer;padding:0}
+/* Printing this page is how an estimate becomes a PDF. Stripe only generates a PDF once an
+   invoice is finalised, so a draft - which is what an estimate is - has none to offer. The
+   buttons and the decline box are hidden so the printed copy reads as a document. */
+@media print{
+  .noprint,form,details,.printlink{display:none!important}
+  body{background:#fff}
+  .bar{border-bottom:1px solid #ddd}
+  .card{border:1px solid #ccc;box-shadow:none;break-inside:avoid}
+  .wrap{padding-top:18px}
+}
 `;
 
 function estShell(title, inner) {
@@ -443,5 +454,6 @@ function estimatePage(est, err) {
   ${est.hostedUrl && (est.state === "awaiting payment" || est.state === "paid")
     ? `<div class="card"><a class="btn" href="${esc(est.hostedUrl)}">View your invoice</a></div>` : ""}
 
-  <p class="muted" style="font-size:.86rem">Questions? Call us on 818-925-BINS.</p>`);
+  <p class="muted" style="font-size:.86rem">Questions? Call us on 818-925-BINS.
+    &nbsp;·&nbsp; <button type="button" class="printlink" onclick="window.print()">Save or print a copy</button></p>`);
 }

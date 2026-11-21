@@ -46,6 +46,31 @@ export function paymentFailedEmail(o) {
   '</div></div>';
 }
 
+export function estimateEmail(o) {
+  var blue = "#133cd1";
+  var credit = o.creditText
+    ? '<tr><td style="padding:4px 0;color:#12683a">Your account credit</td><td style="padding:4px 0;text-align:right;color:#12683a">−' + o.creditText + '</td></tr>'
+    : '';
+  return '' +
+'<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
+  '<div style="background:' + blue + ';color:#fff;padding:24px;border-radius:14px 14px 0 0"><h1 style="margin:0;font-size:22px">Your estimate from Clean Bins 360</h1></div>' +
+  '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
+    '<p>Hi ' + (o.name || 'there') + ', here is your estimate for <b>' + (o.service || 'the work we discussed') + '</b>.</p>' +
+    (o.memo ? '<p style="background:#eef5ff;border:1px solid #d5e3f7;border-radius:10px;padding:12px 14px;margin:0 0 16px">' + o.memo + '</p>' : '') +
+    '<table style="width:100%;border-collapse:collapse;margin:0 0 18px">' +
+      '<tbody>' +
+        '<tr><td style="padding:4px 0;color:#555">Total</td><td style="padding:4px 0;text-align:right">' + (o.totalText || '') + '</td></tr>' +
+        credit +
+        '<tr><td style="padding:10px 0 0;border-top:1px solid #e3ecf7;font-weight:700">' + (o.dueLabel || 'Amount due') + '</td><td style="padding:10px 0 0;border-top:1px solid #e3ecf7;text-align:right;font-weight:700">' + (o.dueText || '') + '</td></tr>' +
+      '</tbody>' +
+    '</table>' +
+    '<table style="width:100%"><tbody><tr><td style="padding:0 0 22px"><a href="' + (o.url || '#') + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:12px 26px;border-radius:999px;display:inline-block">View and approve &rarr;</a></td></tr></tbody></table>' +
+    (o.expiresText ? '<p style="color:#555;font-size:14px">This estimate is valid until ' + o.expiresText + '.</p>' : '') +
+    '<p style="color:#555;font-size:14px">Questions? Call <a href="tel:818-925-2467">818-925-BINS</a> or email <a href="mailto:hello@cleanbins360.com">hello@cleanbins360.com</a>.</p>' +
+    '<p style="color:#9aa3b2;font-size:12px;margin-top:20px">Clean Bins 360 · Conejo Valley, CA</p>' +
+  '</div></div>';
+}
+
 export function subscriptionCancelledEmail(o) {
   var blue = "#133cd1";
   return '' +

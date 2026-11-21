@@ -4,7 +4,7 @@ import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimp
 import { genReferralCode, findReferrer } from "../lib/referral.js";
 import { NEIGHBORHOOD_PROMOS, findNeighborhoodPromo, neighborhoodPriceCents } from "../lib/promos.js";
 import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken, makeEstimateToken } from "../lib/auth.js";
-import { sendEmail, magicLinkEmail } from "../lib/email.js";
+import { sendEmail, magicLinkEmail, estimateEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 import { siteUrl, SITE_ORIGIN, backendUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
@@ -3775,6 +3775,9 @@ Side yard and driveway | 100"></textarea>
         <div class="fld"><label>Valid for (days)</label><input name="expiry_days" type="number" min="1" max="120" value="${DEFAULT_EXPIRY_DAYS}"></div>
       </div>
       <div class="fld" style="margin-bottom:14px"><label>Note to the customer (optional)</label><input name="memo" type="text" maxlength="300" placeholder="Thanks for considering us."></div>
+      <label style="display:flex;gap:9px;align-items:center;margin:0 0 16px;font-size:.92rem">
+        <input type="checkbox" name="send_email" value="1" checked style="width:auto"> Email the estimate to them now
+      </label>
       <button class="btn" type="submit" style="cursor:pointer">Create estimate</button>
     </form>
     <p class="muted" style="font-size:.82rem;margin:14px 0 0">Nothing is charged and no email goes out until the customer approves. Any account credit they hold is shown on their page and comes off automatically.</p>
@@ -4100,8 +4103,35 @@ export default async function handler(req, res) {
             itemsText: body.items, collect: body.collect, depositDollars: body.deposit,
             expiryDays: body.expiry_days, memo: body.memo,
           });
+          // Emailing is best-effort: the estimate exists either way, and she always has the
+          // link to send herself, so a mail problem must not read as a failure to create it.
+          let sent = "";
+          if (String(body.send_email || "") === "1") {
+            try {
+              const link = backendUrl(req, "/api/dashboard?estimate=" + encodeURIComponent(makeEstimateToken(r.invoice.id)));
+              const est = await readEstimate(r.invoice.id);
+              // sendEmail fails SOFT - it returns { ok: false } rather than throwing, and with
+              // no Resend key it returns { skipped: true }. Checking the result is the only way
+              // to avoid telling her it was emailed when it never left.
+              const sendRes = await sendEmail({
+                to: r.customer.email,
+                subject: "Your estimate from Clean Bins 360",
+                html: estimateEmail({
+                  name: (r.customer.name || "").split(" ")[0], service: est.service, memo: est.memo,
+                  totalText: money(est.totals.totalCents),
+                  creditText: est.totals.creditAppliedCents > 0 ? money(est.totals.creditAppliedCents) : "",
+                  dueLabel: est.collect === "deposit" ? "Due today" : "Amount due",
+                  dueText: money(est.collect === "deposit" ? est.totals.dueNowCents : est.totals.netCents),
+                  expiresText: est.expires ? bizDate(est.expires, "") : "", url: link,
+                }),
+              });
+              sent = sendRes && sendRes.ok
+                ? " Emailed to them."
+                : " Couldn't email it — send them the link below instead.";
+            } catch (e) { sent = " Couldn't email it — send them the link below instead."; }
+          }
           q = "?estimates=1&made=" + encodeURIComponent(r.invoice.id) + "&ok="
-            + encodeURIComponent(`Estimate for ${r.customer.email} created — ${money(r.invoice.total)}. Nothing is charged until they approve it.`);
+            + encodeURIComponent(`Estimate for ${r.customer.email} created — ${money(r.invoice.total)}. Nothing is charged until they approve it.${sent}`);
         }
         else if (body.action === "note_add") {
           const r = await addCustomerNote(body.email, body.note);
