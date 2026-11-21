@@ -60,7 +60,7 @@ export default async function handler(req, res) {
             "We've noted that you don't want to go ahead. If you change your mind, just give us a call on 818-925-BINS."));
         }
         if (want === "approve") {
-          const done = await approveEstimate(claim.inv);
+          const done = await approveEstimate(claim.inv, body.option);
           // Pay-in-full and deposit both end up on Stripe's own hosted invoice page, which is
           // where the card is taken. Nothing to pay yet means there is nowhere to send them.
           if (done.payNow && done.payUrl) {
@@ -350,6 +350,14 @@ td{padding:11px 0;border-top:1px solid var(--bd);vertical-align:top}
 .foot{text-align:center;color:var(--soft);font-size:.82rem;margin-top:30px}
 textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--bd);border-radius:9px;margin:8px 0}
 .printlink{background:none;border:none;color:var(--soft);font:inherit;font-size:.86rem;text-decoration:underline;cursor:pointer;padding:0}
+.opt{display:flex;gap:14px;align-items:flex-start;background:var(--card);border:2px solid var(--bd);border-radius:16px;padding:20px 22px;margin-bottom:14px;cursor:pointer}
+.opt:has(input:checked){border-color:var(--blue);box-shadow:0 0 0 3px rgba(19,60,209,.08)}
+.opt input{margin-top:4px;flex:none;width:18px;height:18px;accent-color:var(--blue)}
+.opt__body{flex:1;min-width:0}
+.opt__head{display:flex;justify-content:space-between;gap:14px;align-items:baseline;margin-bottom:6px}
+.opt__label{font-weight:600;font-size:1.05rem}
+.opt__price{font-weight:700;font-size:1.25rem;white-space:nowrap}
+.opt table{margin:0}.opt td{padding:7px 0;font-size:.92rem}.opt tr:first-child td{border-top:none}
 /* Printing this page is how an estimate becomes a PDF. Stripe only generates a PDF once an
    invoice is finalised, so a draft - which is what an estimate is - has none to offer. The
    buttons and the decline box are hidden so the printed copy reads as a document. */
@@ -383,10 +391,56 @@ function estimateNotice(title, text) {
 
 function estimatePage(est, err) {
   const t = est.totals;
-  const open = est.state === "sent";
-  const rows = est.items.map((i) => `<tr>
+  const open = est.state === "sent" && !est.chosenId;
+  const choosing = open && est.options.length > 1;
+  const lines = (items) => items.map((i) => `<tr>
     <td>${esc(i.description)}${i.quantity > 1 ? `<div class="muted" style="font-size:.85rem">${i.quantity} × ${esc(money(i.unitCents))}</div>` : ""}</td>
     <td class="ta-r">${esc(money(i.amountCents))}</td></tr>`).join("");
+  const rows = lines(est.items);
+
+  // A choice of options. Each one is a card the customer can pick, showing its own total and
+  // what it would actually cost them after credit, so they are comparing the real numbers.
+  if (choosing) {
+    const cards = est.options.map((o, n) => `
+      <label class="opt" for="opt${n}">
+        <input type="radio" name="option" id="opt${n}" value="${esc(o.id)}" ${n === 0 ? "checked" : ""} required>
+        <div class="opt__body">
+          <div class="opt__head"><span class="opt__label">${esc(o.label)}</span>
+            <span class="opt__price">${esc(money(est.collect === "deposit" ? o.totals.dueNowCents : o.totals.netCents))}</span></div>
+          <table><tbody>${lines(o.items)}</tbody></table>
+          ${o.totals.creditAppliedCents > 0
+            ? `<div class="sum" style="font-size:.88rem"><span class="muted">Total ${esc(money(o.totals.totalCents))}, less your credit</span><span class="sum--credit">−${esc(money(o.totals.creditAppliedCents))}</span></div>`
+            : ""}
+          ${est.collect === "deposit" && o.totals.dueLaterCents > 0
+            ? `<div class="sum" style="font-size:.88rem"><span class="muted">Then after the work</span><span class="muted">${esc(money(o.totals.dueLaterCents))}</span></div>`
+            : ""}
+        </div>
+      </label>`).join("");
+
+    return estShell("Your estimate", `
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  <div class="eyebrow">Estimate</div>
+  <h1>${esc(est.service || "Your estimate")}</h1>
+  <p class="muted" style="margin:0 0 20px">For ${esc(est.customer.name || est.customer.email)}${
+      est.expires ? " · valid until " + esc(fmtDate(est.expires)) : ""}</p>
+  ${est.memo ? `<div class="note">${esc(est.memo)}</div>` : ""}
+  <p style="margin:0 0 14px">Two ways we can do this — pick whichever suits you.</p>
+  <form method="POST">
+    <input type="hidden" name="decision" value="approve">
+    ${cards}
+    <button class="btn" type="submit" style="margin-top:6px">Approve the option I picked</button>
+  </form>
+  <details style="margin-top:14px">
+    <summary class="btn--quiet" style="display:inline-block">No thanks</summary>
+    <form method="POST" style="margin-top:10px">
+      <input type="hidden" name="decision" value="decline">
+      <textarea name="reason" rows="2" maxlength="300" placeholder="Anything you'd like us to know? (optional)"></textarea>
+      <button class="btn--quiet" type="submit">Decline this estimate</button>
+    </form>
+  </details>
+  <p class="muted" style="font-size:.86rem;margin-top:22px">Questions? Call us on 818-925-BINS.
+    &nbsp;·&nbsp; <button type="button" class="printlink" onclick="window.print()">Save or print a copy</button></p>`);
+  }
 
   // What they are actually agreeing to pay, and when.
   const terms = {

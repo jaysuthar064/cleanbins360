@@ -12,6 +12,7 @@
 // which is exactly the shape of an estimate. Approving it finalises the draft - at which point
 // it becomes a real invoice and Stripe applies any credit. There is no second database, and
 // everything the owner sees in Stripe is the same object the customer approved.
+import crypto from "node:crypto";
 import { stripe, findCustomerByEmail } from "./stripe.js";
 
 export const ESTIMATE_FLAG = "cb_estimate";          // metadata marker on every estimate invoice
@@ -122,6 +123,7 @@ export function estimateState(meta, invoiceStatus, nowSec) {
   if (invoiceStatus === "paid") return "paid";
   if (invoiceStatus === "void") return "void";
   if (m.estimate_status === "declined") return "declined";
+  if (m.estimate_status === "not_chosen") return "not chosen";
   if (m.estimate_status === "approved") return invoiceStatus === "open" ? "awaiting payment" : "approved";
   const exp = Number(m.estimate_expires || 0);
   if (exp && exp < now) return "expired";
@@ -137,10 +139,28 @@ export function estimateState(meta, invoiceStatus, nowSec) {
 export async function createEstimate(input) {
   const email = String(input.email || "").trim();
   if (!email) throw new Error("Enter the customer's email.");
-  const { items, errors: parseErrors } = parseItems(input.itemsText);
   const collect = String(input.collect || "full");
   const depositCents = Math.round(Number(input.depositDollars || 0) * 100);
-  const errors = parseErrors.concat(validateEstimate({ items, collect, depositCents }));
+
+  // One option is the ordinary case; two is not unusual, which is how the client put it. A
+  // single option is simply a group of one, so there is one code path rather than two.
+  const rawOptions = (Array.isArray(input.options) && input.options.length
+    ? input.options
+    : [{ label: "", itemsText: input.itemsText }])
+    .filter((o) => String((o && o.itemsText) || "").trim());
+  if (!rawOptions.length) throw new Error("Add at least one line.");
+  if (rawOptions.length > 4) throw new Error("Four options is the most a customer should be asked to choose between.");
+
+  const parsed = [];
+  const errors = [];
+  rawOptions.forEach((o, i) => {
+    const { items, errors: pe } = parseItems(o.itemsText);
+    const label = String(o.label || "").trim() || (rawOptions.length > 1 ? "Option " + String.fromCharCode(65 + i) : "");
+    const where = rawOptions.length > 1 ? label + ": " : "";
+    for (const e of pe) errors.push(where + e);
+    for (const e of validateEstimate({ items, collect, depositCents })) errors.push(where + e);
+    parsed.push({ label, items });
+  });
   if (errors.length) throw new Error(errors.join(" "));
 
   const serviceType = String(input.serviceType || "").trim();
@@ -162,41 +182,56 @@ export async function createEstimate(input) {
   // this API version anyway, and would be the wrong thing regardless: a sweep collects every
   // pending item the customer happens to have, so an unrelated charge could silently land on
   // an estimate.
-  const inv = await stripe("invoices", "POST", {
-    customer: cust.id,
-    collection_method: "send_invoice",
-    days_until_due: 30,
-    auto_advance: false,                 // never finalise itself; approval does that
-    description: String(input.memo || "").trim() || undefined,
-    metadata: {
-      [ESTIMATE_FLAG]: "1",
-      estimate_status: "sent",
-      estimate_service: serviceType,
-      estimate_collect: collect,
-      estimate_deposit_cents: collect === "deposit" ? String(depositCents) : "",
-      estimate_expires: String(expires),
-      estimate_created: String(Math.floor(Date.now() / 1000)),
-    },
-  });
+  // Options of the same estimate share a group id, so the customer's page can find its
+  // siblings and so approving one can clear the rest away.
+  const group = parsed.length > 1
+    ? "eg_" + crypto.randomBytes(8).toString("hex")
+    : "";
 
-  for (const it of items) {
-    // This API version rejects `unit_amount` on an invoice item and wants
-    // `unit_amount_decimal` (a string) with the quantity beside it. Checked against Stripe
-    // rather than assumed: `amount` is accepted too but carries no quantity, and the customer
-    // should see "2 x $75" rather than a bare $150.
-    await stripe("invoiceitems", "POST", {
+  const invoices = [];
+  for (let i = 0; i < parsed.length; i++) {
+    const opt = parsed[i];
+    const inv = await stripe("invoices", "POST", {
       customer: cust.id,
-      invoice: inv.id,
-      description: it.description,
-      quantity: it.quantity,
-      unit_amount_decimal: String(it.unitCents),
-      currency: "usd",
+      collection_method: "send_invoice",
+      days_until_due: 30,
+      auto_advance: false,               // never finalise itself; approval does that
+      description: String(input.memo || "").trim() || undefined,
+      metadata: {
+        [ESTIMATE_FLAG]: "1",
+        estimate_status: "sent",
+        estimate_service: serviceType,
+        estimate_collect: collect,
+        estimate_deposit_cents: collect === "deposit" ? String(depositCents) : "",
+        estimate_expires: String(expires),
+        estimate_created: String(Math.floor(Date.now() / 1000)),
+        estimate_group: group,
+        estimate_option_label: opt.label,
+        estimate_option_index: String(i + 1),
+        estimate_option_count: String(parsed.length),
+      },
     });
+
+    for (const it of opt.items) {
+      // This API version rejects `unit_amount` on an invoice item and wants
+      // `unit_amount_decimal` (a string) with the quantity beside it. Checked against Stripe
+      // rather than assumed: `amount` is accepted too but carries no quantity, and the
+      // customer should see "2 x $75" rather than a bare $150.
+      await stripe("invoiceitems", "POST", {
+        customer: cust.id,
+        invoice: inv.id,
+        description: it.description,
+        quantity: it.quantity,
+        unit_amount_decimal: String(it.unitCents),
+        currency: "usd",
+      });
+    }
+    // Re-read so the caller gets the real total rather than the empty shell.
+    invoices.push(await stripe("invoices/" + inv.id));
   }
 
-  // Re-read so the caller gets the real total rather than the empty shell.
-  const withItems = await stripe("invoices/" + inv.id);
-  return { invoice: withItems, customer: cust, items, expires };
+  // The link always points at the FIRST option; the page finds the others from the group.
+  return { invoice: invoices[0], invoices, customer: cust, items: parsed[0].items, options: parsed, group, expires };
 }
 
 // Read one estimate and work out what the customer should be shown. The customer is re-read so
@@ -215,26 +250,69 @@ export async function readEstimate(invoiceId) {
     amountCents: l.amount || 0,
   }));
   const collect = m.estimate_collect || "full";
-  const totals = estimateTotals({
-    items: items.map((i) => ({ unitCents: i.unitCents, quantity: i.quantity })),
-    customerBalance: cust.balance,
-    collect,
-    depositCents: Number(m.estimate_deposit_cents || 0),
+  const depositCents = Number(m.estimate_deposit_cents || 0);
+  const linesOf = (i) => (i.lines && i.lines.data ? i.lines.data : []).map((l) => ({
+    description: l.description || "",
+    quantity: l.quantity || 1,
+    unitCents: l.quantity ? Math.round((l.amount || 0) / l.quantity) : (l.amount || 0),
+    amountCents: l.amount || 0,
+  }));
+  const totalsOf = (its) => estimateTotals({
+    items: its.map((i) => ({ unitCents: i.unitCents, quantity: i.quantity })),
+    customerBalance: cust.balance, collect, depositCents,
   });
+
+  // When this estimate offers a choice, load its siblings so the page can show them together.
+  // Scoped to this customer's invoices, so the lookup is bounded however many estimates exist.
+  let options = [];
+  let chosenId = m.estimate_chosen || "";
+  if (m.estimate_group) {
+    const all = (await stripe("invoices?customer=" + custId + "&limit=100")).data || [];
+    options = all
+      .filter((x) => (x.metadata || {}).estimate_group === m.estimate_group && !x.deleted)
+      .map((x) => {
+        const xm = x.metadata || {};
+        const its = linesOf(x);
+        if (xm.estimate_chosen) chosenId = xm.estimate_chosen;
+        return {
+          id: x.id,
+          label: xm.estimate_option_label || "Option",
+          index: Number(xm.estimate_option_index || 0),
+          status: x.status,
+          state: estimateState(xm, x.status, null),
+          items: its,
+          totals: totalsOf(its),
+          hostedUrl: x.hosted_invoice_url || "",
+        };
+      })
+      .sort((a, b) => a.index - b.index);
+  }
+
+  // Once an option has been chosen, the estimate IS that option.
+  const shown = (chosenId && options.find((o) => o.id === chosenId)) || null;
+  const theItems = shown ? shown.items : items;
+
   return {
     id: inv.id,
     status: inv.status,
-    state: estimateState(m, inv.status, null),
+    // Once an option has been chosen the estimate's state is that option's. The link the
+    // customer holds points at the first option, which may well be the one they turned down -
+    // reading its state would tell them their estimate was "not chosen", which is nonsense
+    // from where they are standing.
+    state: shown ? shown.state : estimateState(m, inv.status, null),
     service: m.estimate_service || "",
     collect,
     memo: inv.description || "",
     expires: Number(m.estimate_expires || 0),
     approvedAt: Number(m.estimate_approved_at || 0),
-    hostedUrl: inv.hosted_invoice_url || "",
+    hostedUrl: (shown && shown.hostedUrl) || inv.hosted_invoice_url || "",
     pdfUrl: inv.invoice_pdf || "",
     customer: { id: cust.id, email: cust.email || "", name: cust.name || "", balance: cust.balance || 0 },
-    items,
-    totals,
+    items: theItems,
+    totals: totalsOf(theItems),
+    group: m.estimate_group || "",
+    options,                       // empty for a single-option estimate
+    chosenId,
   };
 }
 
@@ -296,13 +374,37 @@ export async function sendEstimateToZapier(est) {
 //                   on the main draft so the final bill already shows the deposit paid. Two
 //                   invoices is how a deposit is normally done, and it keeps each payment its
 //                   own record.
-export async function approveEstimate(invoiceId) {
+export async function approveEstimate(invoiceId, chosenId) {
   const est = await readEstimate(invoiceId);
   if (!est) throw new Error("That estimate could not be found.");
   if (est.state === "declined") throw new Error("This estimate was already declined.");
   if (est.state === "expired") throw new Error("This estimate has expired. Please ask us for a new one.");
-  if (est.approvedAt) throw new Error("This estimate was already approved.");
+  if (est.approvedAt || est.chosenId) throw new Error("This estimate was already approved.");
 
+  // A choice of options: settle which one first, then approve that one.
+  if (est.options.length > 1) {
+    const pick = est.options.find((o) => o.id === String(chosenId || ""));
+    if (!pick) throw new Error("Please choose one of the options first.");
+    // The others are marked, never deleted. The customer's link points at the first option,
+    // and deleting that one because they picked the second would break their own link.
+    for (const o of est.options) {
+      if (o.id === pick.id) continue;
+      await stripe("invoices/" + o.id, "POST", { metadata: { estimate_status: "not_chosen", estimate_chosen: pick.id } });
+    }
+    const done = await approveOne(pick.id);
+    // Recorded last, so a failure above leaves the estimate open rather than half-approved.
+    await stripe("invoices/" + pick.id, "POST", { metadata: { estimate_chosen: pick.id } });
+    return { ...done, chosenId: pick.id, chosenLabel: pick.label };
+  }
+
+  return approveOne(invoiceId);
+}
+
+// Approve one specific invoice. Split out so the multi-option path can settle the choice and
+// then reuse exactly the same collection logic.
+async function approveOne(invoiceId) {
+  const est = await readEstimate(invoiceId);
+  if (!est) throw new Error("That estimate could not be found.");
   const now = Math.floor(Date.now() / 1000);
   const mark = { estimate_status: "approved", estimate_approved_at: String(now) };
 
@@ -368,6 +470,12 @@ export async function listEstimates(limit = 100) {
       const m = inv.metadata || {};
       if (m[ESTIMATE_FLAG] !== "1") continue;
       if (m.estimate_role === "deposit") continue;     // shown against its parent, not on its own
+      // A choice of options is ONE estimate to her, so only the first stands for the group -
+      // and the link she sends points at that one anyway.
+      const optCount = Number(m.estimate_option_count || 1);
+      if (optCount > 1 && Number(m.estimate_option_index || 1) !== 1) continue;
+      // If they picked a different option, this row is still the estimate, and it was approved.
+      const chosenElsewhere = m.estimate_chosen && m.estimate_chosen !== inv.id;
       out.push({
         id: inv.id,
         name: (inv.customer_name || "") || (inv.customer_email || ""),
@@ -375,7 +483,8 @@ export async function listEstimates(limit = 100) {
         service: m.estimate_service || "",
         collect: m.estimate_collect || "full",
         totalCents: inv.total != null ? inv.total : inv.amount_due,
-        state: estimateState(m, inv.status, null),
+        state: chosenElsewhere ? "approved" : estimateState(m, inv.status, null),
+        options: optCount,
         created: inv.created,
         expires: Number(m.estimate_expires || 0),
         hostedUrl: inv.hosted_invoice_url || "",

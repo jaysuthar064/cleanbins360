@@ -3712,7 +3712,7 @@ function estimatesPage(rows, msg, err, newLink) {
 
   const body = rows.map((r) => `<tr>
     <td data-label="Customer"><b>${esc(r.name || r.email)}</b>${r.email && r.name ? `<div class="muted" style="font-size:.8rem">${esc(r.email)}</div>` : ""}</td>
-    <td data-label="Work">${esc(r.service)}</td>
+    <td data-label="Work">${esc(r.service)}${r.options > 1 ? `<div class="muted" style="font-size:.8rem">${r.options} options</div>` : ""}</td>
     <td data-label="Total"><b>${esc(money(r.totalCents))}</b></td>
     <td data-label="Payment">${esc(COLLECT_LABEL[r.collect] || r.collect)}</td>
     <td data-label="Status">${pill(r.state)}</td>
@@ -3764,6 +3764,18 @@ ${navBar("estimates")}
         <textarea name="items" rows="4" required placeholder="Backyard pressure washing | 250
 Side yard and driveway | 100"></textarea>
       </div>
+      <details style="margin-bottom:14px">
+        <summary style="cursor:pointer;color:var(--brand,#133cd1);font-size:.9rem;font-weight:600">Give them a second option to choose from</summary>
+        <div class="grid3" style="margin-top:12px">
+          <div class="fld"><label>Name this option</label><input name="label_a" placeholder="Option A — backyard only"></div>
+          <div class="fld"><label>Name the second</label><input name="label_b" placeholder="Option B — everything"></div>
+        </div>
+        <div class="fld" style="margin-top:12px">
+          <label>Second option’s lines</label>
+          <textarea name="items_b" rows="4" placeholder="Backyard, side yard and driveway | 350"></textarea>
+        </div>
+        <p class="muted" style="font-size:.82rem;margin:10px 0 0">Leave this empty for an ordinary single-price estimate. The customer sees both side by side and picks one; the one they don’t pick is set aside.</p>
+      </details>
       <div class="grid3" style="margin-bottom:14px">
         <div class="fld"><label>Payment</label>
           <select name="collect">
@@ -4098,9 +4110,12 @@ export default async function handler(req, res) {
           q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: note ${r.cleared ? "cleared" : "saved"}.`);
         }
         else if (body.action === "est_new") {
+          // A second set of lines turns this into a choice. One option stays the normal case.
+          const estOptions = [{ label: body.label_a, itemsText: body.items }];
+          if (String(body.items_b || "").trim()) estOptions.push({ label: body.label_b, itemsText: body.items_b });
           const r = await createEstimate({
             email: body.email, name: body.name, serviceType: body.service_type,
-            itemsText: body.items, collect: body.collect, depositDollars: body.deposit,
+            options: estOptions, collect: body.collect, depositDollars: body.deposit,
             expiryDays: body.expiry_days, memo: body.memo,
           });
           // Emailing is best-effort: the estimate exists either way, and she always has the
