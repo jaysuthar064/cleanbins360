@@ -18,6 +18,17 @@ export const ESTIMATE_FLAG = "cb_estimate";          // metadata marker on every
 export const COLLECT_MODES = ["full", "deposit", "on_completion"];
 export const DEFAULT_EXPIRY_DAYS = 15;               // the client's choice, 2026-11-19
 
+// The work an estimate can be for. This value is sent to Zapier and becomes the Workiz tag,
+// which is how the owner branches her automations - a pressure washing lead must not get the
+// trash bin welcome email. Keep these spelled exactly as the Workiz tags.
+export const SERVICE_TYPES = [
+  "Pressure Washing",
+  "Junk Removal",
+  "Dumpster Rental",
+  "Trash Bin Cleaning",
+  "Other Service",
+];
+
 // ---------------------------------------------------------------------------------------
 // Pure helpers. No I/O, so the arithmetic that decides what a customer is charged can be
 // tested exhaustively without touching Stripe.

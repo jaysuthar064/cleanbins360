@@ -3,10 +3,10 @@ import { stripe, findCustomerByEmail, getPricing, priceCents, intervalCount, anc
 import { subscribeToMailchimp, listMailchimpMembers, setMailchimpTags, mailchimpReady, PLAN_TAG, MANAGED_TAGS, tagDiff, ensureMergeField, setMemberMergeField, REFCODE_TAG } from "../lib/mailchimp.js";
 import { genReferralCode, findReferrer } from "../lib/referral.js";
 import { NEIGHBORHOOD_PROMOS, findNeighborhoodPromo, neighborhoodPriceCents } from "../lib/promos.js";
-import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken } from "../lib/auth.js";
+import { makeAdminSession, verifyAdminSession, adminCookie, clearAdminCookie, getCookie, makeMagicToken, makeEstimateToken } from "../lib/auth.js";
 import { sendEmail, magicLinkEmail } from "../lib/email.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
-import { siteUrl, SITE_ORIGIN } from "../lib/site.js";
+import { siteUrl, SITE_ORIGIN, backendUrl } from "../lib/site.js";
 import { WORKIZ } from "../lib/workiz-data.js";
 import { workizConfigured, workizByEmail } from "../lib/workiz-api.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
@@ -14,6 +14,8 @@ import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCe
   chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote,
   customerNotes, addCustomerNote, clearCustomerNotes } from "../lib/billing.js";
 import { mapsKey } from "../lib/geo.js";
+import { createEstimate, listEstimates, readEstimate, declineEstimate,
+  SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -3664,9 +3666,10 @@ const NAV_ICON = {
   logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
   failed: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M14.5 14.5l3 3M17.5 14.5l-3 3"/>',
   notes: '<path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
+  estimates: '<path d="M7 3h10a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2V4a1 1 0 0 1 1-1z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
 };
 const NAV_GROUPS = [
-  { title: "", items: [["route", "/api/admin", "Route"], ["notes", "/api/admin?notes=1", "Customer notes"]] },
+  { title: "", items: [["route", "/api/admin", "Route"], ["notes", "/api/admin?notes=1", "Customer notes"], ["estimates", "/api/admin?estimates=1", "Estimates"]] },
   { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
   { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["trashday", "/api/admin?trashday=1", "Trash days"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
@@ -3690,6 +3693,100 @@ function navBar(active) {
 function sync(){var m=r.classList.contains("side-min");b.setAttribute("aria-expanded",m?"false":"true");b.title=m?"Expand sidebar":"Collapse sidebar";b.querySelector("span").textContent=m?"Expand":"Collapse";}
 sync();b.addEventListener("click",function(){var m=r.classList.toggle("side-min");try{localStorage.setItem("cb-side",m?"min":"full")}catch(e){}sync();});})();</script>
 </aside>`;
+}
+
+// Estimates for one-off work. Each row is a Stripe draft invoice; see lib/estimates.js for
+// why a draft rather than a Stripe quote.
+function estimatesPage(rows, msg, err, newLink) {
+  const COLLECT_LABEL = { full: "Pay in full", deposit: "Deposit", on_completion: "On completion" };
+  const STATE_COLOUR = {
+    sent: ["#eef2ff", "#133cd1"], approved: ["#e7f7ed", "#12683a"],
+    "awaiting payment": ["#fdeccd", "#8a5800"], paid: ["#e7f7ed", "#12683a"],
+    declined: ["#fdecec", "#b5402f"], expired: ["#eef0f3", "#5b6470"], void: ["#eef0f3", "#5b6470"],
+  };
+  const pill = (s) => {
+    const [bg, fg] = STATE_COLOUR[s] || ["#eef0f3", "#5b6470"];
+    return `<span class="badge" style="background:${bg};color:${fg};padding:3px 9px;border-radius:999px;font-size:.76rem;font-weight:600">${esc(s)}</span>`;
+  };
+  const day = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" }) : "—";
+
+  const body = rows.map((r) => `<tr>
+    <td data-label="Customer"><b>${esc(r.name || r.email)}</b>${r.email && r.name ? `<div class="muted" style="font-size:.8rem">${esc(r.email)}</div>` : ""}</td>
+    <td data-label="Work">${esc(r.service)}</td>
+    <td data-label="Total"><b>${esc(money(r.totalCents))}</b></td>
+    <td data-label="Payment">${esc(COLLECT_LABEL[r.collect] || r.collect)}</td>
+    <td data-label="Status">${pill(r.state)}</td>
+    <td data-label="Expires">${esc(day(r.expires))}</td>
+    <td data-label="">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="btn--ghost" style="padding:6px 11px;border-radius:8px;cursor:pointer;font-size:.8rem"
+          onclick="navigator.clipboard.writeText(this.dataset.link).then(()=>{this.textContent='Copied';setTimeout(()=>this.textContent='Copy link',1500)})"
+          data-link="${esc(r.link)}">Copy link</button>
+        ${r.hostedUrl ? `<a class="btn--ghost" style="padding:6px 11px;border-radius:8px;font-size:.8rem;text-decoration:none" href="${esc(r.hostedUrl)}" target="_blank" rel="noopener">Invoice</a>` : ""}
+      </div>
+    </td>
+  </tr>`).join("");
+
+  const opts = SERVICE_TYPES.map((s) => `<option>${esc(s)}</option>`).join("");
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Estimates — Clean Bins 360</title><style>${PAGE_CSS}
+  .ok{background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px}
+  .fld{display:flex;flex-direction:column;gap:5px}
+  .fld label{font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:#8a93a3;font-weight:600}
+  .fld input,.fld select,.fld textarea{padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;background:#fff;width:100%}
+  .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+  .linkbox{background:#eef5ff;border:1px solid #d5e3f7;border-radius:9px;padding:12px 14px;margin-bottom:16px;overflow-wrap:anywhere}
+  </style></head><body>
+${navBar("estimates")}
+<div class="wrap">
+  <h1>Estimates</h1>
+  <p class="sub">Send a price for one-off work. The customer opens a link, sees their credit and what they owe, and approves it. Approving turns it into a real invoice in Stripe.</p>
+
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+  ${newLink ? `<div class="linkbox"><b>Send this link to the customer:</b><br>
+    <code style="font-size:.85rem">${esc(newLink)}</code>
+    <div style="margin-top:9px"><button type="button" class="btn" style="padding:7px 13px;cursor:pointer;font-size:.85rem"
+      onclick="navigator.clipboard.writeText(this.dataset.link).then(()=>{this.textContent='Copied';setTimeout(()=>this.textContent='Copy link',1500)})"
+      data-link="${esc(newLink)}">Copy link</button></div></div>` : ""}
+
+  <div class="daycard" style="padding:20px;margin-bottom:22px">
+    <div class="daycard__h"><h2>New estimate</h2></div>
+    <form method="POST" action="/api/admin">
+      <input type="hidden" name="action" value="est_new">
+      <div class="grid3" style="margin-bottom:14px">
+        <div class="fld"><label>Customer email</label><input name="email" type="email" required placeholder="them@example.com"></div>
+        <div class="fld"><label>Name (if new)</label><input name="name" type="text" placeholder="Jeff Biesman"></div>
+        <div class="fld"><label>Type of work</label><select name="service_type">${opts}</select></div>
+      </div>
+      <div class="fld" style="margin-bottom:14px">
+        <label>Lines — one per line, as <b>description | price</b> or <b>description | qty | price</b></label>
+        <textarea name="items" rows="4" required placeholder="Backyard pressure washing | 250
+Side yard and driveway | 100"></textarea>
+      </div>
+      <div class="grid3" style="margin-bottom:14px">
+        <div class="fld"><label>Payment</label>
+          <select name="collect">
+            <option value="full">Pay in full when approved</option>
+            <option value="deposit">Deposit now, rest after the job</option>
+            <option value="on_completion">Nothing now, invoice after the job</option>
+          </select></div>
+        <div class="fld"><label>Deposit ($, only for deposit)</label><input name="deposit" type="number" step="0.01" min="0.50" placeholder="e.g. 100"></div>
+        <div class="fld"><label>Valid for (days)</label><input name="expiry_days" type="number" min="1" max="120" value="${DEFAULT_EXPIRY_DAYS}"></div>
+      </div>
+      <div class="fld" style="margin-bottom:14px"><label>Note to the customer (optional)</label><input name="memo" type="text" maxlength="300" placeholder="Thanks for considering us."></div>
+      <button class="btn" type="submit" style="cursor:pointer">Create estimate</button>
+    </form>
+    <p class="muted" style="font-size:.82rem;margin:14px 0 0">Nothing is charged and no email goes out until the customer approves. Any account credit they hold is shown on their page and comes off automatically.</p>
+  </div>
+
+  <div class="daycard">
+    <div class="daycard__h"><h2>All estimates</h2><span class="pill">${rows.length}</span></div>
+    ${rows.length
+      ? `<table><thead><tr><th>Customer</th><th>Work</th><th>Total</th><th>Payment</th><th>Status</th><th>Expires</th><th></th></tr></thead><tbody>${body}</tbody></table>`
+      : `<div class="empty">No estimates yet. Create one above.</div>`}
+  </div>
+</div></body></html>`;
 }
 
 // Private office notes on one customer. Looked up by email, because the dashboard has no
@@ -3997,6 +4094,15 @@ export default async function handler(req, res) {
           const r = await setFollowupNote(body.invoice, body.note);
           q = "?failed=1&ok=" + encodeURIComponent(`${r.name}: note ${r.cleared ? "cleared" : "saved"}.`);
         }
+        else if (body.action === "est_new") {
+          const r = await createEstimate({
+            email: body.email, name: body.name, serviceType: body.service_type,
+            itemsText: body.items, collect: body.collect, depositDollars: body.deposit,
+            expiryDays: body.expiry_days, memo: body.memo,
+          });
+          q = "?estimates=1&made=" + encodeURIComponent(r.invoice.id) + "&ok="
+            + encodeURIComponent(`Estimate for ${r.customer.email} created — ${money(r.invoice.total)}. Nothing is charged until they approve it.`);
+        }
         else if (body.action === "note_add") {
           const r = await addCustomerNote(body.email, body.note);
           const rolled = r.dropped ? ` The ${r.dropped} oldest note${r.dropped === 1 ? " was" : "s were"} dropped to make room.` : "";
@@ -4114,6 +4220,7 @@ export default async function handler(req, res) {
         else if (String(body.action || "").startsWith("promo_move")) q = "?promos=1&err=" + encodeURIComponent(e.message || "That change didn't go through — nothing was altered.");
         else if (String(body.action || "").startsWith("deal_")) q = "?deals=1&err=" + encodeURIComponent(e.message || "Couldn't add that customer — nothing was changed.");
         else if (String(body.action || "").startsWith("ref_")) q = "?referrals=1&err=" + encodeURIComponent(e.message || "Couldn't update referral codes.");
+        else if (String(body.action || "").startsWith("est_")) q = "?estimates=1&err=" + encodeURIComponent(e.message || "Couldn't create that estimate \u2014 nothing was saved.");
         else if (String(body.action || "").startsWith("note_")) q = "?notes=1&email=" + encodeURIComponent(String(body.email || "")) + "&err=" + encodeURIComponent(e.message || "Couldn't save that note \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("fp_")) q = "?failed=1&err=" + encodeURIComponent(e.message || "That charge didn't go through \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("ch_")) q = "?charges=1&err=" + encodeURIComponent(e.message || "That fix didn't go through — nothing was changed.");
@@ -4216,6 +4323,20 @@ export default async function handler(req, res) {
   if (/[?&]cards=1/.test(req.url || "")) {
     try { res.statusCode = 200; return res.end(cardsPage(await cardReport())); }
     catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load card audit: " + (e.message || "error"))); }
+  }
+
+  // Estimates for one-off work
+  if (/[?&]estimates=1/.test(req.url || "")) {
+    try {
+      const rows = (await listEstimates(100)).map((r) => ({
+        ...r, link: backendUrl(req, "/api/dashboard?estimate=" + encodeURIComponent(makeEstimateToken(r.id))),
+      }));
+      const madeId = qparam("made");
+      const newLink = madeId
+        ? backendUrl(req, "/api/dashboard?estimate=" + encodeURIComponent(makeEstimateToken(madeId)))
+        : "";
+      res.statusCode = 200; return res.end(estimatesPage(rows, qparam("ok"), qparam("err"), newLink));
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load estimates: " + (e.message || "error"))); }
   }
 
   // Customer notes — the office's own record of calls and changes
