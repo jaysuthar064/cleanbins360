@@ -238,6 +238,55 @@ export async function readEstimate(invoiceId) {
   };
 }
 
+// Hand an approved estimate to Zapier so it can raise the Workiz lead.
+//
+// The service type is the point of this: it becomes the Workiz tag the owner branches her
+// automations on, so a pressure washing job stops receiving the trash bin welcome email.
+//
+// Never fatal, and deliberately so. By the time this runs the customer has approved and may
+// already have paid; a webhook that is down must not undo that. A failure comes back as a
+// note for the owner to add the job by hand, exactly as the Conejo Deals hook does.
+//
+// Unlike the Conejo flow there is no address to pull apart here: a Stripe customer already
+// stores line1, city, state and postal code separately, which is the shape Workiz wants.
+export async function sendEstimateToZapier(est) {
+  const hook = String(process.env.ZAPIER_ESTIMATE_HOOK_URL || "").trim();
+  if (!/^https:\/\/hooks\.zapier\.com\//.test(hook)) return { skipped: "no hook configured" };
+  try {
+    const cust = await stripe("customers/" + est.customer.id);
+    const a = cust.address || {};
+    const name = String(cust.name || "").trim();
+    const bits = name.split(/\s+/);
+    const money = (c) => (c / 100).toFixed(2);
+    const r = await fetch(hook, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        // Every key is always present: Zapier builds its field mapping from one sample
+        // request, so a key that sometimes vanishes breaks the mapping.
+        source: "Website Estimate",
+        service_type: est.service || "Other Service",     // -> the Workiz tag
+        first_name: bits[0] || "", last_name: bits.slice(1).join(" "), name,
+        email: cust.email || "", phone: cust.phone || "",
+        service_address: [a.line1, a.city, [a.state, a.postal_code].filter(Boolean).join(" ")]
+          .filter(Boolean).join(", "),
+        service_street: a.line1 || "", service_city: a.city || "",
+        service_state: a.state || "CA", service_zip: a.postal_code || "",
+        work: (est.items || []).map((i) => (i.quantity > 1 ? i.quantity + " x " : "") + i.description).join("; "),
+        estimate_total: money(est.totals.totalCents),
+        credit_applied: money(est.totals.creditAppliedCents),
+        amount_due: money(est.totals.netCents),
+        due_now: money(est.totals.dueNowCents),
+        payment_terms: est.collect,
+        estimate_id: est.id,
+        stripe_customer_id: est.customer.id,
+      }),
+    });
+    return r.ok ? { sent: true } : { error: "Zapier returned " + r.status };
+  } catch (e) {
+    return { error: String((e && e.message) || e).slice(0, 160) };
+  }
+}
+
 // The customer said yes.
 //
 //   full          - finalise the invoice; Stripe applies their credit and takes payment on its
@@ -259,7 +308,7 @@ export async function approveEstimate(invoiceId) {
 
   if (est.collect === "on_completion") {
     await stripe("invoices/" + invoiceId, "POST", { metadata: mark });
-    return { ...est, approved: true, payNow: false, payUrl: "" };
+    return { ...est, approved: true, payNow: false, payUrl: "", zap: await sendEstimateToZapier(est) };
   }
 
   if (est.collect === "deposit") {
@@ -284,12 +333,14 @@ export async function approveEstimate(invoiceId) {
     await stripe("invoices/" + invoiceId, "POST", {
       metadata: { ...mark, estimate_deposit_invoice: dep.id },
     });
-    return { ...est, approved: true, payNow: true, payUrl: finalDep.hosted_invoice_url || "", depositInvoice: dep.id };
+    return { ...est, approved: true, payNow: true, payUrl: finalDep.hosted_invoice_url || "",
+      depositInvoice: dep.id, zap: await sendEstimateToZapier(est) };
   }
 
   const finalised = await stripe("invoices/" + invoiceId + "/finalize", "POST", { auto_advance: "false" });
   await stripe("invoices/" + invoiceId, "POST", { metadata: mark });
-  return { ...est, approved: true, payNow: true, payUrl: finalised.hosted_invoice_url || "", status: finalised.status };
+  return { ...est, approved: true, payNow: true, payUrl: finalised.hosted_invoice_url || "",
+    status: finalised.status, zap: await sendEstimateToZapier(est) };
 }
 
 export async function declineEstimate(invoiceId, reason) {
