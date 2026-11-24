@@ -14,7 +14,7 @@ import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCe
   chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote,
   customerNotes, addCustomerNote, clearCustomerNotes } from "../lib/billing.js";
 import { mapsKey } from "../lib/geo.js";
-import { createEstimate, listEstimates, readEstimate, declineEstimate,
+import { createEstimate, listEstimates, readEstimate, declineEstimate, deleteEstimate,
   SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
@@ -3723,6 +3723,11 @@ function estimatesPage(rows, msg, err, newLink) {
           onclick="navigator.clipboard.writeText(this.dataset.link).then(()=>{this.textContent='Copied';setTimeout(()=>this.textContent='Copy link',1500)})"
           data-link="${esc(r.link)}">Copy link</button>
         ${r.hostedUrl ? `<a class="btn--ghost" style="padding:6px 11px;border-radius:8px;font-size:.8rem;text-decoration:none" href="${esc(r.hostedUrl)}" target="_blank" rel="noopener">Invoice</a>` : ""}
+        ${r.state === "paid" ? "" : `<form method="POST" action="/api/admin" style="margin:0"
+          onsubmit="return confirm('Remove this estimate for ${esc(String(r.name || r.email).replace(/'/g, ""))}? The customer's link will stop working.')">
+          <input type="hidden" name="action" value="est_remove"><input type="hidden" name="id" value="${esc(r.id)}">
+          <button class="btn--ghost" style="padding:6px 11px;border-radius:8px;cursor:pointer;font-size:.8rem;color:#b5402f">Remove</button>
+        </form>`}
       </div>
     </td>
   </tr>`).join("");
@@ -4147,6 +4152,14 @@ export default async function handler(req, res) {
           }
           q = "?estimates=1&made=" + encodeURIComponent(r.invoice.id) + "&ok="
             + encodeURIComponent(`Estimate for ${r.customer.email} created — ${money(r.invoice.total)}. Nothing is charged until they approve it.${sent}`);
+        }
+        else if (body.action === "est_remove") {
+          const r = await deleteEstimate(body.id);
+          const bits = [];
+          if (r.removed) bits.push(r.removed + " deleted");
+          if (r.voided) bits.push(r.voided + " voided");
+          q = "?estimates=1&ok=" + encodeURIComponent(
+            `${r.name}: ${r.service || "estimate"} removed (${bits.join(", ") || "nothing to remove"}). Their link no longer works.`);
         }
         else if (body.action === "note_add") {
           const r = await addCustomerNote(body.email, body.note);

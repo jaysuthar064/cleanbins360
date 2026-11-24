@@ -237,7 +237,11 @@ export async function createEstimate(input) {
 // Read one estimate and work out what the customer should be shown. The customer is re-read so
 // the credit figure is current rather than whatever it was when the estimate was written.
 export async function readEstimate(invoiceId) {
-  const inv = await stripe("invoices/" + invoiceId);
+  // A removed estimate is GONE from Stripe, and asking for it raises "No such invoice".
+  // Returning null for that is the contract every caller already relies on - the customer's
+  // page turns it into "we couldn't find that estimate" rather than an error.
+  let inv = null;
+  try { inv = await stripe("invoices/" + invoiceId); } catch (e) { return null; }
   if (!inv || inv.deleted) return null;
   const m = inv.metadata || {};
   if (m[ESTIMATE_FLAG] !== "1") return null;          // not one of ours; never expose it
@@ -457,6 +461,37 @@ export async function declineEstimate(invoiceId, reason) {
     },
   });
   return { ...est, declined: true };
+}
+
+// Remove an estimate - a test one, or one sent by mistake.
+//
+// Stripe only lets a DRAFT invoice be deleted; once finalised it can only be voided, because
+// a finalised invoice is a real financial document. A PAID one is neither: money changed
+// hands, so it stays and the owner is told to refund it in Stripe instead.
+//
+// Every option of a choice goes together, plus any deposit invoice raised from it, so nothing
+// is left orphaned behind the row she just removed.
+export async function deleteEstimate(invoiceId) {
+  const est = await readEstimate(invoiceId);
+  if (!est) throw new Error("That estimate could not be found.");
+  if (est.status === "paid") {
+    throw new Error("That one has been paid, so it can't be removed. Refund it in Stripe if you need to undo it.");
+  }
+
+  const ids = est.options.length > 1 ? est.options.map((o) => o.id) : [invoiceId];
+  let removed = 0, voided = 0;
+  for (const id of ids) {
+    const inv = await stripe("invoices/" + id);
+    if (!inv || inv.deleted) continue;
+    // A deposit invoice raised from this one is finalised, so it is voided, never deleted.
+    const depId = (inv.metadata || {}).estimate_deposit_invoice;
+    if (depId) {
+      try { await stripe("invoices/" + depId + "/void", "POST"); voided++; } catch (e) { /* already gone */ }
+    }
+    if (inv.status === "draft") { await stripe("invoices/" + id, "DELETE"); removed++; }
+    else if (inv.status === "open") { await stripe("invoices/" + id + "/void", "POST"); voided++; }
+  }
+  return { name: est.customer.name || est.customer.email, service: est.service, removed, voided };
 }
 
 // Every estimate, newest first, for the owner's list.
