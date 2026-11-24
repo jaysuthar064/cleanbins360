@@ -472,6 +472,9 @@ export async function declineEstimate(invoiceId, reason) {
 // Every option of a choice goes together, plus any deposit invoice raised from it, so nothing
 // is left orphaned behind the row she just removed.
 export async function deleteEstimate(invoiceId) {
+  // The id is interpolated into a Stripe API path, so it is checked for shape first - the same
+  // guard the rest of the dashboard already puts on a promo or customer reference.
+  if (!/^in_[A-Za-z0-9]+$/.test(String(invoiceId || ""))) throw new Error("Invalid estimate reference.");
   const est = await readEstimate(invoiceId);
   if (!est) throw new Error("That estimate could not be found.");
   if (est.status === "paid") {
