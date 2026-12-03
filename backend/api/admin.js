@@ -12,7 +12,7 @@ import { workizConfigured, workizByEmail } from "../lib/workiz-api.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
   chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote,
-  customerNotes, addCustomerNote, clearCustomerNotes } from "../lib/billing.js";
+  customerNotes, addCustomerNote, clearCustomerNotes, nextRenewal } from "../lib/billing.js";
 import { mapsKey } from "../lib/geo.js";
 import { createEstimate, listEstimates, readEstimate, declineEstimate, deleteEstimate,
   SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
@@ -36,6 +36,8 @@ function bizYMD(ts) {
   return { y: +p.year, m: +p.month, d: +p.day };
 }
 const bizDate = (ts, fallback) => ts ? new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: BIZ_TZ }) : fallback;
+// Today as YYYY-MM-DD in the business's timezone, for the `min` on date pickers.
+const bizToday = () => { const t = bizYMD(Math.floor(Date.now() / 1000)); return t.y + "-" + String(t.m).padStart(2, "0") + "-" + String(t.d).padStart(2, "0"); };
 
 function ctEq(a, b) {
   const ba = Buffer.from(String(a)), bb = Buffer.from(String(b));
@@ -467,10 +469,13 @@ ${navBar("route")}
     <form method="POST" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
       <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Customer email
         <input name="email" type="email" required style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:240px"></label>
-      <button name="action" value="pause_sub" type="submit" class="btn" style="cursor:pointer" onclick="return confirm('Pause billing for this customer? No charges go out until you resume — their card stays on file.')">Pause</button>
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Resume on <span class="muted" style="font-weight:400">(optional)</span>
+        <input name="resume_on" type="date" min="${bizToday()}" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"></label>
+      <button name="action" value="pause_sub" type="submit" class="btn" style="cursor:pointer" onclick="var d=this.form.resume_on.value;return confirm(d?('Pause billing now and start it again by itself on '+d+'? Nothing is charged in between, and their card stays on file.'):'Pause billing with NO resume date? Billing will stay off until someone comes back and clicks Resume.')">Pause</button>
       <button name="action" value="resume_sub" type="submit" class="btn--ghost" style="padding:11px 18px;border-radius:10px;cursor:pointer">Resume</button>
     </form>
-    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Pauses billing — <b>no charges</b> while paused, and their card &amp; spot stay on file. The customer <b>isn't</b> notified (the subscription isn't cancelled). Resume anytime to start billing again — great for seasonal or construction breaks.</p>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Pauses billing — <b>no charges</b> while paused, and their card &amp; spot stay on file. The customer <b>isn't</b> notified (the subscription isn't cancelled).</p>
+    <p class="muted" style="font-size:.82rem;margin:8px 0 0">Set <b>Resume on</b> and Stripe starts billing again by itself on that date — nothing to remember. <b>Pick a date 2&ndash;3 days before their next charge</b>, because an invoice that lands while still paused is written off, and they'd skip that month too. Leave it blank for an open-ended pause, then press <b>Resume</b> when you're ready. Resuming never charges for the paused months — those invoices are gone, not saved up.</p>
   </div>
   <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#fff8ec,#fff);border:1px solid #f0e2c4">
     <div class="daycard__h"><h2>Migration tools</h2></div>
@@ -799,15 +804,52 @@ async function chargeNowAlign(email) {
 
 // Pause a customer's subscription — no charges while paused, card + subscription kept on file,
 // customer NOT notified (the sub isn't cancelled). Use for seasonal / construction breaks.
-async function pauseSubscription(email) {
+// An optional resumeOn (YYYY-MM-DD) is passed to Stripe as pause_collection.resumes_at, so
+// STRIPE lifts the pause on that date on its own — there is no cron job here, and nothing for
+// the office to remember. Blank means an open-ended pause that waits for the Resume button.
+async function pauseSubscription(email, resumeOn) {
+  const pause = { behavior: "void" };
+  let resumeLabel = "";
+  const raw = String(resumeOn || "").trim();
+  if (raw) {
+    const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) throw new Error("Pick a valid resume date, or leave it blank to resume by hand.");
+    // Noon UTC (= 4am Pacific) on the chosen day, matching how "move the next charge" reads a
+    // date. Early in the day on purpose: the pause must be gone before that day's invoice runs.
+    const ts = Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3], 12, 0, 0) / 1000);
+    if (ts <= Math.floor(Date.now() / 1000) + 3600) throw new Error("The resume date must be in the future.");
+    pause.resumes_at = ts;
+    resumeLabel = new Date(ts * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  }
   const cust = await findCustomerByEmail(String(email || "").trim());
   if (!cust) throw new Error("No customer found with that email.");
   const subs = await stripe("subscriptions?customer=" + cust.id + "&status=all&limit=10");
   const sub = (subs.data || []).find((s) => ["active", "trialing", "past_due"].includes(s.status));
   if (!sub) throw new Error("That customer has no active subscription to pause.");
-  if (sub.pause_collection) throw new Error("That customer's subscription is already paused.");
-  await stripe("subscriptions/" + sub.id, "POST", { pause_collection: { behavior: "void" } });
-  return { name: cust.name || email };
+  // Already paused: a new date CHANGES the resume date rather than dead-ending. Without one
+  // there is nothing to do, so say so instead of pretending something happened.
+  const already = !!sub.pause_collection;
+  if (already && !pause.resumes_at) {
+    throw new Error("That customer's subscription is already paused"
+      + (sub.pause_collection.resumes_at ? " and resumes on " + bizDate(sub.pause_collection.resumes_at, "") + "." : " with no resume date.")
+      + " To change the resume date, put the new date in “Resume on” and press Pause again.");
+  }
+  // Work out what the pause actually costs them, so the confirmation says it out loud rather
+  // than leaving the office to guess. Skipping a charge is usually the WHOLE POINT, so this
+  // never blocks — it reports. The next charge is exact; the count beyond it is an estimate
+  // from the billing interval, which is why it's worded as "about". nextRenewal() is used
+  // rather than sub.current_period_end: on current API versions that top-level field is
+  // empty and the real date lives on the subscription ITEM.
+  const nextTs = nextRenewal(sub);
+  let skips = 0;
+  if (pause.resumes_at && nextTs && pause.resumes_at >= nextTs) {
+    const rec = ((sub.items && sub.items.data && sub.items.data[0] || {}).price || {}).recurring || null;
+    const n = (rec && rec.interval_count) || 1;
+    const days = !rec ? 0 : rec.interval === "year" ? 365 * n : rec.interval === "month" ? 30.44 * n : rec.interval === "week" ? 7 * n : n;
+    skips = 1 + (days ? Math.floor((pause.resumes_at - nextTs) / (days * 86400)) : 0);
+  }
+  await stripe("subscriptions/" + sub.id, "POST", { pause_collection: pause });
+  return { name: cust.name || email, resumeLabel, skips, nextLabel: bizDate(nextTs, ""), changed: already };
 }
 
 // Resume a paused subscription — billing continues on the normal cycle.
@@ -2460,7 +2502,10 @@ ${navBar("charges")}
   <div id="noresults" class="daycard" hidden><div class="empty">No customer matches that search.</div></div>
 
   ${paused.length ? `<div class="daycard"><div class="daycard__h"><h2>Paused</h2><span class="pill">${paused.length}</span></div>
-    <p class="muted" style="font-size:.86rem">Not charged while paused: ${paused.map((r) => esc(r.name)).join(", ")}</p></div>` : ""}
+    <p class="muted" style="font-size:.86rem;margin:0 0 4px">Not charged while paused:</p>
+    <ul style="margin:0;padding:0;list-style:none;font-size:.86rem">${paused.map((r) => `<li style="padding:3px 0">${esc(r.name)} — ${r.pausedUntil
+      ? `<span style="white-space:nowrap">resumes by itself on <b>${esc(bizDate(r.pausedUntil, ""))}</b></span>`
+      : `<span style="color:var(--bad)">no resume date</span> <span class="muted">— stays paused until someone clicks Resume</span>`}</li>`).join("")}</ul></div>` : ""}
   ${ending.length ? `<div class="daycard"><div class="daycard__h"><h2>Ending</h2><span class="pill">${ending.length}</span></div>
     <p class="muted" style="font-size:.86rem">Set to cancel, no further charges: ${ending.map((r) => esc(r.name)).join(", ")}</p></div>` : ""}
 </div>
@@ -4069,8 +4114,16 @@ export default async function handler(req, res) {
           q = "?upcoming=offcycle&ok=" + encodeURIComponent(`${r.customer} — charged $${r.charged} today, next renewal ${r.renews} (on the 1st).`);
         }
         else if (body.action === "pause_sub") {
-          const r = await pauseSubscription(body.email);
-          q = "?ok=" + encodeURIComponent(`${r.name} — subscription paused. No charges until you resume; card kept on file, customer not notified.`);
+          const r = await pauseSubscription(body.email, body.resume_on);
+          const skipped = !r.resumeLabel ? ""
+            : r.skips === 0 ? ` Heads up: no charge falls inside that window, so nothing is actually skipped${r.nextLabel ? ` — their ${r.nextLabel} charge still goes out` : ""}.`
+            : r.skips === 1 ? ` Their ${r.nextLabel || "next"} charge is skipped.`
+            : ` About ${r.skips} charges fall inside the pause — check that's what you meant.`;
+          q = "?ok=" + encodeURIComponent(r.changed
+            ? `${r.name} — still paused; the resume date is now ${r.resumeLabel}.${skipped}`
+            : r.resumeLabel
+            ? `${r.name} — paused, and billing starts again by itself on ${r.resumeLabel}. Nothing to remember.${skipped} Card kept on file, customer not notified.`
+            : `${r.name} — paused with no resume date, so billing stays off until you click Resume. Card kept on file, customer not notified.`);
         }
         else if (body.action === "resume_sub") {
           const r = await resumeSubscription(body.email);

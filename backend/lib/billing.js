@@ -13,6 +13,21 @@
 import { stripe, findCustomerByEmail } from "./stripe.js";
 import { WORKIZ } from "./workiz-data.js";
 
+// Day label in the business's own timezone. Renewal and resume dates must read in Pacific,
+// not UTC, or a date set for the 28th shows as the 27th to the office.
+const bizDay = (ts) => new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Los_Angeles" });
+
+// How a paused subscription should read wherever we mention it. A pause with a resume date
+// lifts itself in Stripe; one without it sits there until someone clicks Resume, so the
+// wording has to make that difference obvious.
+function pauseNote(sub) {
+  const p = sub && sub.pause_collection;
+  if (!p) return "";
+  return p.resumes_at
+    ? "billing is paused — resumes by itself on " + bizDay(p.resumes_at)
+    : "billing is paused — stays paused until someone resumes it by hand";
+}
+
 // ---- The October 2026 price list (cents), exactly as published on the site ----
 export const PRICING_VERSION = "2026-10";
 export const INCLUDED_BINS = 2;
@@ -200,7 +215,7 @@ export function classify(sub, cust, currentOverride) {
   if (out.current == null) out.reasons.push("current price is tiered or legacy and can't be read directly");
 
   if (out.next && out.next - Date.now() / 1000 < 86400) out.notes.push("renews within 24 hours — apply now or this charge uses the old price");
-  if (sub.pause_collection) out.notes.push("billing is paused");
+  if (sub.pause_collection) out.notes.push(pauseNote(sub));
   if (sub.status === "trialing") out.notes.push("first charge not taken yet");
   if ((sub.discounts && sub.discounts.length) || sub.discount) out.notes.push("has a discount — it keeps applying");
 
@@ -916,7 +931,11 @@ export function analyzeCharge(sub, inv, pendingIds) {
     balance: inv ? (inv.starting_balance || 0) : 0,
     issues: [], state: "ok",
   };
-  if (sub.pause_collection) { row.state = "paused"; row.issues.push({ kind: "paused", text: "billing is paused — will not be charged" }); }
+  if (sub.pause_collection) {
+    row.state = "paused";
+    row.pausedUntil = sub.pause_collection.resumes_at || 0;
+    row.issues.push({ kind: "paused", text: pauseNote(sub) });
+  }
   for (const l of prorated) {
     const ii = invoiceItemId(l);
     const days = l.period ? Math.round((l.period.end - l.period.start) / 86400) : 0;
