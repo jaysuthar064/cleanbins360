@@ -12,6 +12,7 @@
           <a class="dropdown__sub" href="/pages/junk-removal">Junk Removal</a>
         </div>
       </div>
+      <a class="nav-gift" href="/pages/gift-shop">Gift Shop</a>
     </nav>
 
     <a href="{{ routes.root_url }}" class="site-header__logo">
@@ -37,6 +38,7 @@
 
   <nav class="mobile-nav" aria-label="Mobile">
     <a href="{{ routes.root_url }}">Home</a>
+    <a class="nav-gift" href="/pages/gift-shop">Gift Shop</a>
     <span class="mobile-nav__label">Services &amp; Pricing</span>
     <a class="mobile-nav__sub" href="/pages/residential-trash-bin-cleaning">Residential Trash Bin Cleaning</a>
     <a class="mobile-nav__sub" href="/pages/other-services">Other Services</a>
@@ -52,6 +54,12 @@
 
 <style>
   .dropdown .dropdown__sub{padding-left:30px;font-size:.95em}
+  /* Seasonal: the Gift Shop link is hardcoded here rather than added to a Shopify menu,
+     because menus are shared by every theme and would have shown on the live site before
+     this page was approved. Swap it for a proper menu item when the season ends. */
+  .nav-gift{position:relative}
+  .nav-gift::after{content:"";position:absolute;top:2px;right:-9px;width:6px;height:6px;
+    border-radius:50%;background:var(--color-green)}
   .mobile-nav .mobile-nav__sub2{padding-left:2.4em}
 </style>
 
