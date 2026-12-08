@@ -16,6 +16,8 @@ import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCe
 import { mapsKey } from "../lib/geo.js";
 import { createEstimate, listEstimates, readEstimate, declineEstimate, deleteEstimate,
   SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
+import { listGifts, findGiftByCode, redeemGift, resendCertificate, packageLine,
+  REDEEM_BY, REDEEM_PHONE } from "../lib/gift.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -3712,9 +3714,10 @@ const NAV_ICON = {
   failed: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M14.5 14.5l3 3M17.5 14.5l-3 3"/>',
   notes: '<path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
   estimates: '<path d="M7 3h10a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2V4a1 1 0 0 1 1-1z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  gifts: '<rect x="3" y="8" width="18" height="13" rx="1.5"/><path d="M3 12h18M12 8v13"/><path d="M12 8S10.5 3 8 3a2.2 2.2 0 0 0 0 5zM12 8s1.5-5 4-5a2.2 2.2 0 0 1 0 5z"/>',
 };
 const NAV_GROUPS = [
-  { title: "", items: [["route", "/api/admin", "Route"], ["notes", "/api/admin?notes=1", "Customer notes"], ["estimates", "/api/admin?estimates=1", "Estimates"]] },
+  { title: "", items: [["route", "/api/admin", "Route"], ["notes", "/api/admin?notes=1", "Customer notes"], ["estimates", "/api/admin?estimates=1", "Estimates"], ["gifts", "/api/admin?gifts=1", "Gift certificates"]] },
   { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
   { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["trashday", "/api/admin?trashday=1", "Trash days"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
@@ -3738,6 +3741,119 @@ function navBar(active) {
 function sync(){var m=r.classList.contains("side-min");b.setAttribute("aria-expanded",m?"false":"true");b.title=m?"Expand sidebar":"Collapse sidebar";b.querySelector("span").textContent=m?"Expand":"Collapse";}
 sync();b.addEventListener("click",function(){var m=r.classList.toggle("side-min");try{localStorage.setItem("cb-side",m?"min":"full")}catch(e){}sync();});})();</script>
 </aside>`;
+}
+
+// Holiday gift certificates. Redeeming lives here rather than on the website because the
+// client's decision is that recipients phone in: they read out the number, the office types
+// in their address, and THAT is what raises the Workiz lead. Nothing reached Workiz when the
+// gift was bought, because until this moment nobody knows whose bins these are.
+function giftsPage(rows, found, codeQuery, msg, err) {
+  const STATUS = {
+    unpaid: '<span class="badge badge--warn">Not paid</span>',
+    paid: '<span class="badge badge--good">Ready to redeem</span>',
+    redeemed: '<span class="badge">Redeemed</span>',
+  };
+  const fld = (label, inner, hint) =>
+    `<label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">${label}
+      ${inner}${hint ? `<span class="muted" style="font-weight:400;font-size:.76rem">${hint}</span>` : ""}</label>`;
+  const inp = (name, type, value, req, extra) =>
+    `<input name="${name}" type="${type}"${req ? " required" : ""} value="${esc(value || "")}"${extra || ""} style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:100%;box-sizing:border-box">`;
+
+  // ---- One certificate, pulled up by number -----------------------------------------
+  let panel = "";
+  if (codeQuery && !found) {
+    panel = `<div class="err">No gift certificate with the number <b>${esc(codeQuery)}</b>. Check the digits with the caller and try again.</div>`;
+  } else if (found) {
+    const detail = (label, value) => value
+      ? `<tr><td style="padding:6px 0;color:#555">${label}</td><td style="padding:6px 0;text-align:right"><b>${esc(value)}</b></td></tr>` : "";
+    const redeemed = found.status === "redeemed";
+    panel = `<div class="daycard" style="padding:18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>${esc(found.code)}</h2>${STATUS[found.status] || ""}</div>
+    <table style="width:100%;border-collapse:collapse;margin:0 0 14px;font-size:.9rem">
+      ${detail("Package", found.packageName)}
+      ${detail("Includes", packageLine(found.packageId, found.bins))}
+      ${detail("Paid", found.amount ? money(found.amount) : "")}
+      ${detail("Bought by", [found.buyerName, found.buyerEmail].filter(Boolean).join(" · "))}
+      ${detail("Area given at checkout", found.area)}
+      ${detail("Bought on", bizDate(found.created, ""))}
+      ${redeemed ? detail("Redeemed by", found.recipientName) : ""}
+      ${redeemed ? detail("Service address", found.recipientAddress) : ""}
+      ${redeemed ? detail("Redeemed on", bizDate(found.redeemedAt, "")) : ""}
+    </table>
+    ${found.status === "unpaid"
+      ? `<div class="warn">This certificate was never paid for, so it can't be redeemed. It is a checkout somebody abandoned.</div>`
+      : redeemed
+      ? `<div class="ok">Already redeemed. A certificate can only be used once, so there is nothing more to do here.</div>`
+      : `<p class="muted" style="font-size:.85rem;margin:0 0 14px">Take these details from the caller. Saving this is what creates their job in Workiz &mdash; nothing was sent there when the gift was bought.</p>
+    <form method="POST" action="/api/admin" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:13px;align-items:start">
+      <input type="hidden" name="action" value="gift_redeem">
+      <input type="hidden" name="code" value="${esc(found.code)}">
+      ${fld("Recipient's name", inp("name", "text", "", true))}
+      ${fld("Phone", inp("phone", "tel", "", false))}
+      ${fld("Email", inp("email", "email", "", false), "Optional &mdash; used for their welcome email")}
+      ${fld("Service address", inp("address", "text", "", true), "Street only; town and ZIP go in the next two boxes")}
+      ${fld("Town / city", inp("city", "text", "", false))}
+      ${fld("ZIP", inp("zip", "text", "", false, ' maxlength="10"'))}
+      ${fld("Trash pickup day", `<select name="trashDay" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:100%;box-sizing:border-box">
+        <option value="">Not known yet</option>${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((d) => `<option>${d}</option>`).join("")}</select>`)}
+      ${fld("Gate code / notes", inp("notes", "text", "", false, ' maxlength="300"'))}
+      <div style="grid-column:1/-1;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn" type="submit" style="cursor:pointer">Redeem &amp; create the Workiz job</button>
+        <span class="muted" style="font-size:.8rem">Covers <b>${esc(found.bins || "?")} bins</b>, already paid for. Nothing is charged.</span>
+      </div>
+    </form>`}
+  </div>`;
+  }
+
+  // ---- The whole list ----------------------------------------------------------------
+  const row = (r) => `<tr>
+    <td data-label="Certificate"><a href="/api/admin?gifts=1&code=${encodeURIComponent(r.code)}" style="font-weight:700;letter-spacing:.5px">${esc(r.code || "—")}</a>
+      <div class="muted" style="font-size:.76rem">${esc(bizDate(r.created, ""))}</div></td>
+    <td data-label="Package">${esc(r.packageName || "—")}${r.bins ? `<div class="muted" style="font-size:.76rem">${esc(r.bins)} bins</div>` : ""}</td>
+    <td data-label="Bought by">${esc(r.buyerName || "—")}<div class="muted" style="font-size:.76rem">${esc(r.buyerEmail || "")}</div></td>
+    <td data-label="Paid" class="num">${r.amount ? money(r.amount) : "—"}</td>
+    <td data-label="Status">${STATUS[r.status] || esc(r.status)}
+      ${r.status === "paid" && !r.emailSent ? `<div class="muted" style="font-size:.76rem;color:var(--bad)">certificate email not sent</div>` : ""}
+      ${r.status === "redeemed" ? `<div class="muted" style="font-size:.76rem">${esc(r.recipientName)}</div>` : ""}</td>
+    <td data-label="">${r.status !== "unpaid" ? `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Email this certificate to ${esc(r.buyerEmail)} again?')">
+      <input type="hidden" name="action" value="gift_resend"><input type="hidden" name="code" value="${esc(r.code)}">
+      <button class="btn--ghost" style="padding:6px 11px;border-radius:8px;font-size:.8rem;cursor:pointer">Resend</button></form>` : ""}</td></tr>`;
+
+  const paid = rows.filter((r) => r.status === "paid").length;
+  const table = rows.length
+    ? `<table><thead><tr><th>Certificate</th><th>Package</th><th>Bought by</th><th class="num">Paid</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(row).join("")}</tbody></table>`
+    : `<div class="empty">No gift certificates yet.</div>`;
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Gift certificates — Clean Bins 360</title><style>${PAGE_CSS}
+  .ok{background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px}
+  </style></head><body>
+${navBar("gifts")}
+<div class="wrap">
+  <h1>Gift certificates</h1>
+  <p class="sub">Holiday gift packages, bought by one person for another. The recipient calls <b>${esc(REDEEM_PHONE)}</b> and reads out their number; you look it up here and take their address. <b>Redeeming is what creates the Workiz job</b> &mdash; buying a gift deliberately doesn't.</p>
+
+  ${err ? `<div class="err">${esc(err)}</div>` : ""}
+  ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
+
+  <div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Look up a certificate</h2>${paid ? `<span class="pill">${paid} ready to redeem</span>` : ""}</div>
+    <form method="GET" action="/api/admin" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <input type="hidden" name="gifts" value="1">
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">Certificate number
+        <input name="code" type="text" required value="${esc(codeQuery)}" placeholder="CB-ABC-123" autocomplete="off" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;min-width:220px;letter-spacing:1px;text-transform:uppercase"></label>
+      <button class="btn" type="submit" style="cursor:pointer">Look it up</button>
+    </form>
+    <p class="muted" style="font-size:.8rem;margin:12px 0 0">Spacing and capitals don't matter &mdash; <b>cb abc 123</b> finds the same one as <b>CB-ABC-123</b>.</p>
+  </div>
+
+  ${panel}
+
+  <div class="daycard" style="padding:16px 18px">
+    <div class="daycard__h"><h2>All certificates</h2><span class="pill">${rows.length}</span></div>
+    ${table}
+  </div>
+  <p class="muted" style="font-size:.84rem;margin-top:16px">Certificates never expire &mdash; a prepaid certificate is the buyer's money, so "redeem by ${esc(REDEEM_BY)}" on the email is encouragement only, and one presented later is still honoured.</p>
+</div></body></html>`;
 }
 
 // Estimates for one-off work. Each row is a Stripe draft invoice; see lib/estimates.js for
@@ -4214,6 +4330,24 @@ export default async function handler(req, res) {
           q = "?estimates=1&ok=" + encodeURIComponent(
             `${r.name}: ${r.service || "estimate"} removed (${bits.join(", ") || "nothing to remove"}). Their link no longer works.`);
         }
+        else if (body.action === "gift_redeem") {
+          const r = await redeemGift({
+            code: body.code, name: body.name, email: body.email, phone: body.phone,
+            address: body.address, city: body.city, state: "CA", zip: body.zip,
+            trashDay: body.trashDay, notes: body.notes,
+          });
+          // The Workiz hand-off is deliberately not fatal — the certificate is already spent
+          // and the customer is on the phone, so say plainly what did and didn't happen.
+          const z = r.zap || {};
+          const workiz = z.ok ? " Their job has been sent to Workiz."
+            : z.skipped ? " No Workiz hook is configured yet, so add their job in Workiz by hand."
+            : " Workiz didn't accept it — add their job in Workiz by hand.";
+          q = "?gifts=1&ok=" + encodeURIComponent(`${r.code} redeemed for ${r.name} (${r.packageName}).${workiz}`);
+        }
+        else if (body.action === "gift_resend") {
+          const r = await resendCertificate(body.code);
+          q = "?gifts=1&ok=" + encodeURIComponent(`Certificate ${r.code} emailed to ${r.to} again.`);
+        }
         else if (body.action === "note_add") {
           const r = await addCustomerNote(body.email, body.note);
           const rolled = r.dropped ? ` The ${r.dropped} oldest note${r.dropped === 1 ? " was" : "s were"} dropped to make room.` : "";
@@ -4332,6 +4466,7 @@ export default async function handler(req, res) {
         else if (String(body.action || "").startsWith("deal_")) q = "?deals=1&err=" + encodeURIComponent(e.message || "Couldn't add that customer — nothing was changed.");
         else if (String(body.action || "").startsWith("ref_")) q = "?referrals=1&err=" + encodeURIComponent(e.message || "Couldn't update referral codes.");
         else if (String(body.action || "").startsWith("est_")) q = "?estimates=1&err=" + encodeURIComponent(e.message || "Couldn't create that estimate \u2014 nothing was saved.");
+        else if (String(body.action || "").startsWith("gift_")) q = "?gifts=1" + (body.code ? "&code=" + encodeURIComponent(String(body.code)) : "") + "&err=" + encodeURIComponent(e.message || "Couldn't do that \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("note_")) q = "?notes=1&email=" + encodeURIComponent(String(body.email || "")) + "&err=" + encodeURIComponent(e.message || "Couldn't save that note \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("fp_")) q = "?failed=1&err=" + encodeURIComponent(e.message || "That charge didn't go through \u2014 nothing was changed.");
         else if (String(body.action || "").startsWith("ch_")) q = "?charges=1&err=" + encodeURIComponent(e.message || "That fix didn't go through — nothing was changed.");
@@ -4457,6 +4592,34 @@ export default async function handler(req, res) {
       const c = email ? await customerNotes(email) : null;
       res.statusCode = 200; return res.end(notesPage(c, email, qparam("ok"), qparam("err")));
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load customer notes: " + (e.message || "error"))); }
+  }
+
+  // Gift certificates — bought by one person, redeemed over the phone by another
+  if (/[?&]gifts=1/.test(req.url || "")) {
+    try {
+      const code = qparam("code");
+      const rows = await listGifts();
+      // Prefer the row already in the list, so pulling one up costs no extra Stripe call;
+      // only ask Stripe directly if it isn't there (an older certificate past the list limit).
+      let found = null;
+      if (code) {
+        const want = String(code).toUpperCase().replace(/[^A-Z0-9]/g, "");
+        found = rows.find((r) => r.code.replace(/[^A-Z0-9]/g, "") === want) || null;
+        if (!found) {
+          const pi = await findGiftByCode(code);
+          if (pi) {
+            const m = pi.metadata || {};
+            found = { id: pi.id, code: m.gift_code || "", status: m.gift_status || "unpaid",
+              packageId: m.gift_package || "", packageName: m.gift_package_name || "", bins: m.gift_bins || "",
+              area: m.gift_area || "", buyerName: m.gift_buyer_name || "", buyerEmail: m.gift_buyer_email || "",
+              emailSent: m.gift_email_sent === "1", amount: pi.amount || 0, created: pi.created || 0,
+              redeemedAt: Number(m.gift_redeemed_at || 0), recipientName: m.gift_recipient_name || "",
+              recipientAddress: m.gift_recipient_address || "" };
+          }
+        }
+      }
+      res.statusCode = 200; return res.end(giftsPage(rows, found, code, qparam("ok"), qparam("err")));
+    } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load gift certificates: " + (e.message || "error"))); }
   }
 
   // Failed payments

@@ -1,5 +1,5 @@
 import { stripe } from "../lib/stripe.js";
-import { verifySession, getCookie, hashPassword, verifyEstimateToken } from "../lib/auth.js";
+import { verifySession, getCookie, hashPassword, verifyEstimateToken, clearCookie } from "../lib/auth.js";
 import { siteUrl } from "../lib/site.js";
 import { readEstimate, approveEstimate, declineEstimate } from "../lib/estimates.js";
 
@@ -23,6 +23,19 @@ const badge = (status) => {
 export default async function handler(req, res) {
   const sess = verifySession(getCookie(req, "cb_session"));
   const toLogin = () => { res.statusCode = 302; res.setHeader("Location", siteUrl("/pages/account")); return res.end(); };
+
+  // ---- Log out ----------------------------------------------------------------------
+  // Folded in here, like the estimate link below, to keep backend/api under Vercel's
+  // twelve-function limit. Safe to move off its own URL because the only thing that ever
+  // linked to /api/auth-logout was the button this same file draws — no email and no theme
+  // file points at it, unlike auth-verify (baked into sent emails) or auth-login/-request
+  // (called from the Shopify theme), which is why those keep their own endpoints.
+  if (/[?&]logout=1/.test(req.url || "")) {
+    res.setHeader("Set-Cookie", clearCookie());
+    res.statusCode = 302;
+    res.setHeader("Location", siteUrl("/"));
+    return res.end();
+  }
 
   // ---- Estimate link ----------------------------------------------------------------
   // Reached with a signed token in the URL instead of a session, because the person being
@@ -262,7 +275,7 @@ th:last-child,td:last-child{padding-right:0}
   <div class="bar__r">
     <a class="bar__back" href="${siteUrl("/")}"><span aria-hidden="true">&larr;</span> Back to site</a>
     <div class="acct"><span class="avatar">${esc(initials)}</span><span class="acct__name">${esc(first)}</span></div>
-    <a class="logout" href="/api/auth-logout">Log out</a>
+    <a class="logout" href="/api/dashboard?logout=1">Log out</a>
   </div>
 </div></div>
 <div class="wrap">
