@@ -300,7 +300,12 @@ export async function redeemGift({ code, name, email, phone, address, city, stat
 // this point the certificate is already marked redeemed and the customer is on the phone, so
 // a webhook problem must not throw the redemption away.
 export async function sendGiftToZapier(o) {
-  const hook = String(process.env.ZAPIER_GIFT_HOOK_URL || process.env.ZAPIER_DEAL_HOOK_URL || "").trim();
+  // ONLY the gift hook. This used to fall back to ZAPIER_DEAL_HOOK_URL, which is set in
+  // production -- so every redemption would have been posted to the Conejo Deals Zap and
+  // filed in Workiz as a Conejo Deals customer. Silently sending gift data to the wrong Zap
+  // is worse than sending it nowhere: unset, the dashboard tells the office to add the job by
+  // hand, which is true and visible.
+  const hook = String(process.env.ZAPIER_GIFT_HOOK_URL || "").trim();
   if (!/^https:\/\/hooks\.zapier\.com\//.test(hook)) return { skipped: "no hook configured" };
   const m = o.m || {};
   const bits = String(o.name || "").trim().split(/\s+/);
