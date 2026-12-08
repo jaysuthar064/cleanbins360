@@ -13,7 +13,7 @@ import { backendUrl, siteUrl } from "../lib/site.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 import { parseZipCityRules, areaDecision } from "../lib/geo.js";
 import { GIFT_PACKAGES, INCLUDED_BINS, EXTRA_BIN_CENTS, MAX_BINS, REDEEM_BY, REDEEM_PHONE,
-  priceGift, createGiftCheckout, completeGiftSession } from "../lib/gift.js";
+  priceGift, createGiftCheckout, completeGiftSession, testKeyOk } from "../lib/gift.js";
 
 // The same service area as a normal sign-up, by the client's instruction. Read from the same
 // SERVICE_ZIPS override so the two can never drift apart; the labels are only for the dropdown
@@ -42,7 +42,10 @@ export default async function handler(req, res) {
   // order again at checkout, so an edited page can only ever misinform the buyer, not
   // undercharge them.
   if (action === "packages") {
-    const packages = Object.entries(GIFT_PACKAGES).map(([id, p]) => ({
+    const showTest = testKeyOk(decodeURIComponent((url.match(/[?&]test=([^&#]+)/) || [])[1] || ""));
+    const packages = Object.entries(GIFT_PACKAGES)
+      .filter(([, p]) => !p.hidden || showTest)
+      .map(([id, p]) => ({
       id, name: p.name, blurb: p.blurb, tagline: p.tagline,
       cleanings: p.cleanings, binned: p.binned,
       basePrice: p.baseCents / 100,
@@ -71,9 +74,16 @@ export default async function handler(req, res) {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(buyerEmail)) throw new Error("Enter a valid email address — this is where the gift certificate is sent.");
       if (!buyerName) throw new Error("Enter your name.");
 
+      // A hidden package is only sellable with the test key. Without this a stranger who
+      // learned the id could buy a real cleaning for 50 cents.
+      const wanted = String(b.package || "");
+      if ((GIFT_PACKAGES[wanted] || {}).hidden && !testKeyOk(b.test_key)) {
+        throw new Error("Pick one of the gift packages.");
+      }
+
       // Priced server-side from the package id and bin count alone. Nothing the browser
       // sends about money is read.
-      const priced = priceGift(String(b.package || ""), b.bins);
+      const priced = priceGift(wanted, b.bins);
 
       // The recipient must be inside the service area. The dropdown is the buyer telling us
       // where the gift is going; this is the gate that makes the answer count. Bin packages
@@ -90,7 +100,7 @@ export default async function handler(req, res) {
       }
 
       const out = await createGiftCheckout({
-        pkgId: String(b.package), bins: priced.bins, buyerName, buyerEmail, area,
+        pkgId: wanted, bins: priced.bins, buyerName, buyerEmail, area,
         note: String(b.note || ""), successBase: backendUrl(req),
       });
       res.statusCode = 200;

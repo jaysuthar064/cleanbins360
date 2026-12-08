@@ -201,6 +201,12 @@
   .gift-card--featured .gift-card__tagline { border-top-color: rgba(255,255,255,.22); }
   .gift-card--featured .gift-card__check { border-color: rgba(255,255,255,.5); background: transparent; }
   .gift-card--featured.is-on { background: #0b2150; border-color: var(--color-sky); }
+  /* Needed because .gift-card.is-on .gift-card__extra (0,3,0) outranks
+     .gift-card--featured .gift-card__extra (0,2,0), so selecting the dark card was giving the
+     pill a near-white background while it kept white text -- invisible. */
+  .gift-card--featured.is-on .gift-card__extra { background: rgba(255,255,255,.18); color: #fff; }
+  /* The default hover shadow is a dark drop shadow, which does nothing on a dark card. */
+  .gift-card--featured:hover { box-shadow: 0 10px 28px rgba(14,42,99,.45); }
   .gift-card--featured.is-on .gift-card__check { border-color: var(--color-sky); background: var(--color-sky); box-shadow: inset 0 0 0 3px #0b2150; }
   .gift-card--featured .gift-card__badge { position: absolute; top: -11px; left: 22px;
     background: var(--color-green); color: #0f3d12; font-size: .7rem; font-weight: 700;
@@ -279,6 +285,9 @@
   var summary = root.querySelector('[data-gift-summary]');
   var summaryList = root.querySelector('[data-gift-summary-list]');
   var cfg = null, chosen = null;
+  // Staff end-to-end test: ?test=<key> on the page URL reveals the 50c test package and is
+  // passed through to checkout. Without it the package is neither listed nor sellable.
+  var testKey = (location.search.match(/[?&]test=([^&#]*)/) || [])[1] || '';
 
   var GIFT_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="9.5" width="18" height="11.5" rx="1.5"/><path d="M2 9.5h20M12 9.5V21"/><path d="M12 9.5S10.6 3.2 8.2 3.2a2.3 2.3 0 0 0 0 6.3zM12 9.5s1.4-6.3 3.8-6.3a2.3 2.3 0 0 1 0 6.3z"/></svg>';
   var SERVICE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 20.5h18"/><path d="M5 20.5V12l7-4.5 7 4.5v8.5"/><path d="M10 20.5v-5h4v5"/></svg>';
@@ -317,14 +326,22 @@
   }
 
   function render() {
-    var binned = cfg.packages.filter(function (p) { return p.binned; });
-    var extras = cfg.packages.filter(function (p) { return !p.binned; });
+    var binned = cfg.packages.filter(function (p) { return p.binned && !p.hidden; });
+    var extras = cfg.packages.filter(function (p) { return !p.binned && !p.hidden; });
+    var hidden = cfg.packages.filter(function (p) { return p.hidden; });
 
     cards.innerHTML = binned.map(function (p, i) {
-      // The longest package is the hero, matching the printed flyer.
-      var featured = i === binned.length - 1;
-      return '<li>' + cardHtml(p, i + 1, featured) + '</li>';
+      // The year-long package is the hero, matching the printed flyer. Named explicitly rather
+      // than "the last one", so adding a package never moves the badge by accident.
+      return '<li>' + cardHtml(p, i + 1, p.id === 'year') + '</li>';
     }).join('');
+
+    // Staff test package, only present when the page was opened with the test key.
+    if (hidden.length) {
+      cards.innerHTML += hidden.map(function (p, i) {
+        return '<li>' + cardHtml(p, binned.length + extras.length + i + 1, false) + '</li>';
+      }).join('');
+    }
 
     if (extras.length) {
       servicesWrap.hidden = false;
@@ -467,7 +484,8 @@
         bins: pkg.binned ? (parseInt(binSel.value, 10) || cfg.includedBins) : 0,
         area_zip: pkg.binned ? areaSel.value : '',
         buyer_name: name,
-        buyer_email: email
+        buyer_email: email,
+        test_key: testKey ? decodeURIComponent(testKey) : ''
       })
     })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
@@ -483,7 +501,7 @@
       });
   });
 
-  fetch(backend + '/api/gift?action=packages')
+  fetch(backend + '/api/gift?action=packages' + (testKey ? '&test=' + testKey : ''))
     .then(function (r) { return r.json(); })
     .then(function (data) { cfg = data; render(); })
     .catch(function () {
