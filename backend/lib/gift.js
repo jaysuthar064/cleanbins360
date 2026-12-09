@@ -383,6 +383,40 @@ export async function sendGiftToZapier(o) {
   }
 }
 
+// ---- Removing a certificate ----------------------------------------------------------
+// For test purchases and mistakes. A PaymentIntent cannot be deleted -- money moved -- so a
+// paid one is REFUNDED and then marked void. The row stays in the list, greyed, because a
+// refund is a real financial event and hiding it would make the books harder to read, not
+// easier. A redeemed certificate is refused: the work has been scheduled, so this is a
+// conversation, not a button.
+export async function voidGift(code) {
+  const pi = await findGiftByCode(code);
+  if (!pi) throw new Error("No gift certificate with that number.");
+  const m = pi.metadata || {};
+  if (m.gift_status === "void") throw new Error("Certificate " + m.gift_code + " has already been removed.");
+  if (m.gift_status === "redeemed") {
+    throw new Error("Certificate " + m.gift_code + " has already been redeemed"
+      + (m.gift_recipient_name ? " by " + m.gift_recipient_name : "")
+      + ", so their service is booked. Refund it in Stripe yourself if that is really what you want.");
+  }
+
+  let refunded = 0;
+  if (pi.status === "succeeded" && (pi.amount_received || 0) > 0) {
+    const already = await stripe("refunds?payment_intent=" + pi.id + "&limit=10").catch(() => ({ data: [] }));
+    const done = (already.data || []).reduce((a, r) => a + (r.amount || 0), 0);
+    const left = (pi.amount_received || 0) - done;
+    if (left > 0) {
+      const r = await stripe("refunds", "POST", { payment_intent: pi.id, amount: left, metadata: { reason: "gift_removed" } });
+      refunded = r.amount || 0;
+    }
+  }
+
+  await stripe("payment_intents/" + pi.id, "POST", {
+    metadata: { gift_status: "void", gift_voided_at: String(Math.floor(Date.now() / 1000)) },
+  });
+  return { code: m.gift_code, refunded, buyer: m.gift_buyer_name || m.gift_buyer_email || "" };
+}
+
 // ---- Listing ------------------------------------------------------------------------
 // Same two-source approach as findGiftByCode, for the same reason: a gift bought in the last
 // minute is not in the search index yet, and the office looking at an empty row they just
@@ -410,6 +444,7 @@ export async function listGifts(limit = 100) {
       emailSent: m.gift_email_sent === "1",
       amount: pi.amount || 0, created: pi.created || 0,
       paidAt: Number(m.gift_paid_at || 0), redeemedAt: Number(m.gift_redeemed_at || 0),
+      voidedAt: Number(m.gift_voided_at || 0),
       recipientName: m.gift_recipient_name || "", recipientAddress: m.gift_recipient_address || "",
       recipientPhone: m.gift_recipient_phone || "", recipientEmail: m.gift_recipient_email || "",
       trashDay: m.gift_trash_day || "", note: m.gift_note || "",

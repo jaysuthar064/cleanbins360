@@ -16,7 +16,7 @@ import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCe
 import { mapsKey } from "../lib/geo.js";
 import { createEstimate, listEstimates, readEstimate, declineEstimate, deleteEstimate,
   SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
-import { listGifts, findGiftByCode, redeemGift, resendCertificate, packageLine, itemsOf,
+import { listGifts, findGiftByCode, redeemGift, resendCertificate, voidGift, packageLine, itemsOf,
   GIFT_PACKAGES, REDEEM_BY, REDEEM_PHONE } from "../lib/gift.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
@@ -3752,6 +3752,7 @@ function giftsPage(rows, found, codeQuery, msg, err) {
     unpaid: '<span class="badge badge--warn">Not paid</span>',
     paid: '<span class="badge badge--good">Ready to redeem</span>',
     redeemed: '<span class="badge">Redeemed</span>',
+    void: '<span class="badge badge--bad">Removed</span>',
   };
   const fld = (label, inner, hint) =>
     `<label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">${label}
@@ -3817,9 +3818,14 @@ function giftsPage(rows, found, codeQuery, msg, err) {
     <td data-label="Status">${STATUS[r.status] || esc(r.status)}
       ${r.status === "paid" && !r.emailSent ? `<div class="muted" style="font-size:.76rem;color:var(--bad)">certificate email not sent</div>` : ""}
       ${r.status === "redeemed" ? `<div class="muted" style="font-size:.76rem">${esc(r.recipientName)}</div>` : ""}</td>
-    <td data-label="">${r.status !== "unpaid" ? `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Email this certificate to ${esc(r.buyerEmail)} again?')">
-      <input type="hidden" name="action" value="gift_resend"><input type="hidden" name="code" value="${esc(r.code)}">
-      <button class="btn--ghost" style="padding:6px 11px;border-radius:8px;font-size:.8rem;cursor:pointer">Resend</button></form>` : ""}</td></tr>`;
+    <td data-label=""><div style="display:flex;gap:6px;flex-wrap:wrap">
+      ${r.status === "paid" ? `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Email this certificate to ${esc(r.buyerEmail)} again?')">
+        <input type="hidden" name="action" value="gift_resend"><input type="hidden" name="code" value="${esc(r.code)}">
+        <button class="btn--ghost" style="padding:6px 11px;border-radius:8px;font-size:.8rem;cursor:pointer">Resend</button></form>` : ""}
+      ${r.status === "paid" || r.status === "unpaid" ? `<form method="POST" action="/api/admin" style="margin:0" onsubmit="return confirm('Remove ${esc(r.code)}?${r.status === "paid" ? ` The ${money(r.amount)} will be refunded to ${esc(r.buyerName || "the buyer")}.` : ""} This cannot be undone.')">
+        <input type="hidden" name="action" value="gift_void"><input type="hidden" name="code" value="${esc(r.code)}">
+        <button class="btn--ghost" style="padding:6px 11px;border-radius:8px;font-size:.8rem;cursor:pointer;color:#8f2318">Remove</button></form>` : ""}
+    </div></td></tr>`;
 
   const paid = rows.filter((r) => r.status === "paid").length;
   const table = rows.length
@@ -4345,6 +4351,11 @@ export default async function handler(req, res) {
             : z.skipped ? " No Workiz hook is configured yet, so add their job in Workiz by hand."
             : " Workiz didn't accept it — add their job in Workiz by hand.";
           q = "?gifts=1&ok=" + encodeURIComponent(`${r.code} redeemed for ${r.name} (${r.packageName}).${workiz}`);
+        }
+        else if (body.action === "gift_void") {
+          const r = await voidGift(body.code);
+          const money_ = r.refunded ? ` ${money(r.refunded)} refunded to ${r.buyer}.` : " Nothing was charged, so there was nothing to refund.";
+          q = "?gifts=1&ok=" + encodeURIComponent(`${r.code} removed.${money_}`);
         }
         else if (body.action === "gift_resend") {
           const r = await resendCertificate(body.code);
