@@ -16,8 +16,8 @@ import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCe
 import { mapsKey } from "../lib/geo.js";
 import { createEstimate, listEstimates, readEstimate, declineEstimate, deleteEstimate,
   SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
-import { listGifts, findGiftByCode, redeemGift, resendCertificate, packageLine,
-  REDEEM_BY, REDEEM_PHONE } from "../lib/gift.js";
+import { listGifts, findGiftByCode, redeemGift, resendCertificate, packageLine, itemsOf,
+  GIFT_PACKAGES, REDEEM_BY, REDEEM_PHONE } from "../lib/gift.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -3770,8 +3770,9 @@ function giftsPage(rows, found, codeQuery, msg, err) {
     panel = `<div class="daycard" style="padding:18px;margin-bottom:22px">
     <div class="daycard__h"><h2>${esc(found.code)}</h2>${STATUS[found.status] || ""}</div>
     <table style="width:100%;border-collapse:collapse;margin:0 0 14px;font-size:.9rem">
-      ${detail("Package", found.packageName)}
-      ${detail("Includes", packageLine(found.packageId, found.bins))}
+      ${(found.items && found.items.length ? found.items : [{ pkgId: found.packageId, bins: found.bins }])
+        .map((it) => detail((GIFT_PACKAGES[it.pkgId] || {}).name || it.pkgId, packageLine(it.pkgId, it.bins)))
+        .join("")}
       ${detail("Paid", found.amount ? money(found.amount) : "")}
       ${detail("Bought by", [found.buyerName, found.buyerEmail].filter(Boolean).join(" · "))}
       ${detail("Area given at checkout", found.area)}
@@ -3809,7 +3810,8 @@ function giftsPage(rows, found, codeQuery, msg, err) {
   const row = (r) => `<tr>
     <td data-label="Certificate"><a href="/api/admin?gifts=1&code=${encodeURIComponent(r.code)}" style="font-weight:700;letter-spacing:.5px">${esc(r.code || "—")}</a>
       <div class="muted" style="font-size:.76rem">${esc(bizDate(r.created, ""))}</div></td>
-    <td data-label="Package">${esc(r.packageName || "—")}${r.bins ? `<div class="muted" style="font-size:.76rem">${esc(r.bins)} bins</div>` : ""}</td>
+    <td data-label="Package">${esc(r.packageName || "—")}<div class="muted" style="font-size:.76rem">${
+      (r.items && r.items.length > 1) ? esc(r.items.length) + " packages &middot; " : ""}${r.bins ? esc(r.bins) + " bins" : ""}</div></td>
     <td data-label="Bought by">${esc(r.buyerName || "—")}<div class="muted" style="font-size:.76rem">${esc(r.buyerEmail || "")}</div></td>
     <td data-label="Paid" class="num">${r.amount ? money(r.amount) : "—"}</td>
     <td data-label="Status">${STATUS[r.status] || esc(r.status)}

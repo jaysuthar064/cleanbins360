@@ -32,12 +32,12 @@ export const REDEEM_PHONE = "(818) 925-2467";
 
 export const GIFT_PACKAGES = {
   single: {
-    name: "The Stocking Stuffer", baseCents: 7900, cleanings: 1, binned: true,
+    name: "The Stocking Stuffer", baseCents: 9900, cleanings: 1, binned: true,
     blurb: "One professional bin cleaning",
     tagline: "The gift they never knew they needed.",
   },
   double: {
-    name: "Twice as Nice", baseCents: 13900, cleanings: 2, binned: true,
+    name: "Twice as Nice", baseCents: 15900, cleanings: 2, binned: true,
     blurb: "Two professional bin cleanings, three months apart",
     tagline: "Twice the clean. Twice the fresh.",
   },
@@ -53,7 +53,7 @@ export const GIFT_PACKAGES = {
   },
   dumpster: {
     name: "Dumpster Rental", baseCents: 39900, cleanings: 0, binned: false,
-    blurb: "One-week rental including drop-off, pick-up and disposal",
+    blurb: "One-week rental including drop-off, pick-up and disposal. Up to 1 ton included",
     tagline: "",
   },
   // A real 50c purchase, so the office can walk the WHOLE flow once -- pay, receive the
@@ -86,7 +86,9 @@ export function priceGift(pkgId, bins) {
   if (!pkg) throw new Error("Pick one of the gift packages.");
   if (!pkg.binned) return { cents: pkg.baseCents, bins: 0, extraBins: 0, extraCents: 0, pkg };
   const n = Math.floor(Number(bins));
-  if (!Number.isFinite(n) || n < 1) throw new Error("Choose how many bins this gift is for.");
+  // Two bins is the floor, not one: every package is priced with two included, so a
+  // one-bin gift would charge the two-bin price for less service.
+  if (!Number.isFinite(n) || n < INCLUDED_BINS) throw new Error("Gifts start at " + INCLUDED_BINS + " bins.");
   if (n > MAX_BINS) throw new Error("That is more than " + MAX_BINS + " bins — please call us and we'll sort it out.");
   const extraBins = Math.max(0, n - INCLUDED_BINS);
   const perBin = pkg.extraCents == null ? EXTRA_BIN_CENTS : pkg.extraCents;
@@ -102,6 +104,46 @@ export function packageLine(pkgId, bins) {
   if (!pkg) return "";
   if (!pkg.binned) return pkg.blurb;
   return pkg.blurb + ", for " + bins + " bin" + (Number(bins) === 1 ? "" : "s");
+}
+
+// ---- A gift can hold more than one package ------------------------------------------
+// One certificate covering everything, not one per package: the whole point of buying two
+// is that they are for the SAME person, so a single number and a single phone call is what
+// that person actually wants.
+//
+// Items live in metadata as a compact JSON array, [{"p":"year","b":3},...]. Stripe allows
+// 500 characters per value, which is roughly twenty items -- far past MAX_ITEMS.
+export const MAX_ITEMS = 5;
+
+export function priceCart(items) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) throw new Error("Choose at least one gift package.");
+  if (list.length > MAX_ITEMS) throw new Error("That is more than " + MAX_ITEMS + " packages — please call us and we'll sort it out.");
+  const priced = list.map((it) => {
+    const p = priceGift(String(it.pkgId || it.p || ""), it.bins == null ? it.b : it.bins);
+    return { pkgId: String(it.pkgId || it.p), bins: p.bins, cents: p.cents, pkg: p.pkg };
+  });
+  return { items: priced, cents: priced.reduce((a, x) => a + x.cents, 0) };
+}
+
+// Read the items back off a certificate. Falls back to the single-package fields so a
+// certificate issued before carts existed still reads correctly.
+export function itemsOf(meta) {
+  const m = meta || {};
+  if (m.gift_items) {
+    try {
+      const raw = JSON.parse(m.gift_items);
+      if (Array.isArray(raw) && raw.length) {
+        return raw.map((x) => ({ pkgId: x.p, bins: Number(x.b) || 0 }));
+      }
+    } catch (e) { /* fall through to the single-package shape */ }
+  }
+  if (m.gift_package) return [{ pkgId: m.gift_package, bins: Number(m.gift_bins) || 0 }];
+  return [];
+}
+
+export function cartSummary(items) {
+  return items.map((it) => (GIFT_PACKAGES[it.pkgId] || {}).name || it.pkgId).join(" + ");
 }
 
 // ---- Certificate codes --------------------------------------------------------------
@@ -161,19 +203,21 @@ export async function findGiftByCode(code) {
 // Stripe Checkout rather than our own card form: a gift is a single payment from someone who
 // is not a customer and will never log in, so there is nothing to be gained from collecting
 // their card ourselves, and Checkout brings wallets and its own receipt for free.
-export async function createGiftCheckout({ pkgId, bins, buyerName, buyerEmail, area, note, successBase }) {
-  const priced = priceGift(pkgId, bins);
+export async function createGiftCheckout({ items, buyerName, buyerEmail, area, note, successBase }) {
+  const cart = priceCart(items);
   const code = await mintCode();
+  const summary = cartSummary(cart.items);
+  const maxBins = cart.items.reduce((a, x) => Math.max(a, x.bins || 0), 0);
 
   // kind=gift is the flag the Workiz Zap filters on. It goes on the PaymentIntent because
   // that is the object Zapier sees; the session copy is only for our own lookups.
   const meta = {
     kind: "gift",
     gift_code: code,
-    gift_package: pkgId,
-    gift_package_name: priced.pkg.name,
-    gift_bins: String(priced.bins || 0),
-    gift_cleanings: String(priced.pkg.cleanings),
+    gift_items: JSON.stringify(cart.items.map((x) => ({ p: x.pkgId, b: x.bins }))),
+    gift_package: cart.items[0].pkgId,
+    gift_package_name: summary.slice(0, 400),
+    gift_bins: String(maxBins),
     gift_area: String(area || "").slice(0, 100),
     gift_status: "unpaid",
     gift_buyer_name: String(buyerName || "").slice(0, 200),
@@ -181,26 +225,29 @@ export async function createGiftCheckout({ pkgId, bins, buyerName, buyerEmail, a
     gift_note: String(note || "").slice(0, 300),
   };
 
+  const line_items = {};
+  cart.items.forEach((x, i) => {
+    line_items[i] = {
+      quantity: 1,
+      price_data: {
+        currency: "usd",
+        unit_amount: x.cents,
+        product_data: { name: x.pkg.name, description: packageLine(x.pkgId, x.bins) },
+      },
+    };
+  });
+
   const session = await stripe("checkout/sessions", "POST", {
     mode: "payment",
     customer_email: buyerEmail,
     success_url: successBase + "/api/gift?action=done&session={CHECKOUT_SESSION_ID}",
     cancel_url: siteUrl("/pages/gift-shop?cancelled=1"),
-    line_items: {
-      0: {
-        quantity: 1,
-        price_data: {
-          currency: "usd",
-          unit_amount: priced.cents,
-          product_data: { name: priced.pkg.name, description: packageLine(pkgId, priced.bins) },
-        },
-      },
-    },
-    payment_intent_data: { description: "Gift - " + priced.pkg.name, metadata: meta },
+    line_items,
+    payment_intent_data: { description: "Gift - " + summary.slice(0, 180), metadata: meta },
     metadata: meta,
   });
 
-  return { url: session.url, code, cents: priced.cents, session: session.id };
+  return { url: session.url, code, cents: cart.cents, session: session.id };
 }
 
 // ---- After payment ------------------------------------------------------------------
@@ -223,7 +270,10 @@ export async function completeGiftSession(sessionId) {
   if (!already) {
     const html = giftCertificateEmail({
       code: m.gift_code, packageName: m.gift_package_name,
-      packageLine: packageLine(m.gift_package, m.gift_bins),
+      lines: itemsOf(m).map((it) => ({
+        name: (GIFT_PACKAGES[it.pkgId] || {}).name || it.pkgId,
+        detail: packageLine(it.pkgId, it.bins),
+      })),
     });
     const sent = await sendEmail({
       to: m.gift_buyer_email, subject: "You've Been Gifted the Joy of Clean!", html,
@@ -247,7 +297,10 @@ export async function resendCertificate(code) {
   const sent = await sendEmail({
     to: m.gift_buyer_email, subject: "You've Been Gifted the Joy of Clean!",
     html: giftCertificateEmail({ code: m.gift_code, packageName: m.gift_package_name,
-      packageLine: packageLine(m.gift_package, m.gift_bins) }),
+      lines: itemsOf(m).map((it) => ({
+        name: (GIFT_PACKAGES[it.pkgId] || {}).name || it.pkgId,
+        detail: packageLine(it.pkgId, it.bins),
+      })) }),
   });
   if (!(sent && sent.ok)) throw new Error("Resend wouldn't take it — nothing was sent.");
   await stripe("payment_intents/" + pi.id, "POST", { metadata: { gift_email_sent: "1" } });
@@ -351,6 +404,7 @@ export async function listGifts(limit = 100) {
     return {
       id: pi.id, code: m.gift_code || "", status: m.gift_status || "unpaid",
       packageId: m.gift_package || "", packageName: m.gift_package_name || "",
+      items: itemsOf(m),
       bins: m.gift_bins || "", area: m.gift_area || "",
       buyerName: m.gift_buyer_name || "", buyerEmail: m.gift_buyer_email || "",
       emailSent: m.gift_email_sent === "1",
@@ -369,9 +423,13 @@ export async function listGifts(limit = 100) {
 // lost by leaving money out of it. Wording signed off by the client; no emoji, by house rule.
 export function giftCertificateEmail(o) {
   const blue = "#133cd1";
-  const row = (label, value) =>
-    '<tr><td style="padding:7px 0;color:#555;vertical-align:top">' + label + '</td>' +
-    '<td style="padding:7px 0;text-align:right"><strong>' + value + '</strong></td></tr>';
+  // Name on its own line with the detail under it, because a two-column layout squeezes
+  // "Four professional bin cleanings, one every three months, for 3 bins" into a sliver.
+  const row = (name, detail) =>
+    '<tr><td style="padding:9px 0;border-bottom:1px solid #eef3fa">' +
+      '<strong style="display:block">' + name + '</strong>' +
+      '<span style="color:#555;font-size:14px">' + detail + '</span>' +
+    '</td></tr>';
 
   return '' +
 '<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
@@ -384,8 +442,7 @@ export function giftCertificateEmail(o) {
 
     '<h2 style="font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:' + blue + ';margin:0 0 6px">Your gift certificate</h2>' +
     '<table style="width:100%;border-collapse:collapse;margin:0 0 10px">' +
-      row("Gift Package", o.packageName || "") +
-      row("Package Includes", o.packageLine || "") +
+      (o.lines || []).map(function (l) { return row(l.name, l.detail); }).join("") +
     '</table>' +
     '<div style="background:#f0f7ff;border:1px solid #d6e6ff;border-radius:12px;padding:16px 18px;margin:0 0 22px;text-align:center">' +
       '<div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#555;margin-bottom:4px">Gift Certificate Number</div>' +

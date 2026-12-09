@@ -13,7 +13,7 @@ import { backendUrl, siteUrl } from "../lib/site.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 import { parseZipCityRules, areaDecision } from "../lib/geo.js";
 import { GIFT_PACKAGES, INCLUDED_BINS, EXTRA_BIN_CENTS, MAX_BINS, REDEEM_BY, REDEEM_PHONE,
-  priceGift, createGiftCheckout, completeGiftSession, testKeyOk } from "../lib/gift.js";
+  priceGift, priceCart, createGiftCheckout, completeGiftSession, testKeyOk, MAX_ITEMS } from "../lib/gift.js";
 
 // The same service area as a normal sign-up, by the client's instruction. Read from the same
 // SERVICE_ZIPS override so the two can never drift apart; the labels are only for the dropdown
@@ -74,22 +74,31 @@ export default async function handler(req, res) {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(buyerEmail)) throw new Error("Enter a valid email address — this is where the gift certificate is sent.");
       if (!buyerName) throw new Error("Enter your name.");
 
+      // Accepts a cart. A single `package` is still honoured so an older cached copy of the
+      // page keeps working rather than erroring in a stranger's browser.
+      const raw = Array.isArray(b.items) && b.items.length
+        ? b.items
+        : [{ pkgId: String(b.package || ""), bins: b.bins }];
+      if (raw.length > MAX_ITEMS) throw new Error("That is more than " + MAX_ITEMS + " packages — please call us and we'll sort it out.");
+
       // A hidden package is only sellable with the test key. Without this a stranger who
       // learned the id could buy a real cleaning for 50 cents.
-      const wanted = String(b.package || "");
-      if ((GIFT_PACKAGES[wanted] || {}).hidden && !testKeyOk(b.test_key)) {
-        throw new Error("Pick one of the gift packages.");
+      for (const it of raw) {
+        const id = String(it.pkgId || it.package || "");
+        if ((GIFT_PACKAGES[id] || {}).hidden && !testKeyOk(b.test_key)) {
+          throw new Error("Pick one of the gift packages.");
+        }
       }
 
-      // Priced server-side from the package id and bin count alone. Nothing the browser
-      // sends about money is read.
-      const priced = priceGift(wanted, b.bins);
+      // Priced server-side from package ids and bin counts alone. Nothing the browser sends
+      // about money is read.
+      const cart = priceCart(raw.map((it) => ({ pkgId: String(it.pkgId || it.package || ""), bins: it.bins })));
 
       // The recipient must be inside the service area. The dropdown is the buyer telling us
-      // where the gift is going; this is the gate that makes the answer count. Bin packages
-      // only — a dumpster or a driveway is quoted on the day.
+      // where the gift is going; this is the gate that makes the answer count. Only asked
+      // when something in the cart involves bins -- a dumpster is quoted on the day.
       let area = "";
-      if (priced.pkg.binned) {
+      if (cart.items.some((x) => x.pkg.binned)) {
         const zip = String(b.area_zip || "").trim();
         if (!zip) throw new Error("Choose the area the gift recipient lives in.");
         const decision = areaDecision({ zip, city: ZIP_LABELS[zip] || "", zips: serviceZips(), rules: zipRules() });
@@ -100,7 +109,7 @@ export default async function handler(req, res) {
       }
 
       const out = await createGiftCheckout({
-        pkgId: wanted, bins: priced.bins, buyerName, buyerEmail, area,
+        items: cart.items, buyerName, buyerEmail, area,
         note: String(b.note || ""), successBase: backendUrl(req),
       });
       res.statusCode = 200;
