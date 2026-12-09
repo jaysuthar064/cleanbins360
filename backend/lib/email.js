@@ -175,3 +175,43 @@ export function welcomeEmail(o) {
   '</div>' +
 '</div>';
 }
+
+// Owner alert when a customer answers an estimate — either way. The client asked to hear
+// about a "no thanks" as well as a yes, because a decline is the one that needs a phone call.
+export function estimateAnswerEmail(o) {
+  var blue = "#133cd1", green = "#12683a", grey = "#5a6577";
+  var yes = o.kind === "approved";
+  var head = yes ? green : grey;
+  function tr(k, v) {
+    return '<tr><td style="padding:6px 14px 6px 0;color:#8a93a3;white-space:nowrap;vertical-align:top">' + k + '</td>' +
+           '<td style="padding:6px 0;font-weight:600">' + v + '</td></tr>';
+  }
+  var lines = (o.items || []).map(function (i) {
+    return '<tr><td style="padding:5px 0;color:#555">' + i.label + '</td>' +
+           '<td style="padding:5px 0;text-align:right;font-weight:600">$' + i.amount + '</td></tr>';
+  }).join("");
+
+  return '' +
+'<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
+  '<div style="background:' + head + ';color:#fff;padding:20px 24px;border-radius:14px 14px 0 0">' +
+    '<h1 style="margin:0;font-size:20px">' + (yes ? 'Estimate approved' : 'Estimate declined') + '</h1></div>' +
+  '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
+    '<p style="margin:0 0 16px">' + (yes
+      ? 'A customer just approved their estimate' + (o.payNow ? ' and has been sent the invoice to pay.' : '. You agreed to bill on completion, so nothing is owed yet.')
+      : 'A customer turned their estimate down. Worth a call while it is fresh.') + '</p>' +
+    '<table style="border-collapse:collapse;font-size:14px">' +
+      tr('Customer', o.name || '—') +
+      tr('Email', o.email ? '<a href="mailto:' + o.email + '" style="color:' + blue + '">' + o.email + '</a>' : '—') +
+      (o.service ? tr('Work', o.service) : '') +
+      (o.chosen ? tr('They chose', o.chosen) : '') +
+      (o.total ? tr('Total', '$' + o.total) : '') +
+      (yes && o.deposit ? tr('Deposit due now', '$' + o.deposit) : '') +
+      (!yes && o.reason ? tr('Reason given', o.reason) : '') +
+    '</table>' +
+    (lines ? '<table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:16px;border-top:1px solid #e3ecf7">' + lines + '</table>' : '') +
+    (yes && !o.payNow ? '<p style="margin:16px 0 0;color:#555;font-size:14px">Remember to raise the invoice once the work is done.</p>' : '') +
+    (yes ? '<p style="margin:16px 0 0;color:#555;font-size:14px">Their job still has to be added in Workiz — approving an estimate does not create one.</p>' : '') +
+    '<table style="width:100%;margin-top:20px"><tbody><tr><td><a href="' + (o.adminUrl || '#') + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:11px 24px;border-radius:999px;display:inline-block">Open estimates &rarr;</a></td></tr></tbody></table>' +
+    '<p style="color:#9aa3b2;font-size:12px;margin-top:22px">Clean Bins 360 — automated owner alert</p>' +
+  '</div></div>';
+}

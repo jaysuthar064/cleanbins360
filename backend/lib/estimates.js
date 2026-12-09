@@ -14,6 +14,7 @@
 // everything the owner sees in Stripe is the same object the customer approved.
 import crypto from "node:crypto";
 import { stripe, findCustomerByEmail } from "./stripe.js";
+import { sendEmail, estimateAnswerEmail } from "./email.js";
 
 export const ESTIMATE_FLAG = "cb_estimate";          // metadata marker on every estimate invoice
 export const COLLECT_MODES = ["full", "deposit", "on_completion"];
@@ -378,6 +379,45 @@ export async function sendEstimateToZapier(est) {
 //                   on the main draft so the final bill already shows the deposit paid. Two
 //                   invoices is how a deposit is normally done, and it keeps each payment its
 //                   own record.
+
+// ---- Tell the owner, either way ------------------------------------------------------
+// The client asked to hear about a "no thanks" as well as a yes, because a decline is the
+// one that needs a phone call. Never fatal and never awaited for correctness: by the time
+// this runs the customer has already answered, and a mail problem must not undo that or
+// show them an error for something that concerns only us.
+const OWNER_ALERTS = (process.env.OWNER_ALERT_EMAIL || "").split(",").map((x) => x.trim()).filter(Boolean);
+
+async function alertOwnerAboutEstimate(kind, est, extra) {
+  if (!OWNER_ALERTS.length) return { skipped: "no owner address configured" };
+  const money = (c) => ((c || 0) / 100).toFixed(2);
+  const chosen = est.chosenId && (est.options || []).find((o) => o.id === est.chosenId);
+  const fields = {
+    kind,
+    name: est.customer.name || "",
+    email: est.customer.email || "",
+    service: est.service || "",
+    chosen: chosen ? chosen.label : "",
+    total: money(est.totals && est.totals.totalCents),
+    deposit: (extra && extra.depositCents) ? money(extra.depositCents) : "",
+    payNow: !!(extra && extra.payNow),
+    reason: (extra && extra.reason) || "",
+    items: (est.items || []).map((i) => ({
+      label: (i.description || "Item") + (i.quantity > 1 ? " x" + i.quantity : ""),
+      amount: money((i.unitCents || 0) * (i.quantity || 1)),
+    })),
+    adminUrl: SITE_ADMIN_URL,
+  };
+  const who = fields.name || fields.email || "a customer";
+  const subject = (kind === "approved" ? "Estimate approved — " : "Estimate declined — ") + who;
+  const html = estimateAnswerEmail(fields);
+  const out = [];
+  for (const to of OWNER_ALERTS) {
+    try { out.push(await sendEmail({ to, subject, html })); } catch (e) { /* one bad address must not stop the rest */ }
+  }
+  return { sent: out.length };
+}
+const SITE_ADMIN_URL = (process.env.BACKEND_ORIGIN || "https://cleanbins360.vercel.app").replace(/\/+$/, "") + "/api/admin?estimates=1";
+
 export async function approveEstimate(invoiceId, chosenId) {
   const est = await readEstimate(invoiceId);
   if (!est) throw new Error("That estimate could not be found.");
@@ -414,6 +454,7 @@ async function approveOne(invoiceId) {
 
   if (est.collect === "on_completion") {
     await stripe("invoices/" + invoiceId, "POST", { metadata: mark });
+    await alertOwnerAboutEstimate("approved", est, { payNow: false });
     return { ...est, approved: true, payNow: false, payUrl: "", zap: await sendEstimateToZapier(est) };
   }
 
@@ -439,12 +480,14 @@ async function approveOne(invoiceId) {
     await stripe("invoices/" + invoiceId, "POST", {
       metadata: { ...mark, estimate_deposit_invoice: dep.id },
     });
+    await alertOwnerAboutEstimate("approved", est, { payNow: true, depositCents: deposit });
     return { ...est, approved: true, payNow: true, payUrl: finalDep.hosted_invoice_url || "",
       depositInvoice: dep.id, zap: await sendEstimateToZapier(est) };
   }
 
   const finalised = await stripe("invoices/" + invoiceId + "/finalize", "POST", { auto_advance: "false" });
   await stripe("invoices/" + invoiceId, "POST", { metadata: mark });
+  await alertOwnerAboutEstimate("approved", est, { payNow: true, depositCents: est.totals && est.totals.dueNowCents });
   return { ...est, approved: true, payNow: true, payUrl: finalised.hosted_invoice_url || "",
     status: finalised.status, zap: await sendEstimateToZapier(est) };
 }
@@ -459,6 +502,9 @@ export async function declineEstimate(invoiceId, reason) {
       estimate_declined_at: String(Math.floor(Date.now() / 1000)),
       estimate_decline_reason: String(reason || "").replace(/\s+/g, " ").trim().slice(0, 300) || "None",
     },
+  });
+  await alertOwnerAboutEstimate("declined", est, {
+    reason: String(reason || "").replace(/\s+/g, " ").trim().slice(0, 300) || "None given",
   });
   return { ...est, declined: true };
 }
