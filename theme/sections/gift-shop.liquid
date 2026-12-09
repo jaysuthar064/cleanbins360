@@ -64,26 +64,31 @@
 
       <!-- ---------- Who it's for ---------- -->
       <div class="gift__panel" data-gift-panel hidden>
-        <h3 class="gift__panel-title">Who is it for?</h3>
+        <h3 class="gift__panel-title">Gift Purchase Details</h3>
+
+        <p class="gift__notice">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.3"/></svg>
+          <span>Shopping for multiple recipients? Please complete a separate checkout for each recipient so you receive individual e-gift certificates to forward to each person.</span>
+        </p>
 
         <div class="gift__row">
-          <p class="gift__field" data-gift-field="area">
-            <label class="gift__label" for="gift-area">Which area does your recipient live in?</label>
-            <select id="gift-area" name="area_zip" data-gift-area aria-describedby="gift-area-hint"></select>
-            <span class="gift__hint" id="gift-area-hint">We can only clean bins inside our service area, so please check before buying.</span>
-          </p>
           <p class="gift__field" data-gift-field="name">
             <label class="gift__label" for="gift-name">Your name</label>
             <input id="gift-name" type="text" name="buyer_name" autocomplete="name" aria-describedby="gift-name-hint">
             <span class="gift__hint" id="gift-name-hint">So we know who the gift is from.</span>
           </p>
-        </div>
-
-        <div class="gift__row gift__row--one">
           <p class="gift__field" data-gift-field="email">
             <label class="gift__label" for="gift-email">Your email</label>
             <input id="gift-email" type="email" name="buyer_email" autocomplete="email" inputmode="email" aria-describedby="gift-email-hint">
-            <span class="gift__hint" id="gift-email-hint">We send the gift certificate here for you to forward on. Nothing is sent to your recipient.</span>
+            <span class="gift__hint" id="gift-email-hint">We send an e-gift certificate directly to your email to forward at your convenience. Nothing will be sent to your recipient, so your gift stays a surprise!</span>
+          </p>
+        </div>
+
+        <div class="gift__row gift__row--one">
+          <p class="gift__field" data-gift-field="area">
+            <label class="gift__label" for="gift-area">Which area does your recipient live in?</label>
+            <select id="gift-area" name="area_zip" data-gift-area aria-describedby="gift-area-hint"></select>
+            <span class="gift__hint" id="gift-area-hint">We can only clean bins inside our service area, so please check before buying.</span>
           </p>
         </div>
 
@@ -230,7 +235,12 @@
   /* ---------- Who it's for ---------- */
   .gift__panel { background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-lg);
     box-shadow: var(--shadow); padding: 26px; max-width: 760px; margin: 18px auto 0; }
-  .gift__panel-title { margin: 0 0 18px; font-size: 1.15rem; }
+  .gift__panel-title { margin: 0 0 14px; font-size: 1.15rem; }
+  .gift__notice { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 20px;
+    background: var(--color-tint); border: 1px solid #d6e6ff; border-radius: 12px;
+    padding: 12px 14px; font-size: .88rem; color: #33405a; line-height: 1.5; }
+  .gift__notice svg { flex: none; width: 19px; height: 19px; margin-top: 1px; fill: none;
+    stroke: var(--color-blue); stroke-width: 2; stroke-linecap: round; }
   .gift__row { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); margin: 0 0 16px; }
   .gift__row--one { grid-template-columns: 1fr; }
   .gift__field { display: flex; flex-direction: column; gap: 6px; margin: 0; }
