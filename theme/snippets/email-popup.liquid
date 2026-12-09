@@ -8,10 +8,19 @@
       <h3 id="cb-popup-title">{{ settings.popup_heading | default: 'Get $20 Off Your First Clean' }}</h3>
       <p>{{ settings.popup_text | default: 'Join our email list and we’ll send you a $20 off code for your first trash bin cleaning.' }}</p>
       <form class="cb-popup__form" novalidate>
-        <input type="email" name="email" placeholder="Your email address" autocomplete="email" required>
+        <p class="cb-popup__field" data-cb-field="email">
+          <label class="cb-popup__label" for="cb-popup-email">Email address</label>
+          <input id="cb-popup-email" type="email" name="email" placeholder="you@example.com"
+                 autocomplete="email" inputmode="email" required aria-required="true">
+        </p>
+        <p class="cb-popup__field" data-cb-field="phone">
+          <label class="cb-popup__label" for="cb-popup-phone">Phone number</label>
+          <input id="cb-popup-phone" type="tel" name="phone" placeholder="(818) 555-0123"
+                 autocomplete="tel" inputmode="tel" required aria-required="true">
+        </p>
         <button type="submit" class="btn btn--primary">Get my code</button>
       </form>
-      <p class="cb-popup__msg" data-cb-msg></p>
+      <p class="cb-popup__msg" data-cb-msg role="status" aria-live="polite"></p>
       <p class="cb-popup__fine">No spam — just cleaning tips and the occasional offer. Unsubscribe anytime.</p>
     </div>
 
@@ -35,7 +44,13 @@
   .cb-popup__card h3{margin:0 0 8px;font-size:1.4rem}
   .cb-popup__card p{margin:0 0 16px;color:#5a6577}
   .cb-popup__form{display:flex;flex-direction:column;gap:12px}
-  .cb-popup__form input{padding:13px 14px;border:1px solid #dbe4f0;border-radius:10px;font:inherit}
+  .cb-popup__field{display:flex;flex-direction:column;gap:5px;margin:0;text-align:left}
+  .cb-popup__label{font-size:.82rem;font-weight:600;color:#42506a}
+  /* #7c8fab clears 3:1 on white; the old #dbe4f0 was 1.5:1, below the non-text minimum. */
+  .cb-popup__form input{padding:13px 14px;border:1px solid #7c8fab;border-radius:10px;font:inherit;width:100%;box-sizing:border-box;min-height:46px}
+  .cb-popup__form input:focus-visible{outline:3px solid var(--color-blue);outline-offset:1px;border-color:var(--color-blue)}
+  .cb-popup__field.has-error input{border-color:#a32c1c}
+  .cb-popup__err{display:block;font-size:.78rem;font-weight:600;color:#8f2318;margin:0}
   .cb-popup__form .btn{align-self:center;width:auto;min-width:200px;padding:13px 34px}
   .cb-popup__msg{min-height:1.1em;margin:10px 0 0;font-size:.9rem}
   .cb-popup__msg.is-error{color:#c0392b}
@@ -83,18 +98,51 @@
   var formBox = root.querySelector('[data-cb-form]');
   var successBox = root.querySelector('[data-cb-success]');
 
+  // Both fields are required before the code is handed over. The server enforces it too
+  // (track-lead, v:2) -- this is the friendly half, not the guard.
+  function fieldOf(n){ return root.querySelector('[data-cb-field="' + n + '"]'); }
+  function clearErrs(){
+    ['email','phone'].forEach(function(n){
+      var f = fieldOf(n); if(!f) return;
+      f.classList.remove('has-error');
+      var e = f.querySelector('.cb-popup__err'); if(e) e.remove();
+      var i = f.querySelector('input');
+      i.removeAttribute('aria-invalid'); i.removeAttribute('aria-describedby');
+    });
+    msg.textContent = ''; msg.className = 'cb-popup__msg';
+  }
+  function fieldErr(n, text){
+    var f = fieldOf(n); if(!f) return;
+    var i = f.querySelector('input');
+    f.classList.add('has-error');
+    var e = document.createElement('span');
+    e.className = 'cb-popup__err'; e.id = i.id + '-err'; e.textContent = text;
+    f.appendChild(e);
+    i.setAttribute('aria-invalid','true');
+    i.setAttribute('aria-describedby', e.id);
+  }
+
   form.addEventListener('submit', function(e){
     e.preventDefault();
+    clearErrs();
     var email = form.email.value.trim();
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ msg.textContent = 'Please enter a valid email.'; msg.className = 'cb-popup__msg is-error'; return; }
+    var phone = form.phone.value.trim();
+    var digits = phone.replace(/\D/g,'');
+    var bad = null;
+
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ fieldErr('email','Please enter a valid email address.'); bad = bad || form.email; }
+    // Ten digits, or eleven starting with a 1 — same rule the server applies, so the two
+    // can never disagree about what counts as a phone number.
+    if(!/^1?[2-9]\d{9}$/.test(digits)){ fieldErr('phone','Please enter a valid phone number.'); bad = bad || form.phone; }
+    if(bad){ msg.textContent = 'Please check the highlighted fields.'; msg.className = 'cb-popup__msg is-error'; bad.focus(); return; }
+
     var btn = form.querySelector('button'); btn.disabled = true; btn.textContent = 'Sending…';
-    msg.textContent = ''; msg.className = 'cb-popup__msg';
 
     function done(){ formBox.hidden = true; successBox.hidden = false; }
     if(!BACKEND){ done(); return; } // no backend set — still show the code
     fetch(BACKEND + '/api/track-lead', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ action:'subscribe', email: email })
+      body: JSON.stringify({ action:'subscribe', v:2, email: email, phone: phone })
     }).then(function(r){ return r.json(); }).then(function(d){
       if(d && d.ok){ done(); }
       else { msg.textContent = (d && d.error) || 'Something went wrong — please try again.'; msg.className = 'cb-popup__msg is-error'; btn.disabled = false; btn.textContent = 'Get my code'; }

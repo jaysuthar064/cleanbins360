@@ -11,6 +11,14 @@ const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning
 // first place. Ordinary addresses are unaffected: +, ., - and _ all still pass.
 const EMAIL_RE = /^[^\s@<>"'`;\\]+@[^\s@<>"'`;\\]+\.[A-Za-z]{2,}$/;
 
+// Ten digits, or eleven starting with a 1. Checked on digits only, so the visitor may type
+// (818) 925-2467, 818-925-2467 or 8189252467 and all three are accepted.
+const PHONE_RE = /^1?[2-9]\d{9}$/;
+const formatPhone = (d) => {
+  const n = d.length === 11 ? d.slice(1) : d;
+  return "(" + n.slice(0, 3) + ") " + n.slice(3, 6) + "-" + n.slice(6);
+};
+
 // Captures a partial signup (abandoned-cart tracking). Called from the signup form
 // once we have the customer's email, before payment completes.
 // Also handles the email-capture popup (action:"subscribe") to add someone to Mailchimp.
@@ -26,9 +34,25 @@ export default async function handler(req, res) {
     if (b.action === "subscribe") {
       const email = String(b.email || "").trim();
       if (!EMAIL_RE.test(email)) return res.status(400).json({ ok: false, error: "Please enter a valid email address." });
+
+      // Phone became required on the popup in Dec 2026. It is enforced only for callers that
+      // say they are the new popup (v:2), because the published theme carries the OLD popup
+      // until someone publishes the new one -- and a backend that rejected those requests
+      // would stop real visitors getting their code in the gap between this deploy and that
+      // publish. Once the new popup is live every request carries v:2, so it is required in
+      // practice; the flag is what makes the changeover safe, not a way around the rule.
+      const phoneDigits = String(b.phone || "").replace(/\D/g, "");
+      const phoneOk = PHONE_RE.test(phoneDigits);
+      if (Number(b.v) >= 2 && !phoneOk) {
+        return res.status(400).json({ ok: false, error: "Please enter a valid phone number." });
+      }
+
       const rl = await rateLimit("subscribe:" + clientIp(req), 8, 600);
       if (!rl.allowed) return res.status(429).json({ ok: false, error: "Too many attempts — please try again shortly." });
-      try { await subscribeToMailchimp(email, ["Email List", "Popup"]); } catch (e) { /* still give them the code */ }
+      try {
+        await subscribeToMailchimp(email, ["Email List", "Popup"],
+          phoneOk ? { PHONE: formatPhone(phoneDigits) } : undefined);
+      } catch (e) { /* still give them the code */ }
       return res.status(200).json({ ok: true });
     }
 
