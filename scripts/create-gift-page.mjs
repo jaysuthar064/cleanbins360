@@ -22,10 +22,12 @@ const base = `https://${store}/admin/api/${api}`;
 const PREVIEW_THEME = process.env.GIFT_PREVIEW_THEME || "190548770916";
 const HANDLE = "gift-shop";
 const TITLE = "The Holiday Gift Shop";
-// Shown only on the live theme, which has no gift-shop template. Deliberately useful rather
-// than a placeholder, in case someone finds the URL before the preview is approved.
-const HOLDING = "<p>Our Holiday Gift Shop is on its way. To buy a gift in the meantime, "
-  + "please call us on (818) 925-2467 and we will take your order over the phone.</p>";
+// The gift-shop template does not print page.content, so this text never appears on the page
+// itself -- but Shopify feeds it to the meta description, which is what Google and any shared
+// link show. While the shop was unpublished it read "on its way"; now that it is live that
+// would advertise a closed shop. Kept under 160 characters so results do not truncate it.
+const BODY = "<p>Prepaid gift packages for professional trash bin cleaning, plus driveway "
+  + "pressure washing and dumpster rental. No subscription and no automatic renewal.</p>";
 
 const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return { _raw: t.slice(0, 300) }; } };
 
@@ -38,7 +40,7 @@ const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); }
   if (existing) {
     const r = await fetch(`${base}/pages/${existing.id}.json`, {
       method: "PUT", headers: hdr,
-      body: JSON.stringify({ page: { id: existing.id, template_suffix: HANDLE } }),
+      body: JSON.stringify({ page: { id: existing.id, template_suffix: HANDLE, body_html: BODY } }),
     });
     const body = await j(r);
     if (!r.ok) { console.error(`Update failed (HTTP ${r.status}):`, JSON.stringify(body.errors || body).slice(0, 300)); process.exit(1); }
@@ -47,7 +49,7 @@ const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); }
   } else {
     const r = await fetch(`${base}/pages.json`, {
       method: "POST", headers: hdr,
-      body: JSON.stringify({ page: { title: TITLE, handle: HANDLE, body_html: HOLDING, template_suffix: HANDLE, published: true } }),
+      body: JSON.stringify({ page: { title: TITLE, handle: HANDLE, body_html: BODY, template_suffix: HANDLE, published: true } }),
     });
     const body = await j(r);
     if (!r.ok) { console.error(`Create failed (HTTP ${r.status}):`, JSON.stringify(body.errors || body).slice(0, 300)); process.exit(1); }
@@ -61,6 +63,6 @@ const j = async (r) => { const t = await r.text(); try { return JSON.parse(t); }
   console.log("Preview (gift shop renders here):");
   console.log(`  https://${store}/pages/${HANDLE}?preview_theme_id=${PREVIEW_THEME}`);
   console.log("");
-  console.log("Live (holding text only until the preview theme is published):");
+  console.log("Live:");
   console.log(`  https://cleanbins360.com/pages/${HANDLE}`);
 })();
