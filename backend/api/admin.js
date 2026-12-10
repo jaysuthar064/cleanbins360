@@ -3748,7 +3748,11 @@ sync();b.addEventListener("click",function(){var m=r.classList.toggle("side-min"
 // client's decision is that recipients phone in: they read out the number, the office types
 // in their address, and THAT is what raises the Workiz lead. Nothing reached Workiz when the
 // gift was bought, because until this moment nobody knows whose bins these are.
-function giftsPage(rows, found, codeQuery, msg, err) {
+// removedCount / showAll: same rule as the estimates list. A paid certificate cannot be
+// deleted -- money moved, so Remove refunds it and marks it void -- and leaving that row on
+// screen reads as the button having done nothing. It is hidden, never deleted, and "Show
+// removed" brings the refund history back.
+function giftsPage(rows, found, codeQuery, msg, err, removedCount, showAll) {
   const STATUS = {
     unpaid: '<span class="badge badge--warn">Not paid</span>',
     paid: '<span class="badge badge--good">Ready to redeem</span>',
@@ -3921,7 +3925,9 @@ function giftsPage(rows, found, codeQuery, msg, err) {
   const paid = rows.filter((r) => r.status === "paid").length;
   const table = rows.length
     ? `<table><thead><tr><th>Certificate</th><th>Package</th><th>Bought by</th><th class="num">Paid</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(row).join("")}</tbody></table>`
-    : `<div class="empty">No gift certificates yet.</div>`;
+    : `<div class="empty">${removedCount && !showAll
+        ? `Nothing outstanding. ${removedCount} removed certificate${removedCount === 1 ? " is" : "s are"} hidden.`
+        : "No gift certificates yet."}</div>`;
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Gift certificates — Clean Bins 360</title><style>${PAGE_CSS}
   .ok{background:#e7f7ed;color:#12683a;border:1px solid #b6e5c8;padding:11px 14px;border-radius:9px;margin-bottom:16px}
@@ -3950,7 +3956,10 @@ ${navBar("gifts")}
   ${buyCard}
 
   <div class="daycard" style="padding:16px 18px">
-    <div class="daycard__h"><h2>All certificates</h2><span class="pill">${rows.length}</span></div>
+    <div class="daycard__h"><h2>All certificates</h2>
+      <span style="display:flex;gap:13px;align-items:center">${removedCount || showAll
+        ? `<a href="/api/admin?gifts=1${showAll ? "" : "&all=1"}${codeQuery ? "&code=" + encodeURIComponent(codeQuery) : ""}" style="font-size:.82rem;color:var(--muted)">${
+            showAll ? "Hide removed" : `Show ${removedCount} removed`}</a>` : ""}<span class="pill">${rows.length}</span></span></div>
     ${table}
   </div>
   <p class="muted" style="font-size:.84rem;margin-top:16px">Certificates never expire &mdash; a prepaid certificate is the buyer's money, so "redeem by ${esc(REDEEM_BY)}" on the email is encouragement only, and one presented later is still honoured.</p>
@@ -3959,7 +3968,11 @@ ${navBar("gifts")}
 
 // Estimates for one-off work. Each row is a Stripe draft invoice; see lib/estimates.js for
 // why a draft rather than a Stripe quote.
-function estimatesPage(rows, msg, err, newLink) {
+// removedCount / showAll: a sent estimate cannot be deleted in Stripe once it is finalised,
+// only voided, so "Remove" leaves a void row behind and the owner quite reasonably reads that
+// as the button not having worked. The row is hidden instead of deleted -- nothing is thrown
+// away, and "Show removed" brings it back whenever the history is wanted.
+function estimatesPage(rows, msg, err, newLink, removedCount, showAll) {
   const COLLECT_LABEL = { full: "Pay in full", deposit: "Deposit", on_completion: "On completion" };
   const STATE_COLOUR = {
     sent: ["#eef2ff", "#133cd1"], approved: ["#e7f7ed", "#12683a"],
@@ -4063,10 +4076,15 @@ Side yard and driveway | 100"></textarea>
   </div>
 
   <div class="daycard">
-    <div class="daycard__h"><h2>All estimates</h2><span class="pill">${rows.length}</span></div>
+    <div class="daycard__h"><h2>All estimates</h2>
+      <span style="display:flex;gap:13px;align-items:center">${removedCount || showAll
+        ? `<a href="/api/admin?estimates=1${showAll ? "" : "&all=1"}" style="font-size:.82rem;color:var(--muted)">${
+            showAll ? "Hide removed" : `Show ${removedCount} removed`}</a>` : ""}<span class="pill">${rows.length}</span></span></div>
     ${rows.length
       ? `<table><thead><tr><th>Customer</th><th>Work</th><th>Total</th><th>Payment</th><th>Status</th><th>Expires</th><th></th></tr></thead><tbody>${body}</tbody></table>`
-      : `<div class="empty">No estimates yet. Create one above.</div>`}
+      : `<div class="empty">${removedCount && !showAll
+          ? `Nothing outstanding. ${removedCount} removed estimate${removedCount === 1 ? " is" : "s are"} hidden.`
+          : "No estimates yet. Create one above."}</div>`}
   </div>
 </div></body></html>`;
 }
@@ -4706,14 +4724,18 @@ export default async function handler(req, res) {
   // Estimates for one-off work
   if (/[?&]estimates=1/.test(req.url || "")) {
     try {
-      const rows = (await listEstimates(100)).map((r) => ({
+      const showAllEst = /[?&]all=1/.test(req.url || "");
+      const allEst = (await listEstimates(100)).map((r) => ({
         ...r, link: backendUrl(req, "/api/dashboard?estimate=" + encodeURIComponent(makeEstimateToken(r.id))),
       }));
+      // Voided means removed. Nothing is deleted here -- the row is only kept out of the way.
+      const removedEst = allEst.filter((r) => r.state === "void").length;
+      const rows = showAllEst ? allEst : allEst.filter((r) => r.state !== "void");
       const madeId = qparam("made");
       const newLink = madeId
         ? backendUrl(req, "/api/dashboard?estimate=" + encodeURIComponent(makeEstimateToken(madeId)))
         : "";
-      res.statusCode = 200; return res.end(estimatesPage(rows, qparam("ok"), qparam("err"), newLink));
+      res.statusCode = 200; return res.end(estimatesPage(rows, qparam("ok"), qparam("err"), newLink, removedEst, showAllEst));
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load estimates: " + (e.message || "error"))); }
   }
 
@@ -4730,13 +4752,16 @@ export default async function handler(req, res) {
   if (/[?&]gifts=1/.test(req.url || "")) {
     try {
       const code = qparam("code");
-      const rows = await listGifts();
+      const showAllGifts = /[?&]all=1/.test(req.url || "");
+      const allGifts = await listGifts();
+      const removedGifts = allGifts.filter((r) => r.status === "void").length;
+      const rows = showAllGifts ? allGifts : allGifts.filter((r) => r.status !== "void");
       // Prefer the row already in the list, so pulling one up costs no extra Stripe call;
       // only ask Stripe directly if it isn't there (an older certificate past the list limit).
       let found = null;
       if (code) {
         const want = String(code).toUpperCase().replace(/[^A-Z0-9]/g, "");
-        found = rows.find((r) => r.code.replace(/[^A-Z0-9]/g, "") === want) || null;
+        found = allGifts.find((r) => r.code.replace(/[^A-Z0-9]/g, "") === want) || null;
         if (!found) {
           const pi = await findGiftByCode(code);
           if (pi) {
@@ -4750,7 +4775,7 @@ export default async function handler(req, res) {
           }
         }
       }
-      res.statusCode = 200; return res.end(giftsPage(rows, found, code, qparam("ok"), qparam("err")));
+      res.statusCode = 200; return res.end(giftsPage(rows, found, code, qparam("ok"), qparam("err"), removedGifts, showAllGifts));
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load gift certificates: " + (e.message || "error"))); }
   }
 
