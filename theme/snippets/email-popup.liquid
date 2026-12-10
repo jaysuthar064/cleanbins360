@@ -16,8 +16,25 @@
         <p class="cb-popup__field" data-cb-field="phone">
           <label class="cb-popup__label" for="cb-popup-phone">Phone number</label>
           <input id="cb-popup-phone" type="tel" name="phone" placeholder="(818) 555-0123"
-                 autocomplete="tel" inputmode="tel" required aria-required="true">
+                 autocomplete="tel" inputmode="tel" required aria-required="true"
+                 aria-describedby="cb-popup-phone-why">
+          <span class="cb-popup__hint" id="cb-popup-phone-why">So we can confirm your service details.</span>
         </p>
+
+        {%- comment -%}
+          Texting needs its OWN permission, and it is deliberately optional. A number given so
+          we can ring someone back is not permission to text them offers, and consent that is
+          required before the coupon is handed over is not valid consent at all -- "consent is
+          not a condition of any purchase" has to be true, not just printed. So this box starts
+          unticked, the code is given either way, and the answer is recorded as a Mailchimp tag
+          so a text campaign can reach the people who agreed and nobody else.
+        {%- endcomment -%}
+        <label class="cb-popup__consent" for="cb-popup-sms">
+          <input id="cb-popup-sms" type="checkbox" name="sms" value="1">
+          <span>Yes, text me offers and service updates.</span>
+        </label>
+        <p class="cb-popup__consent-fine">By ticking this box you agree to receive recurring marketing text messages from Clean Bins 360 at the mobile number above, which may be sent by an automatic telephone dialling system. Consent is not a condition of any purchase. Message frequency varies. Message and data rates may apply. Reply STOP to unsubscribe or HELP for help. See our <a href="/pages/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="/pages/terms" target="_blank" rel="noopener">Terms</a>.</p>
+
         <button type="submit" class="btn btn--primary">Get my code</button>
       </form>
       <p class="cb-popup__msg" data-cb-msg role="status" aria-live="polite"></p>
@@ -54,7 +71,13 @@
   .cb-popup__form .btn{align-self:center;width:auto;min-width:200px;padding:13px 34px}
   .cb-popup__msg{min-height:1.1em;margin:10px 0 0;font-size:.9rem}
   .cb-popup__msg.is-error{color:#c0392b}
-  .cb-popup__fine{font-size:.76rem;color:#9aa4b5;margin:14px 0 0}
+  .cb-popup__fine{font-size:.76rem;color:#5a6577;margin:14px 0 0}
+  .cb-popup__hint{display:block;font-size:.74rem;color:#5a6577;margin:3px 0 0;font-weight:400}
+  .cb-popup__consent{display:flex;gap:9px;align-items:flex-start;text-align:left;margin:2px 0 0;cursor:pointer;font-size:.86rem;font-weight:600;color:#42506a}
+  .cb-popup__consent input{width:18px;height:18px;flex:none;margin:1px 0 0;accent-color:var(--color-blue)}
+  .cb-popup__consent input:focus-visible{outline:3px solid var(--color-blue);outline-offset:2px}
+  .cb-popup__consent-fine{font-size:.72rem;line-height:1.5;color:#5a6577;text-align:left;margin:8px 0 0}
+  .cb-popup__consent-fine a{color:var(--color-blue);text-decoration:underline}
   .cb-popup__check{width:54px;height:54px;margin:0 auto 12px;border-radius:50%;background:#e7f7ed;color:#12683a;font-size:1.6rem;line-height:54px}
   .cb-popup__code{font-size:1.5rem;font-weight:700;letter-spacing:.06em;background:#f2f6fd;border:1px dashed #b7c6e6;border-radius:12px;padding:14px;margin:0 0 18px;color:var(--color-blue)}
 </style>
@@ -142,7 +165,8 @@
     if(!BACKEND){ done(); return; } // no backend set — still show the code
     fetch(BACKEND + '/api/track-lead', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ action:'subscribe', v:2, email: email, phone: phone })
+      body: JSON.stringify({ action:'subscribe', v:2, email: email, phone: phone,
+        sms: !!(form.sms && form.sms.checked) })
     }).then(function(r){ return r.json(); }).then(function(d){
       if(d && d.ok){ done(); }
       else { msg.textContent = (d && d.error) || 'Something went wrong — please try again.'; msg.className = 'cb-popup__msg is-error'; btn.disabled = false; btn.textContent = 'Get my code'; }

@@ -250,6 +250,118 @@ export async function createGiftCheckout({ items, buyerName, buyerEmail, area, n
   return { url: session.url, code, cents: cart.cents, session: session.id };
 }
 
+// ---- Buying with a card we already hold ----------------------------------------------
+// The office path, for an existing customer who rings up, asks for a gift package and says
+// to use the card on file. There is no Checkout session here: the money is taken off-session
+// with a PaymentIntent, and the certificate is minted and emailed in the same step.
+//
+// Everything else is IDENTICAL to a gift bought on the website -- the same kind=gift flag so
+// the Workiz Zap still skips it, the same code alphabet, the same certificate email, the same
+// phone redemption. Only gift_sold_by records that it came from the dashboard.
+export async function chargeGiftOnFile({ items, customer, paymentMethod, buyerName, buyerEmail, area, note, expectCents }) {
+  const cart = priceCart(items);
+
+  // The amount is ALWAYS recomputed here and never read from the browser. This check is not
+  // about trusting the browser, it is about a stale tab: if the package prices were edited
+  // since that page loaded, the office must not charge a figure they never saw.
+  if (expectCents !== undefined && expectCents !== null && String(expectCents) !== "") {
+    const want = Number(expectCents);
+    if (!Number.isFinite(want) || want !== cart.cents) {
+      throw new Error("That page is out of date \u2014 these packages come to $" + (cart.cents / 100).toFixed(2)
+        + ", not $" + (Number.isFinite(want) ? (want / 100).toFixed(2) : "the amount shown")
+        + ". Nothing was charged. Reload the page and try again.");
+    }
+  }
+
+  if (!customer || !customer.id) throw new Error("Enter the email of the customer whose card should be charged.");
+  if (!paymentMethod) throw new Error("That customer has no saved card we can charge \u2014 add one in Stripe first, or send them the gift shop link instead.");
+
+  const to = String(buyerEmail || "").trim() || String(customer.email || "").trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw new Error("Enter a valid email address to send the certificate to.");
+
+  const code = await mintCode();
+  const summary = cartSummary(cart.items);
+  const maxBins = cart.items.reduce((a, x) => Math.max(a, x.bins || 0), 0);
+
+  const meta = {
+    kind: "gift",
+    gift_code: code,
+    gift_items: JSON.stringify(cart.items.map((x) => ({ p: x.pkgId, b: x.bins }))),
+    gift_package: cart.items[0].pkgId,
+    gift_package_name: summary.slice(0, 400),
+    gift_bins: String(maxBins),
+    gift_area: String(area || "").slice(0, 100),
+    gift_status: "unpaid",
+    gift_buyer_name: (String(buyerName || "").trim() || String(customer.name || "")).slice(0, 200),
+    gift_buyer_email: to.slice(0, 200),
+    gift_note: String(note || "").slice(0, 300),
+    gift_sold_by: "office",
+  };
+
+  const markVoid = async (piId) => {
+    // Stripe creates the PaymentIntent before the card refuses it, and it carries our gift
+    // metadata -- so without this a declined attempt would sit in the list looking like a
+    // live unpaid certificate. Cosmetic only, so it must never hide the real error.
+    if (!piId) return;
+    try {
+      await stripe("payment_intents/" + piId, "POST", {
+        metadata: { gift_status: "void", gift_voided_at: String(Math.floor(Date.now() / 1000)) },
+      });
+    } catch (x) { /* the decline message below is what matters */ }
+  };
+
+  let pi;
+  try {
+    pi = await stripe("payment_intents", "POST", {
+      amount: cart.cents, currency: "usd", customer: customer.id, payment_method: paymentMethod,
+      confirm: true, off_session: true,
+      description: "Gift - " + summary.slice(0, 180),
+      metadata: meta,
+    });
+  } catch (e) {
+    const err = e.stripe || {};
+    await markVoid(err.payment_intent && err.payment_intent.id);
+    if (err.code === "authentication_required") {
+      throw new Error("Their bank wants this one approved in person, so the card on file can't be used for it. "
+        + "Send them the gift shop link instead. Nothing was charged.");
+    }
+    throw new Error("The card on file was declined" + (err.message ? " \u2014 " + err.message : ".") + " Nothing was charged.");
+  }
+
+  if (pi.status !== "succeeded") {
+    await markVoid(pi.id);
+    throw new Error("The charge didn't complete (Stripe says: " + pi.status + "). Nothing was charged.");
+  }
+
+  // Money has moved. From here nothing may throw the certificate away, so the email is
+  // allowed to fail: the row then shows "certificate email not sent" with a Resend button,
+  // exactly like a website buyer who closed the tab before the thank-you page.
+  let sent = null;
+  try {
+    sent = await sendEmail({
+      to, subject: "You've Been Gifted the Joy of Clean!",
+      html: giftCertificateEmail({
+        code, packageName: summary,
+        lines: cart.items.map((x) => ({ name: x.pkg.name, detail: packageLine(x.pkgId, x.bins) })),
+      }),
+    });
+  } catch (e) { sent = null; }
+
+  try {
+    await stripe("payment_intents/" + pi.id, "POST", {
+      metadata: { gift_status: "paid", gift_email_sent: sent && sent.ok ? "1" : "0",
+        gift_paid_at: String(Math.floor(Date.now() / 1000)) },
+    });
+  } catch (e) {
+    throw new Error("$" + (cart.cents / 100).toFixed(2) + " WAS charged and certificate " + code
+      + " exists, but Stripe wouldn't record it as paid. Do not charge again \u2014 reload this page"
+      + " and check that certificate before telling the customer.");
+  }
+
+  return { code, cents: cart.cents, emailed: !!(sent && sent.ok), to, summary,
+    customer: customer.name || customer.email || "", pi: pi.id };
+}
+
 // ---- After payment ------------------------------------------------------------------
 // Driven by the success URL rather than a webhook, so nothing has to be configured in Stripe
 // for this to work on day one. Idempotent on gift_email_sent, because a buyer who refreshes

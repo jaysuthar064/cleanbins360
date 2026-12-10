@@ -16,8 +16,9 @@ import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCe
 import { mapsKey } from "../lib/geo.js";
 import { createEstimate, listEstimates, readEstimate, declineEstimate, deleteEstimate,
   SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
-import { listGifts, findGiftByCode, redeemGift, resendCertificate, voidGift, packageLine, itemsOf,
-  GIFT_PACKAGES, REDEEM_BY, REDEEM_PHONE } from "../lib/gift.js";
+import { listGifts, findGiftByCode, redeemGift, resendCertificate, voidGift, chargeGiftOnFile, packageLine, itemsOf,
+  GIFT_PACKAGES, REDEEM_BY, REDEEM_PHONE, MAX_ITEMS as GIFT_MAX_ITEMS,
+  INCLUDED_BINS as GIFT_MIN_BINS, MAX_BINS as GIFT_MAX_BINS, EXTRA_BIN_CENTS as GIFT_EXTRA_CENTS } from "../lib/gift.js";
 
 // Owner route dashboard — PRIVATE. Lists active recurring customers grouped by trash day,
 // for handing the driver a route. Gated by ADMIN_PASSWORD (set in Vercel env).
@@ -3827,6 +3828,96 @@ function giftsPage(rows, found, codeQuery, msg, err) {
         <button class="btn--ghost" style="padding:6px 11px;border-radius:8px;font-size:.8rem;cursor:pointer;color:#8f2318">Remove</button></form>` : ""}
     </div></td></tr>`;
 
+  // ---- Buying one on a card we already hold ------------------------------------------
+  // Everything the browser sends here is advisory: the amount is recomputed in lib/gift.js
+  // from the packages themselves, and the hidden "expect" field only lets the server refuse
+  // a stale tab rather than charge a figure the office never saw on screen.
+  const gpJson = JSON.stringify(Object.fromEntries(Object.entries(GIFT_PACKAGES).map(([id, p]) => [id, {
+    base: p.baseCents, cleanings: p.cleanings, binned: !!p.binned,
+    extra: p.extraCents == null ? GIFT_EXTRA_CENTS : p.extraCents, min: GIFT_MIN_BINS,
+  }])));
+  const binOpts = Array.from({ length: GIFT_MAX_BINS - GIFT_MIN_BINS + 1 }, (_, i) => GIFT_MIN_BINS + i)
+    .map((n) => `<option value="${n}">${n} bins</option>`).join("");
+  const pkgRow = ([id, p]) => `<tr${p.hidden ? ` style="background:#fff8e8"` : ""}>
+    <td style="padding:10px 10px 10px 0;vertical-align:top">
+      <label style="display:flex;gap:9px;align-items:flex-start;cursor:pointer;font-weight:600;color:#1f2a44">
+        <input type="checkbox" name="pick_${id}" value="1" data-gp="${id}" style="margin-top:3px;width:17px;height:17px;flex:none">
+        <span>${esc(p.name)}<span class="muted" style="display:block;font-weight:400;font-size:.78rem">${esc(p.blurb)}</span></span>
+      </label></td>
+    <td style="padding:10px;vertical-align:top;white-space:nowrap">${p.binned
+      ? `<select name="bins_${id}" data-gb="${id}" aria-label="Bins for ${esc(p.name)}" style="padding:8px 9px;border:1px solid #8595ad;border-radius:8px;font:inherit">${binOpts}</select>`
+      : `<span class="muted" style="font-size:.8rem">&mdash;</span>`}</td>
+    <td style="padding:10px 0;text-align:right;vertical-align:top;white-space:nowrap;font-variant-numeric:tabular-nums"><b data-gt="${id}">${money(p.baseCents)}</b></td></tr>`;
+
+  const buyCard = `<div class="daycard" style="padding:16px 18px;margin-bottom:22px">
+    <div class="daycard__h"><h2>Buy a gift on a card we hold</h2></div>
+    <p class="muted" style="font-size:.85rem;margin:0 0 14px">For a customer who rings up and asks you to put a gift package on the card already on file. The charge goes through straight away and the certificate is emailed to them to forward on. <b>This does not touch their own subscription or their renewal date</b>, and no Workiz job is created &mdash; that still happens when the recipient phones in to redeem.</p>
+    <form method="POST" action="/api/admin" id="gbuy">
+      <input type="hidden" name="action" value="gift_buy">
+      <input type="hidden" name="expect" id="gbuy-expect" value="0">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:13px;align-items:start;margin:0 0 16px">
+        ${fld("Customer's email", inp("email", "email", "", true), "Whose card we charge &mdash; must already be a customer in Stripe")}
+        ${fld("Email the certificate to", inp("sendTo", "email", "", false), "Leave blank to send it to the customer themselves")}
+        ${fld("Buyer's name", inp("buyerName", "text", "", false), "For your records. Blank uses their Stripe name")}
+        ${fld("Recipient's area", inp("area", "text", "", false, ' maxlength="100"'), "Optional &mdash; the town the gift is for")}
+        ${fld("Note", inp("note", "text", "", false, ' maxlength="300"'), "Optional &mdash; shows on the certificate's record, not on the email")}
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:.9rem">
+        <thead><tr><th style="text-align:left;padding-bottom:6px;font-size:.78rem;color:#5a6577">Package</th>
+        <th style="text-align:left;padding-bottom:6px;font-size:.78rem;color:#5a6577">Bins</th>
+        <th style="text-align:right;padding-bottom:6px;font-size:.78rem;color:#5a6577">Price</th></tr></thead>
+        <tbody>${Object.entries(GIFT_PACKAGES).map(pkgRow).join("")}</tbody>
+      </table>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
+        <div style="font-size:1.05rem">Total to charge <b id="gbuy-total" style="font-variant-numeric:tabular-nums">$0.00</b></div>
+        <button class="btn" type="submit" id="gbuy-go" style="cursor:pointer" disabled>Charge the card &amp; email the certificate</button>
+        <span class="muted" id="gbuy-warn" role="status" aria-live="polite" style="font-size:.82rem;color:#8f2318">Tick at least one package.</span>
+      </div>
+    </form>
+  </div>
+  <script>
+  (function(){
+    var P = ${gpJson}, MAXI = ${GIFT_MAX_ITEMS};
+    var form = document.getElementById('gbuy'); if(!form) return;
+    var totalEl = document.getElementById('gbuy-total'), expect = document.getElementById('gbuy-expect');
+    var warn = document.getElementById('gbuy-warn'), btn = document.getElementById('gbuy-go');
+    function usd(c){ return '$' + (c/100).toFixed(2); }
+    function cents(id){
+      var p = P[id]; if(!p) return 0;
+      if(!p.binned) return p.base;
+      var sel = form.querySelector('[data-gb="' + id + '"]');
+      var n = sel ? parseInt(sel.value, 10) : p.min;
+      if(!isFinite(n) || n < p.min) n = p.min;
+      return p.base + Math.max(0, n - p.min) * p.extra * p.cleanings;
+    }
+    function recalc(){
+      var total = 0, picked = 0;
+      Object.keys(P).forEach(function(id){
+        var c = cents(id);
+        var out = form.querySelector('[data-gt="' + id + '"]'); if(out) out.textContent = usd(c);
+        var box = form.querySelector('[data-gp="' + id + '"]');
+        if(box && box.checked){ total += c; picked++; }
+      });
+      totalEl.textContent = usd(total);
+      expect.value = String(total);
+      var bad = picked === 0 ? 'Tick at least one package.'
+        : picked > MAXI ? 'One certificate can hold at most ' + MAXI + ' packages.' : '';
+      warn.textContent = bad;
+      warn.style.display = bad ? 'inline' : 'none';
+      btn.disabled = !!bad || total <= 0;
+    }
+    form.addEventListener('change', recalc);
+    form.addEventListener('input', recalc);
+    form.addEventListener('submit', function(e){
+      var who = (form.elements.email.value || '').trim();
+      var to = (form.elements.sendTo.value || '').trim() || who;
+      if(!confirm('Charge ' + totalEl.textContent + ' to the card on file for ' + who
+        + ' and email the certificate to ' + to + '?')) e.preventDefault();
+    });
+    recalc();
+  })();
+  </script>`;
+
   const paid = rows.filter((r) => r.status === "paid").length;
   const table = rows.length
     ? `<table><thead><tr><th>Certificate</th><th>Package</th><th>Bought by</th><th class="num">Paid</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(row).join("")}</tbody></table>`
@@ -3855,6 +3946,8 @@ ${navBar("gifts")}
   </div>
 
   ${panel}
+
+  ${buyCard}
 
   <div class="daycard" style="padding:16px 18px">
     <div class="daycard__h"><h2>All certificates</h2><span class="pill">${rows.length}</span></div>
@@ -4337,6 +4430,32 @@ export default async function handler(req, res) {
           if (r.voided) bits.push(r.voided + " voided");
           q = "?estimates=1&ok=" + encodeURIComponent(
             `${r.name}: ${r.service || "estimate"} removed (${bits.join(", ") || "nothing to remove"}). Their link no longer works.`);
+        }
+        else if (body.action === "gift_buy") {
+          // Which packages were ticked, and how many bins for each. Read from the form by
+          // name so an unticked box simply isn't there, and never from a list the browser
+          // could pad with a package that doesn't exist.
+          const picked = Object.keys(GIFT_PACKAGES)
+            .filter((id) => String(body["pick_" + id] || "") === "1")
+            .map((id) => ({ pkgId: id, bins: GIFT_PACKAGES[id].binned ? parseInt(body["bins_" + id], 10) || GIFT_MIN_BINS : 0 }));
+          if (!picked.length) throw new Error("Tick at least one gift package.");
+          if (picked.length > GIFT_MAX_ITEMS) throw new Error(`That is more than ${GIFT_MAX_ITEMS} packages on one certificate \u2014 sell it as two.`);
+          const gcust = await findCustomerByEmail(String(body.email || "").trim());
+          if (!gcust) throw new Error("No customer in Stripe with that email, so there is no card on file. Check the spelling, or send them the gift shop link instead.");
+          const gsubs = await stripe("subscriptions?customer=" + gcust.id + "&status=all&limit=10");
+          const gpm = await resolveCard(gcust, gsubs);
+          let gcard = "";
+          if (gpm) { try { const c = await stripe("payment_methods/" + gpm); if (c.card && c.card.last4) gcard = " (" + (c.card.brand || "card") + " \u2022\u2022\u2022\u2022 " + c.card.last4 + ")"; } catch (e) { /* label only */ } }
+          const r = await chargeGiftOnFile({
+            items: picked, customer: gcust, paymentMethod: gpm,
+            buyerName: body.buyerName, buyerEmail: body.sendTo,
+            area: body.area, note: body.note, expectCents: body.expect,
+          });
+          const mailed = r.emailed
+            ? ` The certificate was emailed to ${r.to} to forward on.`
+            : ` The money is taken, but the certificate email did NOT send \u2014 press Resend on its row below.`;
+          q = "?gifts=1&code=" + encodeURIComponent(r.code) + "&ok=" + encodeURIComponent(
+            `${money(r.cents)} charged to ${r.customer}'s card${gcard}. Certificate ${r.code} \u2014 ${r.summary} \u2014 is ready to redeem.${mailed}`);
         }
         else if (body.action === "gift_redeem") {
           const r = await redeemGift({

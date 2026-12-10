@@ -1,5 +1,5 @@
 import { stripe, findCustomerByEmail, priceCents, getPricing, cors } from "../lib/stripe.js";
-import { subscribeToMailchimp } from "../lib/mailchimp.js";
+import { subscribeToMailchimp, setMailchimpTags, ensureMergeField, setMemberMergeField } from "../lib/mailchimp.js";
 import { rateLimit, clientIp } from "../lib/ratelimit.js";
 
 const PLAN_NAMES = { monthly: "Monthly Cleaning", quarterly: "Quarterly Cleaning", ondemand: "On Demand Cleaning" };
@@ -18,6 +18,21 @@ const formatPhone = (d) => {
   const n = d.length === 11 ? d.slice(1) : d;
   return "(" + n.slice(0, 3) + ") " + n.slice(3, 6) + "-" + n.slice(6);
 };
+
+// ---- Texting is a separate permission from emailing --------------------------------------
+// A number someone gave so we could ring them back is NOT permission to text them offers, and
+// permission demanded before the coupon is handed over is not permission at all. So the popup
+// asks with its own box, unticked, the coupon is given either way, and the answer lands here.
+//
+// This tag is the gate. A text campaign goes to the people carrying it and nobody else, which
+// is the whole point of recording it: statutory damages for texting without consent run to
+// $500-$1,500 per message, so "we have their number" is not a defence.
+const SMS_TAG = "SMS Consent";
+// When they agreed, as evidence. Separate from the tag because the tag is what gates sending
+// and must never fail on account of a field the audience happens not to have yet.
+const SMS_DATE_FIELD = "SMSOK";
+// en-CA renders YYYY-MM-DD, and the business (and so any dispute about a date) runs Pacific.
+const consentStamp = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 
 // Captures a partial signup (abandoned-cart tracking). Called from the signup form
 // once we have the customer's email, before payment completes.
@@ -47,11 +62,30 @@ export default async function handler(req, res) {
         return res.status(400).json({ ok: false, error: "Please enter a valid phone number." });
       }
 
+      // An unticked box is a no, and so is a missing one -- which is what the popup that is
+      // published today sends. Consent without a usable number means nothing, hence phoneOk.
+      const smsSaidYes = b.sms === true || b.sms === 1 || b.sms === "1" || b.sms === "true";
+      const smsOk = smsSaidYes && phoneOk;
+
       const rl = await rateLimit("subscribe:" + clientIp(req), 8, 600);
       if (!rl.allowed) return res.status(429).json({ ok: false, error: "Too many attempts — please try again shortly." });
       try {
-        await subscribeToMailchimp(email, ["Email List", "Popup"],
+        await subscribeToMailchimp(email, smsOk ? ["Email List", "Popup", SMS_TAG] : ["Email List", "Popup"],
           phoneOk ? { PHONE: formatPhone(phoneDigits) } : undefined);
+        // Everything past this point is record-keeping, and none of it may cost anyone their
+        // code or their place on the email list -- hence its own try blocks.
+        if (smsOk) {
+          try {
+            await ensureMergeField(SMS_DATE_FIELD, "SMS consent date");
+            await setMemberMergeField(email, SMS_DATE_FIELD, consentStamp());
+          } catch (e) { /* the tag gates sending; the date is evidence only */ }
+        } else if (b.sms !== undefined && b.sms !== null) {
+          // They were ASKED and said no. If an earlier visit had tagged them, the latest
+          // answer is the one that counts, so take the tag back off rather than keep texting
+          // them. Gated on the field being present so the popup published today -- which
+          // never asks -- doesn't write a pointless tag change for every visitor.
+          try { await setMailchimpTags(email, [], [SMS_TAG]); } catch (e) { /* non-fatal */ }
+        }
       } catch (e) { /* still give them the code */ }
       return res.status(200).json({ ok: true });
     }
