@@ -19,7 +19,7 @@
 // is deliberately no expiry check anywhere in this file.
 import { stripe } from "./stripe.js";
 import { siteUrl } from "./site.js";
-import { sendEmail } from "./email.js";
+import { sendEmail, giftSoldEmail } from "./email.js";
 
 // ---- The packages -------------------------------------------------------------------
 // Prices live here rather than in the theme, unlike the subscription price list: these are
@@ -38,7 +38,7 @@ export const GIFT_PACKAGES = {
   },
   double: {
     name: "Twice as Nice", baseCents: 15900, cleanings: 2, binned: true,
-    blurb: "Two professional bin cleanings, three months apart",
+    blurb: "Two professional bin cleanings, six months apart",
     tagline: "Twice the clean. Twice the fresh.",
   },
   year: {
@@ -187,6 +187,21 @@ export function normaliseCode(input) {
 // become searchable but showed in a list straight away. Without the fallback, redeeming a
 // certificate minutes after it was bought — exactly what the office will do when testing —
 // would wrongly answer "no such certificate".
+// What a certificate's status REALLY is.
+//
+// gift_status is written by the thank-you page, so a buyer who paid and then closed the tab
+// before it loaded leaves a certificate that says "unpaid" while Stripe says the money is in.
+// That is a real sale sitting in the list looking like an abandoned checkout -- it would not
+// be redeemable and nobody would know it had happened. Stripe is the truth here, so a payment
+// that succeeded counts as paid whatever our own metadata managed to record.
+export function giftStatus(pi) {
+  const m = (pi && pi.metadata) || {};
+  const recorded = m.gift_status || "unpaid";
+  if (recorded !== "unpaid") return recorded;              // redeemed and void always stand
+  if (pi && pi.status === "succeeded" && (pi.amount_received || 0) > 0) return "paid";
+  return "unpaid";
+}
+
 export async function findGiftByCode(code) {
   const c = normaliseCode(code);
   if (!c) return null;
@@ -362,6 +377,43 @@ export async function chargeGiftOnFile({ items, customer, paymentMethod, buyerNa
     customer: customer.name || customer.email || "", pi: pi.id };
 }
 
+// ---- Telling the owner a gift sold ---------------------------------------------------
+// She is nowhere in a website gift purchase: the buyer pays Stripe, the recipient gets the
+// certificate, and the Workiz job only appears when they ring in weeks later. So without this
+// a sale is silent until she next opens the dashboard.
+//
+// Never fatal and never allowed to change the outcome -- the buyer has paid and holds their
+// certificate by the time this runs, and a mail problem concerns only us. Gifts she buys
+// herself through the dashboard deliberately do NOT alert: she is the one pressing the button.
+const OWNER_ALERTS = (process.env.OWNER_ALERT_EMAIL || "").split(",").map((x) => x.trim()).filter(Boolean);
+const GIFT_ADMIN_URL = (process.env.BACKEND_ORIGIN || "https://cleanbins360.vercel.app").replace(/\/+$/, "") + "/api/admin?gifts=1";
+
+export async function alertOwnerGiftSold(pi, emailed) {
+  if (!OWNER_ALERTS.length) return { skipped: "no owner address configured" };
+  const m = pi.metadata || {};
+  const html = giftSoldEmail({
+    code: m.gift_code || "",
+    total: ((pi.amount_received || pi.amount || 0) / 100).toFixed(2),
+    buyerName: m.gift_buyer_name || "",
+    buyerEmail: m.gift_buyer_email || "",
+    area: m.gift_area || "",
+    note: m.gift_note || "",
+    emailed,
+    lines: itemsOf(m).map((it) => ({
+      name: (GIFT_PACKAGES[it.pkgId] || {}).name || it.pkgId,
+      detail: packageLine(it.pkgId, it.bins),
+    })),
+    adminUrl: GIFT_ADMIN_URL,
+  });
+  const subject = "Gift certificate sold - " + (m.gift_package_name || "gift package")
+    + " ($" + ((pi.amount_received || pi.amount || 0) / 100).toFixed(2) + ")";
+  let sent = 0;
+  for (const to of OWNER_ALERTS) {
+    try { await sendEmail({ to, subject, html }); sent++; } catch (e) { /* one bad address must not stop the rest */ }
+  }
+  return { sent };
+}
+
 // ---- After payment ------------------------------------------------------------------
 // Driven by the success URL rather than a webhook, so nothing has to be configured in Stripe
 // for this to work on day one. Idempotent on gift_email_sent, because a buyer who refreshes
@@ -394,6 +446,8 @@ export async function completeGiftSession(sessionId) {
       metadata: { gift_status: "paid", gift_email_sent: sent && sent.ok ? "1" : "0",
         gift_paid_at: String(Math.floor(Date.now() / 1000)) },
     });
+    // After the write, so a mail failure here cannot cost the buyer their certificate.
+    try { await alertOwnerGiftSold(pi, !!(sent && sent.ok)); } catch (e) { /* never fatal */ }
     return { paid: true, emailed: !!(sent && sent.ok), code: m.gift_code, meta: m };
   }
   return { paid: true, emailed: true, code: m.gift_code, meta: m };
@@ -405,7 +459,7 @@ export async function resendCertificate(code) {
   const pi = await findGiftByCode(code);
   if (!pi) throw new Error("No gift certificate with that number.");
   const m = pi.metadata || {};
-  if (m.gift_status === "unpaid") throw new Error("That certificate has not been paid for, so there is nothing to send.");
+  if (giftStatus(pi) === "unpaid") throw new Error("That certificate has not been paid for, so there is nothing to send.");
   const sent = await sendEmail({
     to: m.gift_buyer_email, subject: "You've Been Gifted the Joy of Clean!",
     html: giftCertificateEmail({ code: m.gift_code, packageName: m.gift_package_name,
@@ -427,7 +481,7 @@ export async function redeemGift({ code, name, email, phone, address, city, stat
   const pi = await findGiftByCode(code);
   if (!pi) throw new Error("No gift certificate with that number. Check the digits and try again.");
   const m = pi.metadata || {};
-  if (m.gift_status === "unpaid") throw new Error("That certificate was never paid for, so it can't be redeemed.");
+  if (giftStatus(pi) === "unpaid") throw new Error("That certificate was never paid for, so it can't be redeemed.");
   if (m.gift_status === "redeemed") {
     throw new Error("Certificate " + m.gift_code + " was already redeemed"
       + (m.gift_recipient_name ? " by " + m.gift_recipient_name : "")
@@ -548,7 +602,7 @@ export async function listGifts(limit = 100) {
   return [...byId.values()].map((pi) => {
     const m = pi.metadata || {};
     return {
-      id: pi.id, code: m.gift_code || "", status: m.gift_status || "unpaid",
+      id: pi.id, code: m.gift_code || "", status: giftStatus(pi),
       packageId: m.gift_package || "", packageName: m.gift_package_name || "",
       items: itemsOf(m),
       bins: m.gift_bins || "", area: m.gift_area || "",

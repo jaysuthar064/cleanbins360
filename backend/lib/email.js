@@ -178,6 +178,43 @@ export function welcomeEmail(o) {
 
 // Owner alert when a customer answers an estimate — either way. The client asked to hear
 // about a "no thanks" as well as a yes, because a decline is the one that needs a phone call.
+// Told to the OWNER when a gift sells on the website. She is not in that transaction at any
+// point -- the buyer pays Stripe and the recipient gets the certificate -- so without this the
+// first she hears of a sale is whenever she next opens the dashboard.
+export function giftSoldEmail(o) {
+  var blue = "#133cd1";
+  function tr(k, v) {
+    return '<tr><td style="padding:6px 14px 6px 0;color:#8a93a3;white-space:nowrap;vertical-align:top">' + k + '</td>' +
+           '<td style="padding:6px 0;font-weight:600">' + v + '</td></tr>';
+  }
+  var lines = (o.lines || []).map(function (l) {
+    return '<tr><td style="padding:5px 0;color:#555">' + l.name + '</td>' +
+           '<td style="padding:5px 0;text-align:right;color:#555">' + l.detail + '</td></tr>';
+  }).join("");
+
+  return '' +
+'<div style="font-family:Poppins,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">' +
+  '<div style="background:#12683a;color:#fff;padding:20px 24px;border-radius:14px 14px 0 0">' +
+    '<h1 style="margin:0;font-size:20px">Gift certificate sold</h1></div>' +
+  '<div style="border:1px solid #e3ecf7;border-top:none;border-radius:0 0 14px 14px;padding:24px">' +
+    '<p style="margin:0 0 16px">Someone just bought a gift package on the website. Nothing is needed from you yet &mdash; ' +
+      'the certificate has gone to the buyer to pass on, and the job is raised when the recipient rings in to redeem it.</p>' +
+    '<table style="border-collapse:collapse;font-size:14px">' +
+      tr('Certificate', '<span style="letter-spacing:1px">' + (o.code || "&mdash;") + '</span>') +
+      tr('Paid', '$' + (o.total || "0.00")) +
+      tr('Bought by', o.buyerName || '&mdash;') +
+      tr('Email', o.buyerEmail ? '<a href="mailto:' + o.buyerEmail + '" style="color:' + blue + '">' + o.buyerEmail + '</a>' : '&mdash;') +
+      (o.area ? tr('Area given', o.area) : '') +
+      (o.note ? tr('Their note', o.note) : '') +
+      (o.emailed === false ? tr('Certificate email', 'DID NOT SEND &mdash; resend it from the dashboard') : '') +
+    '</table>' +
+    (lines ? '<table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:16px;border-top:1px solid #e3ecf7">' + lines + '</table>' : '') +
+    '<p style="margin:20px 0 0"><a href="' + (o.adminUrl || '') + '" style="background:' + blue + ';color:#fff;text-decoration:none;font-weight:600;padding:11px 22px;border-radius:999px;display:inline-block">Open gift certificates</a></p>' +
+    '<p style="color:#9aa3b2;font-size:12px;margin-top:22px">Clean Bins 360 &middot; sent because a gift sold on cleanbins360.com</p>' +
+  '</div>' +
+'</div>';
+}
+
 export function estimateAnswerEmail(o) {
   var blue = "#133cd1", green = "#12683a", grey = "#5a6577";
   var yes = o.kind === "approved";

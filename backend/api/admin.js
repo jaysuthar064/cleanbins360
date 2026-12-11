@@ -16,7 +16,7 @@ import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCe
 import { mapsKey } from "../lib/geo.js";
 import { createEstimate, listEstimates, readEstimate, declineEstimate, deleteEstimate,
   SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
-import { listGifts, findGiftByCode, redeemGift, resendCertificate, voidGift, chargeGiftOnFile, packageLine, itemsOf,
+import { listGifts, findGiftByCode, redeemGift, resendCertificate, voidGift, chargeGiftOnFile, giftStatus, packageLine, itemsOf,
   GIFT_PACKAGES, REDEEM_BY, REDEEM_PHONE, MAX_ITEMS as GIFT_MAX_ITEMS,
   INCLUDED_BINS as GIFT_MIN_BINS, MAX_BINS as GIFT_MAX_BINS, EXTRA_BIN_CENTS as GIFT_EXTRA_CENTS } from "../lib/gift.js";
 
@@ -3836,7 +3836,12 @@ function giftsPage(rows, found, codeQuery, msg, err, removedCount, showAll) {
   // Everything the browser sends here is advisory: the amount is recomputed in lib/gift.js
   // from the packages themselves, and the hidden "expect" field only lets the server refuse
   // a stale tab rather than charge a figure the office never saw on screen.
-  const gpJson = JSON.stringify(Object.fromEntries(Object.entries(GIFT_PACKAGES).map(([id, p]) => [id, {
+  // The storefront hides a package marked hidden behind the test key; this list hid nothing,
+  // so the 50-cent test purchase sat among the real packages waiting to be mis-clicked. Same
+  // rule in both places now. The definition stays put so certificates already sold against it
+  // still read correctly in the list below.
+  const sellable = Object.entries(GIFT_PACKAGES).filter(([, p]) => !p.hidden);
+  const gpJson = JSON.stringify(Object.fromEntries(sellable.map(([id, p]) => [id, {
     base: p.baseCents, cleanings: p.cleanings, binned: !!p.binned,
     extra: p.extraCents == null ? GIFT_EXTRA_CENTS : p.extraCents, min: GIFT_MIN_BINS,
   }])));
@@ -3870,7 +3875,7 @@ function giftsPage(rows, found, codeQuery, msg, err, removedCount, showAll) {
         <thead><tr><th style="text-align:left;padding-bottom:6px;font-size:.78rem;color:#5a6577">Package</th>
         <th style="text-align:left;padding-bottom:6px;font-size:.78rem;color:#5a6577">Bins</th>
         <th style="text-align:right;padding-bottom:6px;font-size:.78rem;color:#5a6577">Price</th></tr></thead>
-        <tbody>${Object.entries(GIFT_PACKAGES).map(pkgRow).join("")}</tbody>
+        <tbody>${sellable.map(pkgRow).join("")}</tbody>
       </table>
       <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
         <div style="font-size:1.05rem">Total to charge <b id="gbuy-total" style="font-variant-numeric:tabular-nums">$0.00</b></div>
@@ -4454,7 +4459,7 @@ export default async function handler(req, res) {
           // name so an unticked box simply isn't there, and never from a list the browser
           // could pad with a package that doesn't exist.
           const picked = Object.keys(GIFT_PACKAGES)
-            .filter((id) => String(body["pick_" + id] || "") === "1")
+            .filter((id) => !GIFT_PACKAGES[id].hidden && String(body["pick_" + id] || "") === "1")
             .map((id) => ({ pkgId: id, bins: GIFT_PACKAGES[id].binned ? parseInt(body["bins_" + id], 10) || GIFT_MIN_BINS : 0 }));
           if (!picked.length) throw new Error("Tick at least one gift package.");
           if (picked.length > GIFT_MAX_ITEMS) throw new Error(`That is more than ${GIFT_MAX_ITEMS} packages on one certificate \u2014 sell it as two.`);
@@ -4766,7 +4771,7 @@ export default async function handler(req, res) {
           const pi = await findGiftByCode(code);
           if (pi) {
             const m = pi.metadata || {};
-            found = { id: pi.id, code: m.gift_code || "", status: m.gift_status || "unpaid",
+            found = { id: pi.id, code: m.gift_code || "", status: giftStatus(pi),
               packageId: m.gift_package || "", packageName: m.gift_package_name || "", bins: m.gift_bins || "",
               area: m.gift_area || "", buyerName: m.gift_buyer_name || "", buyerEmail: m.gift_buyer_email || "",
               emailSent: m.gift_email_sent === "1", amount: pi.amount || 0, created: pi.created || 0,
