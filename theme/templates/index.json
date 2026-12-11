@@ -413,10 +413,24 @@
         "rating": "5.0",
         "review_count": "161"
       }
+    },
+    "gift_banner": {
+      "type": "gift-banner",
+      "settings": {
+        "eyebrow": "Holiday Gift Shop",
+        "heading": "Give the gift of clean.",
+        "text": "Prepaid bin cleaning packages, driveway washing and dumpster rental. They get a certificate to use whenever suits them.",
+        "cta_label": "Shop gift packages",
+        "cta_url": "/pages/gift-shop",
+        "price_note": "From $99",
+        "note": "Certificates never expire. Redeemed by a quick phone call.",
+        "show_card": true
+      }
     }
   },
   "order": [
     "hero",
+    "gift_banner",
     "value_prop",
     "pricing",
     "services",
