@@ -570,6 +570,7 @@ async function describeFailed(inv) {
   }
   return {
     invoiceId: inv.id, customerId: cust.id, name: cust.name || cust.email || cust.id, email: cust.email || "",
+    ...noteBadge(cust.metadata),
     collectable, currentSubStatus: current ? current.status : "",
     amount: inv.amount_remaining, created: inv.created, attempts: inv.attempt_count || 0, nextRetry: inv.next_payment_attempt || 0,
     reason, failedCard, subId, subStatus: sub ? sub.status : "",
@@ -612,6 +613,7 @@ export async function failedAudit() {
     const cust = typeof inv.customer === "object" && inv.customer ? inv.customer : { id: inv.customer };
     return {
       invoiceId: inv.id, customerId: cust.id, name: cust.name || cust.email || cust.id || "", email: cust.email || "",
+      ...noteBadge(cust.metadata),
       amount: inv.amount_remaining, created: inv.created, dueDate: inv.due_date || 0,
       how: inv.collection_method === "send_invoice" ? "Sent to the customer to pay"
         : (inv.attempt_count || 0) > 0 ? "One-off charge, card declined" : "Waiting to be charged",
@@ -753,6 +755,40 @@ export async function customerNotes(email) {
   };
 }
 
+// Stripe shows a customer's description directly under their name, so putting the newest note
+// there makes it the first thing visible when the record is opened in Stripe rather than
+// something buried in the Metadata panel. We only ever replace our OWN line: a description
+// somebody typed by hand in Stripe is theirs, and silently overwriting it would be worse than
+// not showing the note at all.
+const DESC_PREFIX = "[Office note] ";
+const ownDescription = (cust) => {
+  const d = String((cust && cust.description) || "");
+  return !d || d.startsWith(DESC_PREFIX);
+};
+
+// How many notes a customer has, and the newest one, from metadata already in hand. Cheap on
+// purpose: every list that expands the customer can flag them without a second Stripe call.
+export function noteBadge(meta) {
+  const list = readNotes(meta);
+  return { count: list.length, latest: list.length ? ((list[0].day ? list[0].day + " " : "") + list[0].text) : "" };
+}
+
+// Write one dated entry against a customer we already hold. Used by the notes page and by the
+// owner tools that log a change they just made.
+export async function appendNote(cust, text, day) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) throw new Error("Type the note first — nothing was saved.");
+  if (clean.length > NOTE_ENTRY_MAX) {
+    throw new Error(`Keep a note under ${NOTE_ENTRY_MAX} characters (that one is ${clean.length}). Nothing was saved.`);
+  }
+  const d = day || new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  const { patch, kept, dropped } = packNotes([{ day: d, text: clean }].concat(readNotes(cust.metadata)));
+  const body = { metadata: patch };
+  if (ownDescription(cust)) body.description = (DESC_PREFIX + d + " " + clean).slice(0, 350);
+  await stripe("customers/" + cust.id, "POST", body);
+  return { kept, dropped };
+}
+
 // Add one dated entry to the top of the log.
 export async function addCustomerNote(email, note) {
   const text = String(note || "").replace(/\s+/g, " ").trim();
@@ -762,10 +798,19 @@ export async function addCustomerNote(email, note) {
   }
   const cust = await findCustomerByEmail(String(email || "").trim());
   if (!cust) throw new Error("No customer found with that email.");
-  const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
-  const { patch, kept, dropped } = packNotes([{ day, text }].concat(readNotes(cust.metadata)));
-  await stripe("customers/" + cust.id, "POST", { metadata: patch });
+  const { kept, dropped } = await appendNote(cust, text);
   return { name: cust.name || cust.email || email, kept, dropped };
+}
+
+// Log a change the owner just made, against a customer object already in hand. Never throws:
+// the change itself has already happened and a note is a record of it, not part of it, so a
+// metadata write that fails must not report the change as failed.
+export async function logOwnerChange(cust, text) {
+  try {
+    if (!cust || !cust.id) return { skipped: true };
+    await appendNote(cust, text);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
 }
 
 // Wipe the whole log for one customer.
@@ -776,7 +821,11 @@ export async function clearCustomerNotes(email) {
   if (!had) throw new Error("That customer has no notes to clear.");
   const patch = {};
   for (const k of NOTE_KEYS) patch[k] = "";
-  await stripe("customers/" + cust.id, "POST", { metadata: patch });
+  const body = { metadata: patch };
+  // Take our line off the Stripe description too, or it would still show a note that no
+  // longer exists. Anything hand-typed there is left exactly as it is.
+  if (ownDescription(cust)) body.description = "";
+  await stripe("customers/" + cust.id, "POST", body);
   return { name: cust.name || cust.email || email, had };
 }
 

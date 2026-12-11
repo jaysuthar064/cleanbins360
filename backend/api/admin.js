@@ -12,7 +12,7 @@ import { workizConfigured, workizByEmail } from "../lib/workiz-api.js";
 import { NEW_PRICING, PRICING_VERSION, PLAN_BY_MONTHS, INCLUDED_BINS, newTotalCents, binPricedItem, productIdOf, itemTotalCents,
   applyItemVerified, planRecreate, recreateVerified, repriceAudit, repriceOne, checkReprice, undoReprice, findOrphans, pool,
   chargeAudit, clearCredit, removePendingProration, realignToNextCharge, setArrangement, clearArrangement, markNoSubscriptionOk, repriceTrialByRecreate, failedAudit, retryWithCard, cancelDuplicateSub, chargeDraftNow, paymentsSummary, setFollowupNote,
-  customerNotes, addCustomerNote, clearCustomerNotes, nextRenewal } from "../lib/billing.js";
+  customerNotes, addCustomerNote, clearCustomerNotes, nextRenewal, noteBadge, logOwnerChange } from "../lib/billing.js";
 import { mapsKey } from "../lib/geo.js";
 import { createEstimate, listEstimates, readEstimate, declineEstimate, deleteEstimate,
   SERVICE_TYPES, DEFAULT_EXPIRY_DAYS } from "../lib/estimates.js";
@@ -157,6 +157,8 @@ async function fetchStops() {
       const m = (c && c.metadata) || {};
       stops.push({
         name: (c && c.name) || "—",
+        email: (c && c.email) || "",
+        ...noteBadge(m),
         phone: (c && c.phone) || "",
         address: m.service_address || "",
         zip: zipOf(m.service_address),
@@ -382,7 +384,7 @@ function dashboardPage(stops, msg, err, pay) {
     const rows = groups[day];
     if (!rows.length) return "";
     const body = rows.map((s) => `<tr>
-      <td data-label="Name"><b>${esc(s.name)}</b>${s.phone ? `<div class="muted" style="font-size:.82rem">${esc(s.phone)}</div>` : ""}</td>
+      <td data-label="Name"><b>${esc(s.name)}</b>${noteFlag(s)}${s.phone ? `<div class="muted" style="font-size:.82rem">${esc(s.phone)}</div>` : ""}</td>
       <td data-label="Address">${esc(s.address) || "<span class='muted'>—</span>"}</td>
       <td data-label="Bins">${esc(s.bins) || "—"}</td>
       <td data-label="Plan">${esc(s.plan)}</td>
@@ -717,6 +719,12 @@ async function setSubscriptionBins(email, nBins) {
     metadata: { plan, bins: String(bins), pricing_version: PRICING_VERSION },
   });
   await stripe("customers/" + cust.id, "POST", { metadata: { bins: String(bins) } });
+  // Log it against the customer, dated. The office asked for this: the change itself is easy
+  // to make and impossible to remember three months later. Never fatal -- the subscription is
+  // already updated by this point, so a failed note must not report the change as failed.
+  const wasBins = (cust.metadata || {}).bins;
+  await logOwnerChange(cust, "Bins changed by owner: "
+    + (wasBins ? wasBins + " to " + bins : String(bins)) + " (" + PLAN_LABEL[plan] + ", $" + (total / 100).toFixed(2) + ").");
   return { name: cust.name || email, plan, bins, amount: total / 100 };
 }
 
@@ -764,6 +772,7 @@ async function setSubscriptionDate(email, newDate) {
   if (!pm) throw new Error("This customer has no saved payment method — add one in Stripe first.");
   await recreateAligned(cust, sub, cents, ts, pm);
   const label = new Date(ts * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  await logOwnerChange(cust, "Billing date moved by owner to " + label + ".");
   return { name: cust.name || email, dateLabel: label };
 }
 
@@ -852,6 +861,7 @@ async function pauseSubscription(email, resumeOn) {
     skips = 1 + (days ? Math.floor((pause.resumes_at - nextTs) / (days * 86400)) : 0);
   }
   await stripe("subscriptions/" + sub.id, "POST", { pause_collection: pause });
+  await logOwnerChange(cust, "Paused by owner" + (resumeLabel ? ", resuming " + resumeLabel : ", no resume date set") + ".");
   return { name: cust.name || email, resumeLabel, skips, nextLabel: bizDate(nextTs, ""), changed: already };
 }
 
@@ -864,6 +874,7 @@ async function resumeSubscription(email) {
   if (!sub) throw new Error("That customer has no subscription to resume.");
   if (!sub.pause_collection) throw new Error("That customer's subscription isn't paused.");
   await stripe("subscriptions/" + sub.id, "POST", { pause_collection: "" });
+  await logOwnerChange(cust, "Resumed by owner — billing continues on the normal cycle.");
   return { name: cust.name || email };
 }
 
@@ -954,6 +965,7 @@ async function fetchUpcoming() {
     return {
       name: (c && c.name) || "—",
       email: (c && c.email) || "",
+      ...noteBadge(c && c.metadata),
       plan: (s.metadata && s.metadata.plan) || PLAN_BY_INTERVAL[interval] || "",
       bins: (s.metadata && s.metadata.bins) || (c && c.metadata && c.metadata.bins) || (item && item.quantity ? String(item.quantity) : ""),
       next, day, onFirst: day === 1,
@@ -987,7 +999,7 @@ function upcomingPage(rows, filter, msg, err) {
   const tab = (href, label, on) => `<a href="${href}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.88rem;${on ? "background:#133cd1;color:#fff" : "color:#555;border:1px solid #dbe4f0"}">${label}</a>`;
   const alignFmt = (ymd) => { const p = String(ymd).split("-"); return p.length === 3 ? new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : ymd; };
   const body = shown.map((r) => `<tr>
-    <td data-label="Customer"><b>${esc(r.name)}</b>${r.email ? `<div class="muted" style="font-size:.82rem">${esc(r.email)}</div>` : ""}</td>
+    <td data-label="Customer"><b>${esc(r.name)}</b>${noteFlag(r)}${r.email ? `<div class="muted" style="font-size:.82rem">${esc(r.email)}</div>` : ""}</td>
     <td data-label="Plan">${esc(r.plan) || "<span class='muted'>—</span>"}</td>
     <td data-label="Bins">${esc(r.bins) || "—"}</td>
     <td data-label="Next charge">${fmt(r.next)} ${r.onFirst ? "<span class='pill' style='background:#e7f7ed;color:#12683a'>1st</span>" : "<span class='pill' style='background:#fdeccd;color:#8a5800'>" + r.day + (r.day % 10 === 1 && r.day !== 11 ? "st" : r.day % 10 === 2 && r.day !== 12 ? "nd" : r.day % 10 === 3 && r.day !== 13 ? "rd" : "th") + "</span>"}${r.status !== "active" ? ` <span class="muted">(${esc(r.status)})</span>` : ""}</td>
@@ -1222,6 +1234,9 @@ async function switchPlan(email, plan, nBins, doIt) {
     metadata: { plan, bins: String(bins), source: "cleanbins360-signup" },
   });
   await stripe("customers/" + cust.id, "POST", { metadata: { plan, bins: String(bins) } });
+  const wasPlan = PLAN_LABEL[(cust.metadata || {}).plan] || "no plan";
+  await logOwnerChange(cust, "Plan changed by owner: " + wasPlan + " to " + PLAN_LABEL[plan]
+    + ", " + bins + " bins. Charged $" + (amount / 100).toFixed(2) + " today, renews " + renews + ".");
   return { customer: cust.name || email, charged: (amount / 100).toFixed(2), renews, subId: sub.id };
 }
 
@@ -2014,6 +2029,14 @@ ${navBar("mailchimp")}
 // Moves every recurring customer to the published price list. Each write is checked by
 // Stripe before and after (see lib/billing.js); nothing is charged now and no renewal date
 // moves. Standard cases can go in bulk; anything unusual needs a person to press the button.
+// A customer carrying office notes announces itself wherever they appear, instead of being
+// found only by someone who already suspected there was something to find. Every list that
+// shows this already expands the customer, so it costs no extra Stripe call.
+const noteFlag = (r) => !r || !r.count ? "" :
+  `<a href="/api/admin?notes=1&email=${encodeURIComponent(r.email || "")}" title="${esc(r.latest || "")}"
+     style="display:inline-block;margin-left:7px;padding:1px 8px;border-radius:999px;background:#fdeccd;color:#7a4d00;border:1px solid #efd09a;font-size:.72rem;font-weight:600;text-decoration:none;vertical-align:middle;white-space:nowrap"
+     >${r.count > 1 ? r.count + " notes" : "note"}</a>`;
+
 const money = (c) => c == null ? "\u2014" : (c < 0 ? "\u2212" : "") + "$" + (Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // Stat-tile figure: compact above $10K ($35.9K), whole dollars below.
 const moneyShort = (c) => { const d = Math.abs(c || 0) / 100; return (c < 0 ? "\u2212" : "") + "$" + (d >= 10000 ? (d / 1000).toFixed(1).replace(/\.0$/, "") + "K" : Math.round(d).toLocaleString("en-US")); };
@@ -2234,7 +2257,7 @@ function failedPage(r, msg, err) {
   const total = rows.reduce((a, x) => a + (x.amount || 0), 0);
   const stuckTotal = stuck.reduce((a, x) => a + (x.amount || 0), 0);
   const recTotal = recovered.reduce((a, x) => a + (x.amount || 0), 0);
-  const who = (x) => `<b>${esc(x.name)}</b>${x.email ? `<div class="muted" style="font-size:.8rem">${esc(x.email)}</div>` : ""}`;
+  const who = (x) => `<b>${esc(x.name)}</b>${noteFlag(x)}${x.email ? `<div class="muted" style="font-size:.8rem">${esc(x.email)}</div>` : ""}`;
   const noteDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "";
   const noteBox = (x) => `${x.note ? `<div style="margin-top:6px;max-width:340px;font-size:.8rem;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:5px 8px;overflow-wrap:anywhere"><b>Note${noteDay(x.noteAt) ? " (" + noteDay(x.noteAt) + ")" : ""}:</b> ${esc(x.note)}</div>` : ""}
     <details style="margin-top:4px"><summary style="cursor:pointer;font-size:.78rem;color:var(--brand)">${x.note ? "Edit note" : "Add a follow-up note"}</summary>
