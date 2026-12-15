@@ -3064,11 +3064,44 @@ ${navBar("referrals")}
 //
 // The Workiz job stays manual on purpose: she is agreeing a date live on the call, and our Workiz
 // credential is read-only (lib/workiz-api.js has no create).
-const DEAL_SOURCE = "conejo-deals";
-const DEAL_LABEL = "Conejo Deals";
-const DEAL_CREDIT_CENTS = 5000;        // $50 — no expiry, any service, unspent balance rolls over
-const DEAL_TARGET_SOLD = 20;           // her goal for the campaign
-const DEAL_TARGET_CONVERTED = 8;       // 8–10 of the 20 to take a plan or buy something else
+// ---- The campaigns this tool serves --------------------------------------------------
+// Both have the same shape, which is why they share one screen: somebody paid a THIRD PARTY,
+// and we deliver the service free. That is also why the Workiz job cannot arrive the way a
+// normal sign-up's does -- the Workiz Zap fires on a Stripe payment, and there isn't one.
+//
+// They differ in one thing: what the buyer is still owed. A Conejo Deals buyer paid for credit
+// to spend with us, so they get $50. A school auction winner has already been given the
+// service itself as our donation, so crediting their account as well would be paying for the
+// same donation twice.
+const CAMPAIGNS = {
+  "conejo-deals": {
+    label: "Conejo Deals",
+    creditCents: 5000,          // $50 — no expiry, any service, unspent balance rolls over
+    boughtLabel: "Bought the deal",
+    certLabel: "Certificate no.",
+    certHint: "from Conejo Deals",
+    blurb: "they have already paid Conejo Deals",
+    targetSold: 20,             // her goal for the campaign
+    targetConverted: 8,         // 8–10 of the 20 to take a plan or buy something else
+  },
+  "school-auction": {
+    label: "School Auction",
+    creditCents: 0,             // the donated cleanings ARE the gift; credit on top pays twice
+    boughtLabel: "Won at auction",
+    certLabel: "Package won",
+    certHint: "e.g. 2 cleanings — Oak Park Elementary",
+    blurb: "they won the package at a school auction and we donated the service",
+    targetSold: 0, targetConverted: 0,
+  },
+};
+const DEAL_SOURCE = "conejo-deals";                       // what an unspecified campaign means
+const campaignId = (v) => (CAMPAIGNS[String(v || "").trim()] ? String(v).trim() : DEAL_SOURCE);
+const campaignOf = (v) => CAMPAIGNS[campaignId(v)];
+// Kept so every existing reference to the original campaign still reads correctly.
+const DEAL_LABEL = CAMPAIGNS[DEAL_SOURCE].label;
+const DEAL_CREDIT_CENTS = CAMPAIGNS[DEAL_SOURCE].creditCents;
+const DEAL_TARGET_SOLD = CAMPAIGNS[DEAL_SOURCE].targetSold;
+const DEAL_TARGET_CONVERTED = CAMPAIGNS[DEAL_SOURCE].targetConverted;
 const EMPTIED_BY = ["Before 8am", "8am–11am", "11am–2pm", "2pm–5pm", "After 5pm"];
 
 // Every customer record for an address, not just the first exact match. Stripe's ?email= filter
@@ -3094,6 +3127,8 @@ async function allCustomersByEmail(email) {
 // charged here. Giving the credit twice is guarded twice: once on the preview, once against a
 // freshly re-read record immediately before the balance transaction.
 async function dealCustomer(body, doIt) {
+  const campaign = campaignId(body.campaign);
+  const camp = CAMPAIGNS[campaign];
   const name = String(body.name || "").trim();
   const email = String(body.email || "").trim().toLowerCase();
   const phone = String(body.phone || "").trim();
@@ -3107,12 +3142,16 @@ async function dealCustomer(body, doIt) {
   const notes = String(body.instructions || "").trim();
 
   if (!name) throw new Error("Enter the customer's name.");
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter a valid email address — the $50 credit is tied to it, so it has to be right.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    throw new Error("Enter a valid email address — " + (camp.creditCents
+      ? "the $" + (camp.creditCents / 100).toFixed(0) + " credit is tied to it, so it has to be right."
+      : "it is how they are matched in Mailchimp and on the website, so it has to be right."));
+  }
   if (!phone) throw new Error("Enter a phone number — it's needed to schedule the job in Workiz.");
   if (!address) throw new Error("Enter the service address.");
   if (!bins) throw new Error("Enter how many bins (1–20).");
   if (day && !DAYS.includes(day)) throw new Error("Pick a valid trash day.");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw new Error("Pick the date they bought the deal.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw new Error("Pick the date — " + camp.boughtLabel.toLowerCase() + ".");
   if (emptied && !EMPTIED_BY.includes(emptied)) throw new Error("Pick a valid “bins emptied by” time.");
 
   // One certificate, one redemption. The client's rule is that the deal is only honoured if it
@@ -3137,15 +3176,23 @@ async function dealCustomer(body, doIt) {
     const s = (subs.data || []).find((x) => ["active", "trialing", "past_due"].includes(x.status));
     if (s) { cust = c; live = s; break; }
   }
-  if (cust && (cust.metadata || {}).deal_credit_given === "1") {
-    throw new Error("This email already has the " + DEAL_LABEL + " credit (added " + ((cust.metadata || {}).deal_date || "earlier") + "). Nothing was changed.");
+  const cm = (cust && cust.metadata) || {};
+  if (cust && camp.creditCents > 0 && cm.deal_credit_given === "1") {
+    throw new Error("This email already has the " + camp.label + " credit (added " + (cm.deal_date || "earlier") + "). Nothing was changed.");
+  }
+  // Nothing to double-credit on a free donation, so the guard is against a second Workiz job
+  // and a second entry on the list for the same person and the same campaign.
+  if (cust && camp.creditCents === 0 && cm.deal_source === campaign) {
+    throw new Error(name + " is already recorded under " + camp.label + " (" + (cm.deal_date || "earlier")
+      + "). Use Edit on their row to change the details — adding again would raise a second Workiz job.");
   }
 
   if (!doIt) {
     return { name, email, phone, address, day, bins, dateStr, cert, emptied, gate, notes,
       reuse: !!cust, reuseName: cust ? (cust.name || cust.email || cust.id) : "",
       hasLive: !!live, balance: cust ? (cust.balance || 0) : 0,
-      credit: (DEAL_CREDIT_CENTS / 100).toFixed(2), mcReady: mailchimpReady() };
+      campaign, campaignLabel: camp.label, certLabel: camp.certLabel,
+      credit: (camp.creditCents / 100).toFixed(2), mcReady: mailchimpReady() };
   }
 
   // source marks them as ours so the website sign-up REUSES this record later instead of making
@@ -3154,10 +3201,10 @@ async function dealCustomer(body, doIt) {
   // which is the prospect segment she wants them in.
   const patch = {
     source: "cleanbins360-signup",
-    deal_source: DEAL_SOURCE,
+    deal_source: campaign,
     deal_date: dateStr,
     deal_bins: String(bins),
-    deal_credit_cents: String(DEAL_CREDIT_CENTS),
+    deal_credit_cents: String(camp.creditCents),
     service_address: address,
   };
   if (day) patch.trash_day = day;
@@ -3189,15 +3236,18 @@ async function dealCustomer(body, doIt) {
     } catch (e) { code = ""; }   // a missing code is worth reporting, not worth failing over
   }
 
-  // ---- The $50. Re-read first so a double submit cannot credit twice. ----
-  const fresh = await stripe("customers/" + cust.id);
-  if ((fresh.metadata || {}).deal_credit_given === "1") {
-    throw new Error("The " + DEAL_LABEL + " credit was already on this account — it was not added again.");
+  // ---- The credit, where the campaign carries one. Re-read first so a double submit cannot
+  //      credit twice. A donation campaign skips this entirely: there is nothing to credit.
+  if (camp.creditCents > 0) {
+    const fresh = await stripe("customers/" + cust.id);
+    if ((fresh.metadata || {}).deal_credit_given === "1") {
+      throw new Error("The " + camp.label + " credit was already on this account — it was not added again.");
+    }
+    const txn = await stripe("customers/" + cust.id + "/balance_transactions", "POST", {
+      amount: -camp.creditCents, currency: "usd", description: camp.label + " promotion credit",
+    });
+    await stripe("customers/" + cust.id, "POST", { metadata: { deal_credit_given: "1", deal_credit_txn: txn.id } });
   }
-  const txn = await stripe("customers/" + cust.id + "/balance_transactions", "POST", {
-    amount: -DEAL_CREDIT_CENTS, currency: "usd", description: DEAL_LABEL + " promotion credit",
-  });
-  await stripe("customers/" + cust.id, "POST", { metadata: { deal_credit_given: "1", deal_credit_txn: txn.id } });
 
   // ---- Mailchimp. Never fatal: the customer and their credit are already correct in Stripe. ----
   let mcNote = "";
@@ -3209,12 +3259,12 @@ async function dealCustomer(body, doIt) {
       // A live recurring customer only gains the Conejo Deals tag — their Customer and plan tags
       // are left exactly as they are. ADDRESS is skipped on purpose: that merge field is a
       // structured object in this audience, and a plain string would be rejected.
-      const tags = live ? [DEAL_LABEL] : [DEAL_LABEL, PLAN_TAG.ondemand];
+      const tags = live ? [camp.label] : [camp.label, PLAN_TAG.ondemand];
       const mf = { FNAME: parts[0] || "", LNAME: parts.slice(1).join(" ") };
       if (phone) mf.PHONE = phone.replace(/\D/g, "").slice(-10);
       if (code) mf[REFCODE_TAG] = code;
       await subscribeToMailchimp(email, tags, mf);
-      mcNote = "Tagged “" + DEAL_LABEL + "” in Mailchimp.";
+      mcNote = "Added to Mailchimp, tagged “" + camp.label + "”.";
     } catch (e) {
       mcNote = "Mailchimp didn't update (" + (e.message || "error") + ") — tag this one by hand.";
     }
@@ -3235,7 +3285,7 @@ async function dealCustomer(body, doIt) {
       const r = await fetch(hook, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          source: DEAL_LABEL, first_name: nameParts[0] || "", last_name: nameParts.slice(1).join(" "),
+          source: camp.label, campaign, first_name: nameParts[0] || "", last_name: nameParts.slice(1).join(" "),
           name, email, phone, service_address: address, bins: String(bins),
           // Split out for Workiz, which wants these as separate fields. The state falls back to
           // "CA" to match what the public sign-up already sends - the whole service area is
@@ -3253,7 +3303,9 @@ async function dealCustomer(body, doIt) {
     }
   }
 
-  return { name: cust.name || name, email, credit: (DEAL_CREDIT_CENTS / 100).toFixed(2), code, reuse: existing.length > 0, mcNote, zapNote };
+  return { name: cust.name || name, email, campaign, campaignLabel: camp.label,
+    credit: (camp.creditCents / 100).toFixed(2), creditCents: camp.creditCents,
+    code, reuse: existing.length > 0, mcNote, zapNote };
 }
 
 // Fill in (or correct) the details of someone already added. The $50 is NOT re-applied: this
@@ -3263,7 +3315,7 @@ async function dealUpdate(body) {
   if (!/^cus_[A-Za-z0-9]+$/.test(id)) throw new Error("Invalid customer reference.");
   const cust = await stripe("customers/" + id);
   if (!cust || cust.deleted) throw new Error("That customer no longer exists.");
-  if (((cust.metadata || {}).deal_source || "") !== DEAL_SOURCE) throw new Error("That customer did not come in through " + DEAL_LABEL + ".");
+  if (!CAMPAIGNS[(cust.metadata || {}).deal_source || ""]) throw new Error("That customer did not come in through one of these campaigns.");
 
   const patch = {};
   const put = (key, val) => { const v = String(val == null ? "" : val).trim(); if (v) patch[key] = v; };
@@ -3301,10 +3353,19 @@ async function dealUpdate(body) {
 // Who came in through the deal, and what they have bought since. Conversion means a live
 // recurring plan OR any payment at all: the $49 never touches Stripe, so any charge we can see
 // is money they spent with us after the deal.
-async function dealReport() {
-  const q = encodeURIComponent("metadata['deal_source']:'" + DEAL_SOURCE + "'");
-  let custs = [];
-  try { custs = (await stripe("customers/search?query=" + q + "&limit=100")).data || []; } catch (e) { custs = []; }
+async function dealReport(only) {
+  const want = CAMPAIGNS[only] ? [only] : Object.keys(CAMPAIGNS);
+  // One search per campaign: Stripe's query language has no OR across metadata values, and a
+  // single wrong query returning nothing would read as "nobody signed up" rather than as a
+  // failure. Merged by id so a record can never be counted twice.
+  const byId = new Map();
+  for (const id of want) {
+    const q = encodeURIComponent("metadata['deal_source']:'" + id + "'");
+    try {
+      for (const c of (await stripe("customers/search?query=" + q + "&limit=100")).data || []) byId.set(c.id, c);
+    } catch (e) { /* the other campaign still reports */ }
+  }
+  const custs = [...byId.values()];
 
   const out = await pool(custs, 5, 40000, async (c) => {
     const subs = await stripe("subscriptions?customer=" + c.id + "&status=all&limit=10");
@@ -3314,6 +3375,7 @@ async function dealReport() {
     const m = c.metadata || {};
     return {
       id: c.id, name: c.name || c.email || c.id, email: c.email || "",
+      campaign: campaignId(m.deal_source), campaignLabel: campaignOf(m.deal_source).label,
       date: m.deal_date || "", bins: m.deal_bins || m.bins || "", cert: m.deal_certificate || "",
       phone: c.phone || "", address: m.service_address || "", trashDay: m.trash_day || "",
       emptiedBy: m.emptied_by || "", gate: m.gate_code || "", notes: m.instructions || "",
@@ -3334,14 +3396,23 @@ async function dealReport() {
   rows.sort((a, b) => (b.date || "").localeCompare(a.date || "") || a.name.localeCompare(b.name));
 
   const converted = rows.filter((r) => r.converted);
+  const active = CAMPAIGNS[only] || null;
+  // Count per campaign too, so the tabs can show how many are behind each without a second pass.
+  const counts = {};
+  for (const id of Object.keys(CAMPAIGNS)) counts[id] = rows.filter((r) => r.campaign === id).length;
   return {
     rows, failed, remaining: out.remaining,
+    only: CAMPAIGNS[only] ? only : "", counts,
+    campaignLabel: active ? active.label : "Deals & donations",
+    creditCents: active ? active.creditCents : DEAL_CREDIT_CENTS,
     sold: rows.length,
     converted: converted.length,
     revenue: converted.reduce((a, r) => a + r.spend, 0),
     creditGiven: rows.reduce((a, r) => a + r.creditGiven, 0),
     creditLeft: rows.reduce((a, r) => a + (r.balance < 0 ? -r.balance : 0), 0),
-    targetSold: DEAL_TARGET_SOLD, targetConverted: DEAL_TARGET_CONVERTED,
+    // Targets belong to the campaign that has them; "all" and the donation list show none.
+    targetSold: active ? active.targetSold : 0,
+    targetConverted: active ? active.targetConverted : 0,
   };
 }
 
@@ -3350,8 +3421,8 @@ function dealCsv(rows) {
     const s = v == null ? "" : String(v);
     return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
-  const head = ["Name", "Email", "Certificate", "Bought the deal", "Bins", "Referral code", "Credit given", "Credit left", "Converted", "Now on", "Spent with us"];
-  const body = rows.map((r) => [r.name, r.email, r.cert, r.date, r.bins, r.code,
+  const head = ["Name", "Email", "Campaign", "Certificate / package", "Date", "Bins", "Referral code", "Credit given", "Credit left", "Converted", "Now on", "Spent with us"];
+  const body = rows.map((r) => [r.name, r.email, r.campaignLabel, r.cert, r.date, r.bins, r.code,
     (r.creditGiven / 100).toFixed(2), (r.balance < 0 ? -r.balance / 100 : 0).toFixed(2),
     r.converted ? "Yes" : "No", r.plan, (r.spend / 100).toFixed(2)].map(cell).join(","));
   return [head.join(","), ...body].join("\n");
@@ -3359,12 +3430,12 @@ function dealCsv(rows) {
 
 function dealPreviewPage(p) {
   const row = (label, value) => `<li><span class="muted">${label}:</span> <b>${esc(value)}</b></li>`;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Confirm ${esc(DEAL_LABEL)} customer — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Confirm ${esc(p.campaignLabel)} customer — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
 ${navBar("deals")}
 <div class="wrap">
-  <h1>Confirm this ${esc(DEAL_LABEL)} customer</h1>
+  <h1>Confirm this ${esc(p.campaignLabel)} customer</h1>
   <div class="daycard" style="padding:24px;max-width:640px">
-    ${p.reuse ? `<div class="warn" style="margin-bottom:16px">This email is already in Stripe as <b>${esc(p.reuseName)}</b>${p.hasLive ? " <b>with a live subscription</b>" : ""}. Their existing record will be used — no duplicate is created.${p.hasLive ? " Their plan and Customer tag are left untouched." : ""}${p.balance < 0 ? " They already hold " + money(p.balance) + " of credit; the $" + esc(p.credit) + " is added on top." : ""}</div>` : ""}
+    ${p.reuse ? `<div class="warn" style="margin-bottom:16px">This email is already in Stripe as <b>${esc(p.reuseName)}</b>${p.hasLive ? " <b>with a live subscription</b>" : ""}. Their existing record will be used — no duplicate is created.${p.hasLive ? " Their plan and Customer tag are left untouched." : ""}${p.balance < 0 ? " They already hold " + money(p.balance) + " of credit" + (p.credit === "0.00" ? ", which is left exactly as it is." : "; the $" + esc(p.credit) + " is added on top.") : ""}</div>` : ""}
     <ul style="line-height:2;margin:0 0 18px;padding-left:20px;list-style:none">
       ${row("Name", p.name)}
       ${row("Email", p.email)}
@@ -3372,24 +3443,30 @@ ${navBar("deals")}
       ${row("Address", p.address)}
       ${row("Bins", p.bins)}
       ${p.day ? row("Trash day", p.day) : ""}
-      ${row("Bought the deal", p.dateStr)}
-      ${p.cert ? row("Certificate no.", p.cert) : ""}
+      ${row("Campaign", p.campaignLabel)}
+      ${row("Date", p.dateStr)}
+      ${p.cert ? row(esc(p.certLabel), p.cert) : ""}
       ${p.emptied ? row("Bins emptied by", p.emptied) : ""}
       ${p.gate ? row("Gate / access", p.gate) : ""}
       ${p.notes ? row("Notes", p.notes) : ""}
     </ul>
-    ${p.cert ? "" : `<div class="warn" style="margin:0 0 18px">No certificate number recorded. You won't be able to check this against Conejo Deals later, and nothing stops the same purchase being claimed twice.</div>`}
+    ${p.cert ? "" : `<div class="warn" style="margin:0 0 18px">No ${esc(p.certLabel.toLowerCase())} recorded. There will be nothing to check this against later, and nothing stops the same one being claimed twice.</div>`}
     <p style="margin:0 0 6px"><b>On confirm:</b></p>
     <ul style="line-height:1.9;margin:0 0 20px;padding-left:20px">
-      <li>${p.reuse ? "Update" : "Create"} their record and tag them as a ${esc(DEAL_LABEL)} customer</li>
-      <li><b>Add $${esc(p.credit)} credit</b> to their account — no expiry, any service, rolls over</li>
+      <li>${p.reuse ? "Update" : "Create"} their Stripe record and mark them as ${esc(p.campaignLabel)}</li>
+      ${p.credit === "0.00"
+        ? `<li><b>No credit is added.</b> The donated service is the gift — credit on top would pay for it twice</li>`
+        : `<li><b>Add $${esc(p.credit)} credit</b> to their account — no expiry, any service, rolls over</li>`}
       <li>Give them a referral code so they can earn the $30 reward</li>
-      <li>${p.mcReady ? "Add them to Mailchimp as a prospect with the " + esc(DEAL_LABEL) + " tag" : "<span class=\"muted\">Mailchimp isn't configured — tag them by hand</span>"}</li>
-      <li><b>Nothing is charged.</b> They have already paid ${esc(DEAL_LABEL)}.</li>
+      <li>${p.mcReady ? "Add them to Mailchimp as a prospect with the " + esc(p.campaignLabel) + " tag" : "<span class=\"muted\">Mailchimp isn't configured — tag them by hand</span>"}</li>
+      <li><b>Nothing is charged.</b> They paid somebody else, not us.</li>
     </ul>
-    <p class="muted" style="font-size:.86rem;margin:0 0 18px">Remember to create the job in Workiz yourself, with the <b>${esc(DEAL_LABEL)}</b> tag spelled the same way.</p>
+    <p class="muted" style="font-size:.86rem;margin:0 0 18px">${/^https:\/\/hooks\.zapier\.com\//.test(String(process.env.ZAPIER_DEAL_HOOK_URL || ""))
+      ? `Zapier creates the Workiz job from this.`
+      : `Remember to create the job in Workiz yourself, tagged <b>${esc(p.campaignLabel)}</b>.`}</p>
     <form method="POST" action="/api/admin" style="display:flex;gap:12px;align-items:center">
       <input type="hidden" name="action" value="deal_create">
+      <input type="hidden" name="campaign" value="${esc(p.campaign)}">
       <input type="hidden" name="name" value="${esc(p.name)}">
       <input type="hidden" name="email" value="${esc(p.email)}">
       <input type="hidden" name="phone" value="${esc(p.phone)}">
@@ -3401,7 +3478,7 @@ ${navBar("deals")}
       <input type="hidden" name="emptied_by" value="${esc(p.emptied)}">
       <input type="hidden" name="gate_code" value="${esc(p.gate)}">
       <input type="hidden" name="instructions" value="${esc(p.notes)}">
-      <button class="btn" type="submit" style="cursor:pointer">Confirm &amp; add the $${esc(p.credit)} credit</button>
+      <button class="btn" type="submit" style="cursor:pointer">${p.credit === "0.00" ? "Confirm &amp; add them" : "Confirm &amp; add the $" + esc(p.credit) + " credit"}</button>
       <a class="btn--ghost" href="/api/admin?deals=1">Cancel</a>
     </form>
   </div>
@@ -3431,7 +3508,7 @@ ${navBar("deals")}
       ${fld("Bins emptied by", sel("emptied_by", EMPTIED_BY, c.emptiedBy, "Not known yet"))}
       ${fld("Gate / access code", inp("gate_code", "text", c.gate))}
       ${fld("Special instructions", inp("instructions", "text", c.notes))}
-      ${fld("Certificate no.", inp("certificate", "text", c.cert))}
+      ${fld(esc((CAMPAIGNS[c.campaign] || CAMPAIGNS[DEAL_SOURCE]).certLabel), inp("certificate", "text", c.cert))}
       <button class="btn" type="submit" style="cursor:pointer">Save</button>
     </form>
     ${addrAutocomplete(gkey, "deal-address")}
@@ -3442,19 +3519,25 @@ ${navBar("deals")}
 
 function dealsPage(r, msg, err, gkey) {
   const today = new Date().toISOString().slice(0, 10);
+  const ctab = (id, label, on) => `<a href="/api/admin?deals=1${id ? "&c=" + id : ""}" style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600;font-size:.88rem;${on ? "background:#133cd1;color:#fff" : "color:#555;border:1px solid #dbe4f0"}">${esc(label)}</a>`;
+  // The form opens on whichever campaign is being looked at, so the common case is one click.
+  const picked = r.only || DEAL_SOURCE;
+  const campJson = JSON.stringify(Object.fromEntries(Object.entries(CAMPAIGNS).map(([id, c]) =>
+    [id, { certLabel: c.certLabel, certHint: c.certHint, bought: c.boughtLabel, credit: c.creditCents }])));
   const pct = r.sold ? Math.round((r.converted / r.sold) * 100) : 0;
   const fld = (label, input) => `<label style="display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:#42506a;font-weight:600">${label}${input}</label>`;
   const inp = (name, type, extra) => `<input name="${name}" type="${type}" ${extra || ""} style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">`;
 
   const rowsHtml = r.rows.map((c) => `<tr>
     <td data-label="Customer"><b>${esc(c.name)}</b>${c.email ? `<div class="muted" style="font-size:.8rem">${esc(c.email)}</div>` : ""}</td>
-    <td data-label="Bought">${esc(c.date) || "<span class='muted'>—</span>"}${c.cert ? `<div class="muted" style="font-size:.8rem">cert ${esc(c.cert)}</div>` : `<div class="muted" style="font-size:.8rem">no certificate</div>`}</td>
+    <td data-label="Campaign"><span class="pill">${esc(c.campaignLabel)}</span></td>
+    <td data-label="Added">${esc(c.date) || "<span class='muted'>—</span>"}${c.cert ? `<div class="muted" style="font-size:.8rem">${esc(c.cert)}</div>` : `<div class="muted" style="font-size:.8rem">—</div>`}</td>
     <td data-label="Code">${c.code ? `<span class="code">${esc(c.code)}</span>` : "<span class='muted'>none</span>"}</td>
     <td data-label="Credit left" class="num">${c.balance < 0 ? money(c.balance) : "<span class='muted'>used up</span>"}</td>
     <td data-label="Converted">${c.converted ? `<span class="badge badge--good">Yes</span>${c.plan ? `<div class="muted" style="font-size:.8rem">${esc(c.plan)}</div>` : ""}` : "<span class='muted'>Not yet</span>"}</td>
     <td data-label="Spent with us" class="num">${c.spend ? money(c.spend) : "<span class='muted'>—</span>"}</td>
   </tr>
-  <tr class="deal-detail"><td colspan="6" style="padding-top:0">
+  <tr class="deal-detail"><td colspan="7" style="padding-top:0">
     <div style="background:#f8fafc;border:1px solid #eef1f6;border-radius:9px;padding:12px 14px;font-size:.86rem;line-height:1.7">
       ${[["Phone", c.phone], ["Address", c.address], ["Bins", c.bins], ["Trash day", c.trashDay],
          ["Emptied by", c.emptiedBy], ["Gate / access", c.gate], ["Notes", c.notes]]
@@ -3463,47 +3546,74 @@ function dealsPage(r, msg, err, gkey) {
     </div>
   </td></tr>`).join("");
 
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(DEAL_LABEL)} — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(r.campaignLabel)} — Clean Bins 360</title><style>${PAGE_CSS}</style></head><body>
 ${navBar("deals")}
 <div class="wrap">
-  <h1>${esc(DEAL_LABEL)}</h1>
-  <p class="sub">Add each buyer here while you have them on the phone. This creates their Stripe record, adds the $${(DEAL_CREDIT_CENTS / 100).toFixed(0)} credit, gives them a referral code and tags them in Mailchimp — all without charging them, since they have already paid ${esc(DEAL_LABEL)}.</p>
+  <h1>${esc(r.campaignLabel)}</h1>
+  <p class="sub">For anyone who paid somebody else and gets the service from us. Adding them here creates their Stripe record, puts them on the Mailchimp list, gives them a referral code${r.creditCents ? ` and adds the $${(r.creditCents / 100).toFixed(0)} credit` : ""} — all without charging them.</p>
+
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px">
+    ${ctab("", "Everyone", !r.only)}
+    ${Object.keys(CAMPAIGNS).map((id) => ctab(id, CAMPAIGNS[id].label + (r.counts[id] ? " (" + r.counts[id] + ")" : ""), r.only === id)).join("")}
+  </div>
   ${err ? `<div class="err">${esc(err)}</div>` : ""}
   ${msg ? `<div class="ok">${esc(msg)}</div>` : ""}
 
   <div class="kpis kpis--3" style="margin-bottom:22px">
-    <div class="kpi"><div class="kpi__label">Deals sold</div><div class="kpi__value">${r.sold}</div><div class="kpi__sub">of ${r.targetSold} target</div></div>
-    <div class="kpi"><div class="kpi__label">Converted</div><div class="kpi__value">${r.converted}</div><div class="kpi__sub">of ${r.targetConverted}–10 target · ${pct}%</div></div>
-    <div class="kpi"><div class="kpi__label">Credit outstanding</div><div class="kpi__value">${moneyShort(-r.creditLeft)}</div><div class="kpi__sub">${money(r.creditGiven)} given out</div></div>
+    <div class="kpi"><div class="kpi__label">People added</div><div class="kpi__value">${r.sold}</div>
+      <div class="kpi__sub">${r.targetSold ? "of " + r.targetSold + " target" : (r.only ? "no target set" : "across both campaigns")}</div></div>
+    <div class="kpi"><div class="kpi__label">Converted</div><div class="kpi__value">${r.converted}</div>
+      <div class="kpi__sub">${r.targetConverted ? "of " + r.targetConverted + "–10 target · " : ""}${pct}%</div></div>
+    <div class="kpi"><div class="kpi__label">Credit outstanding</div><div class="kpi__value">${moneyShort(-r.creditLeft)}</div>
+      <div class="kpi__sub">${r.creditGiven ? money(r.creditGiven) + " given out" : "none given out"}</div></div>
   </div>
 
   <div class="daycard" style="padding:18px;margin-bottom:22px;background:linear-gradient(180deg,#eef5ff,#fff);border:1px solid #d5e3f7">
-    <div class="daycard__h"><h2>Add a ${esc(DEAL_LABEL)} customer</h2></div>
+    <div class="daycard__h"><h2>Add someone</h2></div>
     <form method="POST" action="/api/admin" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end">
       <input type="hidden" name="action" value="deal_preview">
+      ${fld("Campaign", `<select name="campaign" id="deal-campaign" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">${
+        Object.keys(CAMPAIGNS).map((id) => `<option value="${id}"${id === picked ? " selected" : ""}>${esc(CAMPAIGNS[id].label)}${CAMPAIGNS[id].creditCents ? "" : " (no credit)"}</option>`).join("")}</select>`)}
       ${fld("Name", inp("name", "text", 'required placeholder="Jane Smith"'))}
       ${fld("Email", inp("email", "email", 'required placeholder="jane@example.com"'))}
       ${fld("Phone", inp("phone", "tel", 'required placeholder="(805) 555-0134"'))}
       ${fld("Service address", `<span class="addrwrap" style="display:block"><input name="address" id="deal-address" type="text" required placeholder="Start typing the address…" autocomplete="off" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit;width:100%"></span>`)}
       ${fld("Bins", inp("bins", "number", 'required min="1" max="20" value="2"'))}
       ${fld("Trash day", `<select name="trash_day" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">Not known yet</option>${DAYS.map((d) => `<option value="${d}">${d}</option>`).join("")}</select>`)}
-      ${fld("Bought the deal", inp("deal_date", "date", 'required value="' + today + '"'))}
-      ${fld("Certificate no.", inp("certificate", "text", 'placeholder="from Conejo Deals"'))}
+      ${fld(`<span id="deal-date-label">${esc(CAMPAIGNS[picked].boughtLabel)}</span>`, inp("deal_date", "date", 'required value="' + today + '"'))}
+      ${fld(`<span id="deal-cert-label">${esc(CAMPAIGNS[picked].certLabel)}</span>`, `<input name="certificate" id="deal-cert" type="text" placeholder="${esc(CAMPAIGNS[picked].certHint)}" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit">`)}
       ${fld("Bins emptied by", `<select name="emptied_by" style="padding:11px 12px;border:1px solid #dbe4f0;border-radius:9px;font:inherit"><option value="">Not known yet</option>${EMPTIED_BY.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select>`)}
       ${fld("Gate / access code", inp("gate_code", "text", 'placeholder="optional"'))}
       ${fld("Special instructions", inp("instructions", "text", 'placeholder="optional"'))}
       <button class="btn" type="submit" style="cursor:pointer">Review</button>
     </form>
     ${addrAutocomplete(gkey, "deal-address")}
-    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Nothing is written until you confirm on the next screen. ${/^https:\/\/hooks\.zapier\.com\//.test(String(process.env.ZAPIER_DEAL_HOOK_URL || "")) ? `The Workiz job is created for you by Zapier.` : `Create the Workiz job yourself, tagged <b>${esc(DEAL_LABEL)}</b>.`}</p>
+    <p class="muted" style="font-size:.82rem;margin:12px 0 0">Nothing is written until you confirm on the next screen. ${/^https:\/\/hooks\.zapier\.com\//.test(String(process.env.ZAPIER_DEAL_HOOK_URL || "")) ? `The Workiz job is created for you by Zapier.` : `Create the Workiz job yourself.`}</p>
+    <script>
+    (function () {
+      var sel = document.getElementById('deal-campaign');
+      var cert = document.getElementById('deal-cert');
+      var certLab = document.getElementById('deal-cert-label');
+      var dateLab = document.getElementById('deal-date-label');
+      if (!sel) return;
+      var M = ${campJson};
+      sel.addEventListener('change', function () {
+        var c = M[sel.value]; if (!c) return;
+        if (certLab) certLab.textContent = c.certLabel;
+        if (cert) cert.placeholder = c.certHint;
+        if (dateLab) dateLab.textContent = c.bought;
+      });
+    })();
+    </script>
   </div>
 
   <div class="daycard">
-    <div class="daycard__h"><h2>Everyone who came in through ${esc(DEAL_LABEL)}</h2>
-      ${r.rows.length ? `<a class="btn--ghost" href="/api/admin?deals=csv">Download CSV</a>` : ""}</div>
+    <div class="daycard__h"><h2>${r.only ? "Everyone from " + esc(r.campaignLabel) : "Everyone, both campaigns"}</h2>
+      ${r.rows.length ? `<a class="btn--ghost" href="/api/admin?deals=csv${r.only ? "&c=" + r.only : ""}">Download CSV</a>` : ""}</div>
     ${r.rows.length
-      ? `<table><thead><tr><th>Customer</th><th>Bought</th><th>Code</th><th>Credit left</th><th>Converted</th><th>Spent with us</th></tr></thead><tbody>${rowsHtml}</tbody></table>`
+      ? `<table><thead><tr><th>Customer</th><th>Campaign</th><th>Added</th><th>Code</th><th>Credit left</th><th>Converted</th><th>Spent with us</th></tr></thead><tbody>${rowsHtml}</tbody></table>`
       : `<div class="empty">Nobody added yet. Use the form above as the calls come in.</div>`}
+    <p class="muted" style="font-size:.82rem;margin:14px 18px 0">Somebody just added can take up to a minute to appear here &mdash; Stripe indexes new records before they are searchable. The green message after you confirm is what tells you it worked.</p>
     ${r.failed.length ? `<div class="warn" style="margin:14px 18px">Couldn't read ${r.failed.length} record(s): ${esc(r.failed.slice(0, 3).join("; "))}</div>` : ""}
     ${r.remaining ? `<div class="warn" style="margin:14px 18px">${r.remaining} more to check — reload to carry on.</div>` : ""}
   </div>
@@ -3511,9 +3621,9 @@ ${navBar("deals")}
   <div class="daycard" style="padding:18px;margin-top:22px">
     <div class="daycard__h"><h2>What these numbers mean</h2></div>
     <ul class="muted" style="line-height:1.85;margin:0;padding-left:20px;font-size:.9rem">
-      <li><b>The $49 deal payments are not here.</b> ${esc(DEAL_LABEL)} collects that money, so Stripe never sees it. <b>Spent with us</b> is what they have bought from us <i>since</i> the deal.</li>
+      <li><b>What they paid is not here.</b> Conejo Deals keeps that money and a school keeps its auction money, so Stripe never sees either. <b>Spent with us</b> is what they have bought from us <i>since</i>.</li>
       <li><b>Converted</b> means they are on a recurring plan, or they have paid us for something.</li>
-      <li><b>Credit left</b> is the balance on their account. It can include referral credit as well as the $${(DEAL_CREDIT_CENTS / 100).toFixed(0)}.</li>
+      <li><b>Credit left</b> is the balance on their account. School Auction winners carry none by design — the donated cleanings are the gift, so credit on top would pay for it twice.</li>
       <li>Only people added through this form are counted. Anyone entered straight into Stripe or only into Workiz will be missing.</li>
     </ul>
   </div>
@@ -3745,7 +3855,7 @@ const NAV_GROUPS = [
   { title: "Billing", items: [["charges", "/api/admin?charges=1", "Charges & forecast"], ["failed", "/api/admin?failed=1", "Failed payments"], ["upcoming", "/api/admin?upcoming=1", "Upcoming renewals"],
     ["reprice", "/api/admin?reprice=1", "New pricing"], ["pricing", "/api/admin?pricing=1", "Website prices"]] },
   { title: "Audits", items: [["audit", "/api/admin?audit=1", "Data audit"], ["trashday", "/api/admin?trashday=1", "Trash days"], ["cards", "/api/admin?cards=1", "Card audit"], ["discounts", "/api/admin?discounts=1", "Discount audit"]] },
-  { title: "Marketing", items: [["signups", "/api/admin?signups=1", "Sign-ups"], ["referrals", "/api/admin?referrals=1", "Referrals"], ["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"], ["deals", "/api/admin?deals=1", "Conejo Deals"]] },
+  { title: "Marketing", items: [["signups", "/api/admin?signups=1", "Sign-ups"], ["referrals", "/api/admin?referrals=1", "Referrals"], ["mailchimp", "/api/admin?mailchimp=1", "Mailchimp"], ["promos", "/api/admin?promos=1", "Promo codes"], ["partners", "/api/admin?partners=1", "Partners"], ["deals", "/api/admin?deals=1", "Deals & donations"]] },
 ];
 function navBar(active) {
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAV_ICON[k] || ""}</svg>`;
@@ -4346,7 +4456,8 @@ export default async function handler(req, res) {
         }
         else if (body.action === "deal_create") {
           const d = await dealCustomer(body, true);
-          const bits = [(d.reuse ? "Updated " : "Added ") + d.name, "$" + d.credit + " credit applied"];
+          const bits = [(d.reuse ? "Updated " : "Added ") + d.name + " (" + d.campaignLabel + ")"];
+          if (d.creditCents > 0) bits.push("$" + d.credit + " credit applied");
           if (d.code) bits.push("referral code " + d.code);
           bits.push(d.mcNote);
           if (d.zapNote) bits.push(d.zapNote);
@@ -4883,9 +4994,10 @@ export default async function handler(req, res) {
   // Conejo Deals — add a buyer, and track how many convert
   if (/[?&]deals=csv/.test(req.url || "")) {
     try {
-      const csv = dealCsv((await dealReport()).rows);
+      const only = qparam("c");
+      const csv = dealCsv((await dealReport(only)).rows);
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
-      res.setHeader("Content-Disposition", 'attachment; filename="conejo-deals.csv"');
+      res.setHeader("Content-Disposition", 'attachment; filename="' + (CAMPAIGNS[only] ? only : "deals-and-donations") + '.csv"');
       res.statusCode = 200; return res.end(csv);
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't build the CSV: " + (e.message || "error"))); }
   }
@@ -4898,8 +5010,8 @@ export default async function handler(req, res) {
     } catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't open that customer: " + (e.message || "error"))); }
   }
   if (/[?&]deals=1/.test(req.url || "")) {
-    try { res.statusCode = 200; return res.end(dealsPage(await dealReport(), qparam("ok"), qparam("err"), await mapsKey())); }
-    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load the Conejo Deals page: " + (e.message || "error"))); }
+    try { res.statusCode = 200; return res.end(dealsPage(await dealReport(qparam("c")), qparam("ok"), qparam("err"), await mapsKey())); }
+    catch (e) { res.statusCode = 500; return res.end(loginPage("Couldn't load that page: " + (e.message || "error"))); }
   }
 
   // Referral codes — give everyone a code, then push them into Mailchimp
